@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/widget_description"
+    android:initialLayout="@layout/widget_vakit_tier2_compact"
+    android:maxResizeHeight="680dp"
+    android:minHeight="110dp"
+    android:minResizeHeight="54dp"
+    android:minResizeWidth="250dp"
+    android:minWidth="290dp"
+    android:previewImage="@drawable/img_anatolian_skyline_1798555003532"
+    android:previewLayout="@layout/widget_vakit_tier4_full"
+    android:resizeMode="horizontal|vertical"
+    android:targetCellHeight="2"
+    android:targetCellWidth="5"
+    android:updatePeriodMillis="0"
+    android:widgetCategory="home_screen" />

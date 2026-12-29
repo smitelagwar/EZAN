@@ -1,0 +1,164 @@
+<resources>
+    <string name="app_name">Vakit</string>
+
+    <!-- Bottom Navigation -->
+    <string name="nav_prayers">Vakitler</string>
+    <string name="nav_imsakiye">İmsakiye</string>
+    <string name="nav_qibla">Kıble</string>
+    <string name="nav_settings">Ses ve Ayarlar</string>
+
+    <!-- Prayer Names -->
+    <string name="prayer_imsak">İmsak</string>
+    <string name="prayer_gunes">Güneş</string>
+    <string name="prayer_ogle">Öğle</string>
+    <string name="prayer_ikindi">İkindi</string>
+    <string name="prayer_aksam">Akşam</string>
+    <string name="prayer_yatsi">Yatsı</string>
+
+    <!-- Home Screen -->
+    <string name="next_prayer_label">Sıradaki Vakit</string>
+    <string name="remaining_time_label">Kalan Süre</string>
+    <string name="current_period_label">Mevcut Vakit</string>
+    <string name="todays_schedule_title">Günün Vakitleri</string>
+    <string name="source_offline_diyanet">Çevrimdışı · Diyanet Hesabı</string>
+    <string name="source_online_diyanet">Çevrimiçi · Diyanet Önbelleği</string>
+    <string name="sync_now_cd">Vakitleri güncelle</string>
+    <string name="select_city_cd">Şehir seç</string>
+    <string name="find_location_cd">Konumumu bul</string>
+    <string name="toggle_alert_cd">Vakit bildirim modunu değiştir</string>
+    <string name="configure_prayer_cd">Vakit ses ve hatırlatma ayarları</string>
+
+    <!-- Alert Modes -->
+    <string name="alert_mode_sound">Sesli</string>
+    <string name="alert_mode_vibrate">Titreşim</string>
+    <string name="alert_mode_silent">Sessiz</string>
+    <string name="reminder_off">Hatırlatma yok</string>
+    <string name="reminder_minutes_before">%1$d dk önce</string>
+
+    <!-- City Picker -->
+    <string name="city_picker_title">Şehir ve İlçe Seçimi</string>
+    <string name="city_search_placeholder">81 il veya ilçe ara (örn. İstanbul, Kadıköy)...</string>
+    <string name="use_gps_button">Konumumu Bul</string>
+    <string name="gps_detecting">Konum algılanıyor...</string>
+    <string name="gps_permission_denied">Konum izni verilmedi. Listeden şehrinizi seçebilirsiniz.</string>
+    <string name="gps_unavailable">Konum bilgisi alınamadı. Şehir listesinden seçim yapabilirsiniz.</string>
+    <string name="city_empty_search">Aramanızla eşleşen il veya ilçe bulunamadı.</string>
+
+    <!-- Imsakiye Screen -->
+    <string name="imsakiye_tab_monthly">Aylık Vakitler</string>
+    <string name="imsakiye_tab_holidays">Dini Günler</string>
+    <string name="imsakiye_prev_month_cd">Önceki ay</string>
+    <string name="imsakiye_next_month_cd">Sonraki ay</string>
+    <string name="imsakiye_today_badge">Bugün</string>
+    <string name="imsakiye_sync_button">Diyanet Güncelle</string>
+    <string name="holidays_days_left">%1$d gün kaldı</string>
+    <string name="holidays_today">Bugün</string>
+    <string name="holidays_passed">Geçti</string>
+
+    <!-- Qibla Screen -->
+    <string name="qibla_title">Kıble Pusulası</string>
+    <string name="qibla_bearing_label">Kıble Açısı</string>
+    <string name="qibla_distance_label">Kabe Mesafesi</string>
+    <string name="qibla_aligned_status">Kıble yönündesiniz</string>
+    <string name="qibla_turn_right">Sağa dönün</string>
+    <string name="qibla_turn_left">Sola dönün</string>
+    <string name="qibla_sensor_unavailable_title">Manyetik Sensör Bulunamadı</string>
+    <string name="qibla_sensor_unavailable_desc">Cihazınızda pusula sensörü yok veya devre dışı. Aşağıdaki sabit derece rehberini (Kuzey\'e göre saat yönünde) kullanabilirsiniz.</string>
+    <string name="qibla_calibration_hint">Daha yüksek hassasiyet için telefonunuzu havada 8 şeklinde yavaşça hareket ettirin.</string>
+    <string name="qibla_accuracy_high">Sensör Hassasiyeti: Yüksek</string>
+    <string name="qibla_accuracy_medium">Sensör Hassasiyeti: Orta</string>
+    <string name="qibla_accuracy_low">Kalibrasyon Önerilir</string>
+
+    <!-- Settings & Audio Screen -->
+    <string name="settings_title">Sesler ve Ayarlar</string>
+    <string name="section_sound_gallery">Ezan ve Zil Sesleri</string>
+    <string name="section_prayer_rules">Vakit Bazlı Bildirim Kuralları</string>
+    <string name="section_phone_compatibility">Telefon Uyumu ve Tanılama</string>
+    <string name="section_appearance_calibration">Görünüm ve Vakit İnce Ayarı</string>
+    <string name="pick_system_ringtone">Telefondan Zil Sesi Seç</string>
+    <string name="system_ringtone_active">Özel Telefon Sesi</string>
+    <string name="preview_play_cd">Sesi dinle</string>
+    <string name="preview_stop_cd">Sesi durdur</string>
+    <string name="test_notification_button">Test Bildirimi Gönder</string>
+    <string name="test_notification_sent">Test bildirimi gönderildi</string>
+    <string name="compat_notification_perm">Bildirim İzni</string>
+    <string name="compat_exact_alarm">Tam Zamanlı Alarm</string>
+    <string name="compat_boot_protection">Yeniden Başlatma Koruması</string>
+    <string name="compat_alarm_channel">Alarm Ses Kanalı Önceliği</string>
+    <string name="compat_alarm_channel_desc">Telefon sessizde olsa dahi İmsak/Ezan sesinin çalmasına yardımcı olur.</string>
+    <string name="compat_status_ok">Hazır</string>
+    <string name="compat_status_action">İzin Ver</string>
+    <string name="compat_status_active">Etkin</string>
+    <string name="theme_dynamic">Dinamik</string>
+    <string name="theme_light">Açık</string>
+    <string name="theme_dark">Koyu</string>
+    <string name="temkin_offset_label">Genel Vakit İnce Ayarı (dk)</string>
+    <string name="temkin_offset_desc">Gerekirse bulunduğunuz konuma göre tüm vakitleri ±10 dk aralığında kaydırabilirsiniz.</string>
+    <string name="close_cd">Kapat</string>
+    <string name="save_button">Kaydet</string>
+
+    <!-- Notifications -->
+    <string name="notif_channel_default_name">Ezan ve Vakit Bildirimleri</string>
+    <string name="notif_channel_default_desc">Namaz vakitleri geldiğinde çalan sesli ve titreşimli bildirimler.</string>
+    <string name="notif_channel_reminder_name">Vakit Öncesi Hatırlatmalar</string>
+    <string name="notif_channel_reminder_desc">Namaz vaktine belirlenen dakika kala yapılan uyarılar.</string>
+    <string name="notif_prayer_arrived_title">%1$s Vakti Girdi</string>
+    <string name="notif_prayer_arrived_body">%1$s için %2$s vakti (%3$s). Huzurlu vakitler dileriz.</string>
+    <string name="notif_reminder_title">%1$s Vaktine %2$d Dakika Kaldı</string>
+    <string name="notif_reminder_body">%1$s · %2$s vakti saat %3$s itibarıyla girecek.</string>
+    <string name="notif_friday_reminder_title">Hayırlı Cumalar · Cuma Vaktine %1$d Dk</string>
+    <string name="notif_friday_reminder_body">%1$s · Cuma (Öğle) ezanı saat %2$s. Hazırlık için hatırlatma.</string>
+    <string name="section_pre_reminder">Vakit Öncesi Uyarılar</string>
+    <string name="section_friday_special">Cuma Namazı Özel Ayarları</string>
+    <string name="compat_pause_during_call">Görüşmede Ezanı Durdur (AudioFocus)</string>
+    <string name="compat_pause_during_call_desc">Telefon veya WhatsApp görüşmesi sırasında ezanı otomatik durdurur, görüşmeyi bölmez.</string>
+    <string name="notif_stop_ezan_action">Ezanı Durdur</string>
+    <string name="notif_call_paused_suffix">Görüşme sırasında ezan sesi otomatik durduruldu.</string>
+    <string name="widget_name">Vakit · Ezan Saatleri</string>
+    <string name="widget_description">Tam genişlikli, yüksekliğe göre şekillenen canlı ezan vakti ve geri sayım ana ekran aracı.</string>
+    <string name="widget_add_title">Ana Ekran Widget\'ı</string>
+    <string name="widget_add_desc">Uygulamayı açmadan sıradaki vakti ve tüm günün saatlerini ana ekranınızda görün. Yüksekliğini sürükleyerek 4 farklı görünüm arasında geçiş yapabilirsiniz.</string>
+    <string name="widget_add_button">Ana Ekrana Widget Ekle</string>
+
+    <!-- Hardware Silence & Annual Background Cache -->
+    <string name="compat_silence_flip">Telefonu Ters Çevirince Ezanı Sustur</string>
+    <string name="compat_silence_flip_desc">Ezan okunurken ekrana bakmadan telefonu yüzüstü çevirdiğinizde sesi anında durdurur.</string>
+    <string name="compat_silence_volume_key">Ses Tuşuna Basınca Ezanı Sustur</string>
+    <string name="compat_silence_volume_key_desc">Ezan çalarken fiziksel ses kısma veya açma tuşuna basınca ezanı hemen susturur.</string>
+    <string name="cache_annual_button">Yıllık İndir (365 Gün)</string>
+    <string name="cache_annual_syncing">Yıllık İndiriliyor...</string>
+    <string name="cache_bg_refresh_title">Wi-Fi ve Şarjda Sessiz Otomatik Yenileme</string>
+    <string name="cache_bg_refresh_desc">Cihaz Wi-Fi\'ye bağlı ve şarjdayken 30 günlük süre dolmadan yeni vakitleri arka planda sessizce yeniler.</string>
+
+    <!-- Battery Optimization & Guaranteed Ezan Reliability -->
+    <string name="section_battery_health">Pil Optimizasyonu ve Kesin Ezan</string>
+    <string name="battery_health_ready">Mükemmel · Tüm Korumalar Hazır</string>
+    <string name="battery_health_attention">Dikkat · Pil Kısıtlaması Var</string>
+    <string name="battery_alarm_mode_title">Derin Uyku (Doze) Alarm Yöntemi</string>
+    <string name="battery_alarm_mode_clock">Çalar Saat (Önerilen)</string>
+    <string name="battery_alarm_mode_standard">Standart Alarm</string>
+    <string name="battery_alarm_mode_clock_desc">Android\'in en yüksek öncelikli çalar saat kanalını kullanır; telefon derin uykuda olsa bile ezanı tek saniye gecikmeden duyurur.</string>
+    <string name="battery_alarm_mode_standard_desc">Durum çubuğunda saat ikonu göstermez; standart tam zamanlı alarm kanalını kullanır.</string>
+    <string name="battery_exemption_title">Pil Optimizasyonu Muafiyeti</string>
+    <string name="battery_exemption_ok">Kısıtlanmamış</string>
+    <string name="battery_exemption_action">Pil Ayarını Aç</string>
+    <string name="battery_oem_guide_toggle">Cihazınıza Özel Adımlar</string>
+    <string name="battery_open_app_info">Uygulama Pil Ayarını Aç</string>
+
+    <!-- Categorized Settings, Elderly Reading Mode & Enhanced Ezan Audio -->
+    <string name="settings_cat_ezan">Ezan &amp; Uyarılar</string>
+    <string name="settings_cat_cuma_silent">Cuma &amp; Sessiz</string>
+    <string name="settings_cat_location_display">Konum &amp; Görünüm</string>
+    <string name="settings_cat_battery_device">Pil &amp; Cihaz</string>
+    <string name="elderly_mode_title">Büyük Yazı / Kolay Okuma</string>
+    <string name="elderly_mode_desc">Ana ekrandaki vakit saatlerini ve menü yazılarını ekstra büyük ve yüksek kontrastlı yapar.</string>
+    <string name="elderly_mode_on_badge">Kolay Okuma Açık</string>
+    <string name="elderly_mode_off_badge">Standart Boyut</string>
+    <string name="ezan_volume_title">Bağımsız Ezan Ses Seviyesi</string>
+    <string name="ezan_volume_desc">Telefonun genel zil sesinden bağımsız olarak ezanın yüzde kaç sesle okunacağını ayarlayın.</string>
+    <string name="ezan_volume_test_button">Bu Sesle Dene</string>
+    <string name="pick_audio_file_button">Cihazdan MP3 / Ezan Seç</string>
+    <string name="pick_audio_file_short">MP3 / Ses Dosyası Seç</string>
+    <string name="custom_audio_active_title">Özel Ezan Kaydı Etkin</string>
+    <string name="reset_to_default_makam">Dahili Makamlara Dön</string>
+</resources>

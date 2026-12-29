@@ -1,0 +1,285 @@
+package com.example.data
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.doublePreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.example.model.AlertMode
+import com.example.model.PrayerAlertConfig
+import com.example.model.PrayerType
+import com.example.model.ThemeMode
+import com.example.model.TurkishCity
+import com.example.model.UserPreferences
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+
+private val Context.vakitDataStore: DataStore<Preferences> by preferencesDataStore(name = "vakit_prefs")
+
+class PreferencesRepository(private val context: Context) {
+
+    private val keySetupComplete = booleanPreferencesKey("has_completed_setup")
+    private val keySelectedCity = stringPreferencesKey("selected_city_id")
+    private val keySelectedProvinceName = stringPreferencesKey("selected_province_name")
+    private val keySelectedDistrictName = stringPreferencesKey("selected_district_name")
+    private val keySelectedLocalityName = stringPreferencesKey("selected_locality_name")
+    private val keySelectedLat = doublePreferencesKey("selected_latitude")
+    private val keySelectedLon = doublePreferencesKey("selected_longitude")
+    private val keySelectedSehirId = stringPreferencesKey("selected_sehir_id")
+    private val keySelectedIlceId = stringPreferencesKey("selected_ilce_id")
+    private val keyThemeMode = stringPreferencesKey("theme_mode")
+    private val keyElderlyReadingMode = booleanPreferencesKey("elderly_reading_mode")
+    private val keyEzanVolumePercent = intPreferencesKey("ezan_volume_percent")
+    private val keyAlarmAudioStream = booleanPreferencesKey("use_alarm_audio_stream")
+    private val keyUseAlarmClock = booleanPreferencesKey("use_alarm_clock_for_prayers")
+    private val keyPauseEzanDuringCall = booleanPreferencesKey("pause_ezan_during_call")
+    private val keySilenceEzanOnFlip = booleanPreferencesKey("silence_ezan_on_flip")
+    private val keySilenceEzanOnVolumeKey = booleanPreferencesKey("silence_ezan_on_volume_key")
+    private val keyBackgroundAutoRefresh = booleanPreferencesKey("background_auto_refresh_enabled")
+    private val keyLastBackgroundSyncMillis = longPreferencesKey("last_background_sync_millis")
+    private val keyTemkinOffset = intPreferencesKey("temkin_offset_minutes")
+    private val keyAutoSilentEnabled = booleanPreferencesKey("auto_silent_enabled")
+    private val keyAutoSilentDuration = intPreferencesKey("auto_silent_duration_minutes")
+    private val keyPreReminderEnabled = booleanPreferencesKey("pre_reminder_enabled")
+    private val keyDefaultPreReminderMinutes = intPreferencesKey("default_pre_reminder_minutes")
+    private val keyFridayReminderEnabled = booleanPreferencesKey("friday_reminder_enabled")
+    private val keyFridayReminderMinutes = intPreferencesKey("friday_reminder_minutes")
+    private val keyFridayAutoSilentEnabled = booleanPreferencesKey("friday_auto_silent_enabled")
+    private val keyFridayAutoSilentDuration = intPreferencesKey("friday_auto_silent_duration_minutes")
+
+    private fun modeKey(type: PrayerType) = stringPreferencesKey("alert_mode_${type.key}")
+    private fun soundKey(type: PrayerType) = stringPreferencesKey("alert_sound_${type.key}")
+    private fun customUriKey(type: PrayerType) = stringPreferencesKey("alert_custom_uri_${type.key}")
+    private fun customNameKey(type: PrayerType) = stringPreferencesKey("alert_custom_name_${type.key}")
+    private fun reminderKey(type: PrayerType) = intPreferencesKey("alert_reminder_${type.key}")
+
+    val preferencesFlow: Flow<UserPreferences> = context.vakitDataStore.data.map { prefs ->
+        val defaultPreReminder = (prefs[keyDefaultPreReminderMinutes] ?: 15).let { mins ->
+            if (mins in UserPreferences.PRE_REMINDER_OPTIONS) mins else 15
+        }
+        val configs = PrayerType.entries.associateWith { type ->
+            PrayerAlertConfig(
+                prayerType = type,
+                alertMode = AlertMode.fromKey(prefs[modeKey(type)] ?: type.defaultAlertMode.key),
+                soundId = prefs[soundKey(type)] ?: type.defaultSoundId,
+                customRingtoneUri = prefs[customUriKey(type)]?.takeIf { it.isNotBlank() },
+                customRingtoneName = prefs[customNameKey(type)]?.takeIf { it.isNotBlank() },
+                preReminderMinutes = prefs[reminderKey(type)] ?: type.defaultReminderMinutes
+            )
+        }
+        val baseCity = TurkeyCitiesData.findById(prefs[keySelectedCity])
+        UserPreferences(
+            hasCompletedSetup = prefs[keySetupComplete] ?: false,
+            selectedCityId = baseCity.id,
+            selectedProvinceName = prefs[keySelectedProvinceName] ?: baseCity.province,
+            selectedDistrictName = prefs[keySelectedDistrictName] ?: baseCity.province,
+            selectedLocalityName = prefs[keySelectedLocalityName]?.takeIf { it.isNotBlank() },
+            selectedLatitude = prefs[keySelectedLat],
+            selectedLongitude = prefs[keySelectedLon],
+            selectedSehirId = prefs[keySelectedSehirId]?.takeIf { it.isNotBlank() } ?: baseCity.diyanetSehirId,
+            selectedIlceId = prefs[keySelectedIlceId]?.takeIf { it.isNotBlank() } ?: baseCity.diyanetIlceId,
+            themeMode = ThemeMode.fromKey(prefs[keyThemeMode]),
+            elderlyReadingMode = prefs[keyElderlyReadingMode] ?: false,
+            ezanVolumePercent = (prefs[keyEzanVolumePercent] ?: 85).coerceIn(
+                UserPreferences.EZAN_VOLUME_MIN,
+                UserPreferences.EZAN_VOLUME_MAX
+            ),
+            useAlarmAudioStream = prefs[keyAlarmAudioStream] ?: false,
+            useAlarmClockForPrayers = prefs[keyUseAlarmClock] ?: true,
+            pauseEzanDuringCall = prefs[keyPauseEzanDuringCall] ?: true,
+            silenceEzanOnFlip = prefs[keySilenceEzanOnFlip] ?: true,
+            silenceEzanOnVolumeKey = prefs[keySilenceEzanOnVolumeKey] ?: true,
+            backgroundAutoRefreshEnabled = prefs[keyBackgroundAutoRefresh] ?: true,
+            lastBackgroundSyncMillis = prefs[keyLastBackgroundSyncMillis] ?: 0L,
+            temkinOffsetMinutes = (prefs[keyTemkinOffset] ?: 0).coerceIn(-10, 10),
+            autoSilentEnabled = prefs[keyAutoSilentEnabled] ?: false,
+            autoSilentDurationMinutes = (prefs[keyAutoSilentDuration] ?: 15).let { dur ->
+                if (dur in UserPreferences.AUTO_SILENT_DURATIONS) dur else 15
+            },
+            preReminderEnabled = prefs[keyPreReminderEnabled] ?: true,
+            defaultPreReminderMinutes = defaultPreReminder,
+            fridayReminderEnabled = prefs[keyFridayReminderEnabled] ?: true,
+            fridayReminderMinutes = (prefs[keyFridayReminderMinutes] ?: 30).let { mins ->
+                if (mins in UserPreferences.FRIDAY_REMINDER_OPTIONS) mins else 30
+            },
+            fridayAutoSilentEnabled = prefs[keyFridayAutoSilentEnabled] ?: false,
+            fridayAutoSilentDurationMinutes = (prefs[keyFridayAutoSilentDuration] ?: 45).let { dur ->
+                if (dur in UserPreferences.FRIDAY_SILENT_DURATIONS) dur else 45
+            },
+            alertConfigs = configs
+        )
+    }
+
+    suspend fun getSnapshot(): UserPreferences = preferencesFlow.first()
+
+    suspend fun saveSelectedLocation(
+        city: TurkishCity,
+        markSetupComplete: Boolean = true
+    ) {
+        context.vakitDataStore.edit { prefs ->
+            prefs[keySelectedCity] = city.id
+            prefs[keySelectedProvinceName] = city.province
+            prefs[keySelectedDistrictName] = city.district?.takeIf { it.isNotBlank() } ?: city.province
+            prefs[keySelectedLocalityName] = city.locality.orEmpty()
+            prefs[keySelectedLat] = city.latitude
+            prefs[keySelectedLon] = city.longitude
+            prefs[keySelectedSehirId] = city.diyanetSehirId.orEmpty()
+            prefs[keySelectedIlceId] = city.diyanetIlceId.orEmpty()
+            if (markSetupComplete) {
+                prefs[keySetupComplete] = true
+            }
+        }
+    }
+
+    suspend fun setThemeMode(mode: ThemeMode) {
+        context.vakitDataStore.edit { it[keyThemeMode] = mode.key }
+    }
+
+    suspend fun setElderlyReadingMode(enabled: Boolean) {
+        context.vakitDataStore.edit { it[keyElderlyReadingMode] = enabled }
+    }
+
+    suspend fun setEzanVolumePercent(percent: Int) {
+        val clamped = percent.coerceIn(UserPreferences.EZAN_VOLUME_MIN, UserPreferences.EZAN_VOLUME_MAX)
+        context.vakitDataStore.edit { it[keyEzanVolumePercent] = clamped }
+    }
+
+    suspend fun setUseAlarmAudioStream(enabled: Boolean) {
+        context.vakitDataStore.edit { it[keyAlarmAudioStream] = enabled }
+    }
+
+    suspend fun setUseAlarmClockForPrayers(enabled: Boolean) {
+        context.vakitDataStore.edit { it[keyUseAlarmClock] = enabled }
+    }
+
+    suspend fun setPauseEzanDuringCall(enabled: Boolean) {
+        context.vakitDataStore.edit { it[keyPauseEzanDuringCall] = enabled }
+    }
+
+    suspend fun setSilenceEzanOnFlip(enabled: Boolean) {
+        context.vakitDataStore.edit { it[keySilenceEzanOnFlip] = enabled }
+    }
+
+    suspend fun setSilenceEzanOnVolumeKey(enabled: Boolean) {
+        context.vakitDataStore.edit { it[keySilenceEzanOnVolumeKey] = enabled }
+    }
+
+    suspend fun setBackgroundAutoRefreshEnabled(enabled: Boolean) {
+        context.vakitDataStore.edit { it[keyBackgroundAutoRefresh] = enabled }
+    }
+
+    suspend fun recordBackgroundSyncTimestamp(timestampMillis: Long = System.currentTimeMillis()) {
+        context.vakitDataStore.edit { it[keyLastBackgroundSyncMillis] = timestampMillis }
+    }
+
+    suspend fun setTemkinOffsetMinutes(minutes: Int) {
+        context.vakitDataStore.edit { it[keyTemkinOffset] = minutes.coerceIn(-10, 10) }
+    }
+
+    suspend fun setAutoSilentEnabled(enabled: Boolean) {
+        context.vakitDataStore.edit { it[keyAutoSilentEnabled] = enabled }
+    }
+
+    suspend fun setAutoSilentDurationMinutes(minutes: Int) {
+        val valid = if (minutes in UserPreferences.AUTO_SILENT_DURATIONS) minutes else 15
+        context.vakitDataStore.edit { it[keyAutoSilentDuration] = valid }
+    }
+
+    suspend fun setPreReminderEnabled(enabled: Boolean) {
+        context.vakitDataStore.edit { prefs ->
+            prefs[keyPreReminderEnabled] = enabled
+            if (enabled) {
+                val fallback = (prefs[keyDefaultPreReminderMinutes] ?: 15).let { mins ->
+                    if (mins in UserPreferences.PRE_REMINDER_OPTIONS) mins else 15
+                }
+                val allZero = PrayerType.entries.all { type ->
+                    (prefs[reminderKey(type)] ?: type.defaultReminderMinutes) == 0
+                }
+                if (allZero) {
+                    for (type in PrayerType.entries) {
+                        prefs[reminderKey(type)] = fallback
+                    }
+                }
+            }
+        }
+    }
+
+    suspend fun applyPreReminderToAllPrayers(minutes: Int) {
+        val valid = if (minutes in UserPreferences.PRE_REMINDER_OPTIONS) minutes else 15
+        context.vakitDataStore.edit { prefs ->
+            prefs[keyPreReminderEnabled] = true
+            prefs[keyDefaultPreReminderMinutes] = valid
+            for (type in PrayerType.entries) {
+                prefs[reminderKey(type)] = valid
+            }
+        }
+    }
+
+    suspend fun setFridayReminderEnabled(enabled: Boolean) {
+        context.vakitDataStore.edit { it[keyFridayReminderEnabled] = enabled }
+    }
+
+    suspend fun setFridayReminderMinutes(minutes: Int) {
+        val valid = if (minutes in UserPreferences.FRIDAY_REMINDER_OPTIONS) minutes else 30
+        context.vakitDataStore.edit { prefs ->
+            prefs[keyFridayReminderEnabled] = true
+            prefs[keyFridayReminderMinutes] = valid
+        }
+    }
+
+    suspend fun setFridayAutoSilentEnabled(enabled: Boolean) {
+        context.vakitDataStore.edit { it[keyFridayAutoSilentEnabled] = enabled }
+    }
+
+    suspend fun setFridayAutoSilentDurationMinutes(minutes: Int) {
+        val valid = if (minutes in UserPreferences.FRIDAY_SILENT_DURATIONS) minutes else 45
+        context.vakitDataStore.edit { it[keyFridayAutoSilentDuration] = valid }
+    }
+
+    suspend fun updatePrayerAlert(config: PrayerAlertConfig) {
+        val type = config.prayerType
+        context.vakitDataStore.edit { prefs ->
+            prefs[modeKey(type)] = config.alertMode.key
+            prefs[soundKey(type)] = config.soundId
+            prefs[customUriKey(type)] = config.customRingtoneUri.orEmpty()
+            prefs[customNameKey(type)] = config.customRingtoneName.orEmpty()
+            prefs[reminderKey(type)] = config.preReminderMinutes
+            if (config.preReminderMinutes > 0) {
+                prefs[keyPreReminderEnabled] = true
+            }
+        }
+    }
+
+    suspend fun applySoundToAllPrayers(
+        soundId: String,
+        customUri: String? = null,
+        customName: String? = null
+    ) {
+        context.vakitDataStore.edit { prefs ->
+            for (type in PrayerType.entries) {
+                prefs[soundKey(type)] = soundId
+                prefs[customUriKey(type)] = customUri.orEmpty()
+                prefs[customNameKey(type)] = customName.orEmpty()
+                if (type != PrayerType.GUNES) {
+                    prefs[modeKey(type)] = AlertMode.SOUND.key
+                }
+            }
+        }
+    }
+
+    suspend fun resetAllCustomAudioToDefaultMakam() {
+        context.vakitDataStore.edit { prefs ->
+            for (type in PrayerType.entries) {
+                prefs[soundKey(type)] = type.defaultSoundId
+                prefs[customUriKey(type)] = ""
+                prefs[customNameKey(type)] = ""
+            }
+        }
+    }
+}
