@@ -10,6 +10,7 @@
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
 
     <uses-feature
         android:name="android.hardware.sensor.compass"
@@ -39,6 +40,16 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".alarm.PrayerAlertActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:showOnLockScreen="true"
+            android:turnScreenOn="true"
+            android:theme="@style/Theme.MyApplication" />
+
         <receiver
             android:name=".alarm.PrayerAlarmReceiver"
             android:exported="false" />
@@ -49,6 +60,10 @@
 
         <receiver
             android:name=".alarm.EzanStopReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".alarm.LiveCountdownReceiver"
             android:exported="false" />
 
         <receiver

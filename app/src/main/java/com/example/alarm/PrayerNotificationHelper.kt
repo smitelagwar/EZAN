@@ -15,8 +15,10 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.audio.ActiveEzanPlayback
 import com.example.audio.EzanAudioFocusPlayer
 import com.example.audio.EzanPlaybackStartResult
+import com.example.audio.EzanStopReason
 import com.example.model.AlertMode
 import com.example.model.BuiltInSounds
 import com.example.model.PrayerAlertConfig
@@ -50,6 +52,21 @@ object PrayerNotificationHelper {
         return Uri.parse("android.resource://${context.packageName}/${builtIn.rawResId}")
     }
 
+    internal fun buildSilenceScreenTitle(
+        prayerType: PrayerType,
+        isPreReminder: Boolean,
+        reminderMinutes: Int,
+        isFridaySpecial: Boolean,
+        isSahurAlarm: Boolean,
+        isTest: Boolean
+    ): String = when {
+        isSahurAlarm -> "Sahur Vakti"
+        isFridaySpecial -> "Cuma Vakti"
+        isPreReminder && reminderMinutes > 0 -> "${prayerType.turkishDative} $reminderMinutes dk"
+        isTest -> "${prayerType.turkishName} Vakti"
+        else -> "${prayerType.turkishName} Vakti"
+    }
+
     fun showPrayerNotification(
         context: Context,
         prayerType: PrayerType,
@@ -61,15 +78,17 @@ object PrayerNotificationHelper {
         reminderMinutes: Int = 0,
         isTest: Boolean = false,
         isFridaySpecial: Boolean = false,
+        isSahurAlarm: Boolean = false,
         pauseDuringCall: Boolean = true,
         silenceOnFlip: Boolean = true,
         silenceOnVolumeKey: Boolean = true,
-        ezanVolumePercent: Int = 85
+        ezanVolumePercent: Int = 85,
+        fullScreenSilenceEnabled: Boolean = true
     ): Boolean {
         if (!hasNotificationPermission(context)) return false
-        if (config.alertMode == AlertMode.SILENT && !isTest && !isFridaySpecial) return false
+        if (config.alertMode == AlertMode.SILENT && !isTest && !isFridaySpecial && !isPreReminder && !isSahurAlarm) return false
 
-        val effectiveMode = if ((isTest || isFridaySpecial) && config.alertMode == AlertMode.SILENT) {
+        val effectiveMode = if ((isTest || isFridaySpecial || isPreReminder || isSahurAlarm) && config.alertMode == AlertMode.SILENT) {
             AlertMode.SOUND
         } else {
             config.alertMode
@@ -77,14 +96,43 @@ object PrayerNotificationHelper {
         val effectiveConfig = config.copy(alertMode = effectiveMode)
         val soundUri = resolveSoundUri(context, effectiveConfig)
 
+        val notificationId = when {
+            isTest -> 9901
+            isFridaySpecial -> 9801
+            isSahurAlarm -> 9802
+            else -> prayerType.ordinal * 10 + if (isPreReminder) 1 else 0
+        }
+
+        val playbackInfo = ActiveEzanPlayback(
+            prayerType = prayerType,
+            title = buildSilenceScreenTitle(
+                prayerType = prayerType,
+                isPreReminder = isPreReminder,
+                reminderMinutes = reminderMinutes,
+                isFridaySpecial = isFridaySpecial,
+                isSahurAlarm = isSahurAlarm,
+                isTest = isTest
+            ),
+            subtitle = cityName,
+            timeDisplay = prayerTime,
+            soundLabel = effectiveConfig.effectiveSoundLabel,
+            notificationId = notificationId,
+            isSahurAlarm = isSahurAlarm,
+            isPreReminder = isPreReminder,
+            isFridaySpecial = isFridaySpecial,
+            isTest = isTest,
+            silenceOnFlipEnabled = silenceOnFlip,
+            silenceOnVolumeKeyEnabled = silenceOnVolumeKey
+        )
+
         val callActiveNow = pauseDuringCall && EzanAudioFocusPlayer.isCallInProgress(context)
 
         // When SOUND mode is active, drive audio through EzanAudioFocusPlayer so AudioFocus,
-        // independent ezan volume, flip-face-down, and volume keys work reliably.
+        // independent ezan volume, flip-face-down, volume keys, and the giant Sustur UI stay in sync.
         var playbackResult: EzanPlaybackStartResult? = null
         if (effectiveMode == AlertMode.SOUND && soundUri != null) {
             playbackResult = if (callActiveNow) {
-                EzanAudioFocusPlayer.stop()
+                EzanAudioFocusPlayer.stop(EzanStopReason.PHONE_CALL_OR_FOCUS_LOSS)
                 EzanPlaybackStartResult.SUPPRESSED_FOR_CALL
             } else {
                 EzanAudioFocusPlayer.play(
@@ -94,7 +142,8 @@ object PrayerNotificationHelper {
                     pauseDuringCall = pauseDuringCall,
                     silenceOnFlip = silenceOnFlip,
                     silenceOnVolumeKey = silenceOnVolumeKey,
-                    volumePercent = ezanVolumePercent
+                    volumePercent = ezanVolumePercent,
+                    playbackInfo = playbackInfo
                 )
             }
         }
@@ -103,24 +152,40 @@ object PrayerNotificationHelper {
             playbackResult == EzanPlaybackStartResult.SUPPRESSED_FOR_CALL ||
             playbackResult == EzanPlaybackStartResult.SUPPRESSED_NO_FOCUS
 
+        val playbackStarted = playbackResult == EzanPlaybackStartResult.STARTED
+
+        val presentationMode = AlertPresentationPolicy.resolve(
+            playbackStarted = playbackStarted,
+            fullScreenSilenceEnabled = fullScreenSilenceEnabled,
+            isAppInForeground = AlertPresentationPolicy.isAppInForeground,
+            isDeviceLockedOrScreenOff = AlertPresentationPolicy.isDeviceLockedOrScreenOff(context),
+            canUseFullScreenIntent = AlertPresentationPolicy.canUseFullScreenIntent(context)
+        )
+
         val channelId = ensureChannel(
             context = context,
             mode = if (suppressedForCall) AlertMode.SILENT else effectiveMode
         )
 
-        val notificationId = when {
-            isTest -> 9901
-            isFridaySpecial -> 9801
-            else -> prayerType.ordinal * 10 + if (isPreReminder) 1 else 0
-        }
-
-        val openIntent = Intent(context, MainActivity::class.java).apply {
+        val mainOpenIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
-        val pendingIntent = PendingIntent.getActivity(
+        val mainPendingIntent = PendingIntent.getActivity(
             context,
-            if (isFridaySpecial) 98 else prayerType.ordinal,
-            openIntent,
+            when {
+                isFridaySpecial -> 98
+                isSahurAlarm -> 99
+                else -> prayerType.ordinal
+            },
+            mainOpenIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val alertScreenIntent = PrayerAlertActivity.buildLaunchIntent(context, playbackInfo)
+        val alertScreenPendingIntent = PendingIntent.getActivity(
+            context,
+            5000 + notificationId,
+            alertScreenIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
@@ -137,6 +202,10 @@ object PrayerNotificationHelper {
 
         val title = when {
             isTest -> "Vakit Test Bildirimi · ${prayerType.turkishName}"
+            isSahurAlarm -> context.getString(
+                R.string.notif_sahur_title,
+                reminderMinutes
+            )
             isFridaySpecial -> context.getString(
                 R.string.notif_friday_reminder_title,
                 reminderMinutes
@@ -151,6 +220,11 @@ object PrayerNotificationHelper {
 
         val baseBody = when {
             isTest -> "$cityName · Seçili ses: ${effectiveConfig.effectiveSoundLabel}"
+            isSahurAlarm -> context.getString(
+                R.string.notif_sahur_body,
+                cityName,
+                prayerTime
+            )
             isFridaySpecial -> context.getString(
                 R.string.notif_friday_reminder_body,
                 cityName,
@@ -176,29 +250,44 @@ object PrayerNotificationHelper {
             baseBody
         }
 
+        // When audio is playing, tapping anywhere on the heads-up banner opens the giant one-tap
+        // Sustur screen so elderly users never struggle to hit a tiny notification action label.
+        val contentIntent = if (playbackStarted) alertScreenPendingIntent else mainPendingIntent
+
         val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.drawable.ic_notification_gun)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setPriority(
                 if (suppressedForCall) NotificationCompat.PRIORITY_LOW
                 else NotificationCompat.PRIORITY_HIGH
             )
             .setCategory(
-                if (useAlarmStream && !suppressedForCall) NotificationCompat.CATEGORY_ALARM
-                else NotificationCompat.CATEGORY_REMINDER
+                if ((useAlarmStream || presentationMode == AlertPresentationMode.LOCK_SCREEN_FULL_SCREEN) && !suppressedForCall) {
+                    NotificationCompat.CATEGORY_ALARM
+                } else {
+                    NotificationCompat.CATEGORY_REMINDER
+                }
             )
             .setAutoCancel(true)
-            .setContentIntent(pendingIntent)
+            .setContentIntent(contentIntent)
             .setDeleteIntent(stopPendingIntent)
 
-        if (playbackResult == EzanPlaybackStartResult.STARTED) {
+        if (playbackStarted) {
             builder.addAction(
-                0,
+                R.drawable.ic_vakit_bell_off,
                 context.getString(R.string.notif_stop_ezan_action),
                 stopPendingIntent
             )
+        }
+
+        // Only attach fullScreenIntent when the screen is off/locked AND user + system permit it.
+        // While the user is actively using another app (HEADS_UP_BANNER) or already inside ezan vakti
+        // (IN_APP_OVERLAY), never force-launch a second full-screen Activity over their current work.
+        if (presentationMode == AlertPresentationMode.LOCK_SCREEN_FULL_SCREEN) {
+            builder.setFullScreenIntent(alertScreenPendingIntent, true)
         }
 
         // Legacy API 24–25 vibration fallback (sound itself is handled by EzanAudioFocusPlayer)
@@ -258,9 +347,11 @@ object PrayerNotificationHelper {
                 description = context.getString(R.string.notif_channel_default_desc)
                 enableVibration(vibrate)
                 setSound(null, null)
+                lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
             }
             manager.createNotificationChannel(channel)
         }
         return channelId
     }
 }
+

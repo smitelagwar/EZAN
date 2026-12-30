@@ -10,9 +10,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import com.example.model.AnimationLevel
 
 val LocalElderlyReadingMode = staticCompositionLocalOf { false }
+val LocalIsDarkTheme = staticCompositionLocalOf { false }
+val LocalAnimationLevel = staticCompositionLocalOf { AnimationLevel.FULL }
 
 private val LightColorScheme = lightColorScheme(
     primary = EmeraldPrimary,
@@ -31,10 +35,11 @@ private val LightColorScheme = lightColorScheme(
     onBackground = InkOnBackground,
     surface = AlabasterSurface,
     onSurface = InkOnBackground,
-    surfaceContainerLowest = CardSurfaceLight,
-    surfaceContainerLow = ColorTokens.LightCardElevated,
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFF6F4EE),
     surfaceContainer = CardSurfaceLight,
     surfaceContainerHigh = SurfaceVariantLight,
+    surfaceContainerHighest = Color(0xFFDEDAD0),
     surfaceVariant = SurfaceVariantLight,
     onSurfaceVariant = OnSurfaceVariantLight,
     outline = OutlineLight,
@@ -45,6 +50,7 @@ private val HighContrastLightColorScheme = LightColorScheme.copy(
     primary = HighContrastEmeraldLight,
     background = HighContrastBgLight,
     surface = HighContrastBgLight,
+    surfaceContainer = Color(0xFFFFFFFF),
     onBackground = HighContrastInkLight,
     onSurface = HighContrastInkLight,
     onSurfaceVariant = HighContrastMutedLight,
@@ -69,10 +75,11 @@ private val DarkColorScheme = darkColorScheme(
     onBackground = StarlightOnBackground,
     surface = MidnightSurface,
     onSurface = StarlightOnBackground,
-    surfaceContainerLowest = ColorTokens.DarkCardDeep,
-    surfaceContainerLow = CardSurfaceDark,
+    surfaceContainerLowest = Color(0xFF141617),
+    surfaceContainerLow = Color(0xFF1C1F21),
     surfaceContainer = CardSurfaceDark,
     surfaceContainerHigh = SurfaceVariantDark,
+    surfaceContainerHighest = Color(0xFF313538),
     surfaceVariant = SurfaceVariantDark,
     onSurfaceVariant = OnSurfaceVariantDark,
     outline = OutlineDark,
@@ -83,6 +90,7 @@ private val HighContrastDarkColorScheme = DarkColorScheme.copy(
     primary = HighContrastTurquoiseDark,
     background = HighContrastBgDark,
     surface = HighContrastBgDark,
+    surfaceContainer = Color(0xFF1C1F21),
     onBackground = HighContrastStarlightDark,
     onSurface = HighContrastStarlightDark,
     onSurfaceVariant = HighContrastMutedDark,
@@ -90,22 +98,18 @@ private val HighContrastDarkColorScheme = DarkColorScheme.copy(
     outlineVariant = HighContrastOutlineVariantDark
 )
 
-private object ColorTokens {
-    val LightCardElevated = androidx.compose.ui.graphics.Color(0xFFFDFCF9)
-    val DarkCardDeep = androidx.compose.ui.graphics.Color(0xFF0F1A22)
-}
-
 val VakitShapes = Shapes(
     small = RoundedCornerShape(12.dp),
     medium = RoundedCornerShape(18.dp),
-    large = RoundedCornerShape(24.dp),
-    extraLarge = RoundedCornerShape(30.dp)
+    large = RoundedCornerShape(22.dp),
+    extraLarge = RoundedCornerShape(28.dp)
 )
 
 @Composable
 fun VakitTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     elderlyReadingMode: Boolean = false,
+    animationLevel: AnimationLevel = AnimationLevel.FULL,
     content: @Composable () -> Unit
 ) {
     val colorScheme = when {
@@ -118,7 +122,11 @@ fun VakitTheme(
         createScaledTypography(elderlyReadingMode)
     }
 
-    CompositionLocalProvider(LocalElderlyReadingMode provides elderlyReadingMode) {
+    CompositionLocalProvider(
+        LocalElderlyReadingMode provides elderlyReadingMode,
+        LocalIsDarkTheme provides darkTheme,
+        LocalAnimationLevel provides animationLevel
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = typography,

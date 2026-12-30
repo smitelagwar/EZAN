@@ -2,6 +2,7 @@ package com.example.domain
 
 import com.example.data.TurkeyCitiesData
 import com.example.model.DailyPrayerTimes
+import com.example.model.FastingCountdown
 import com.example.model.NextPrayerCountdown
 import com.example.model.PrayerType
 import com.example.model.ReligiousHoliday
@@ -182,6 +183,8 @@ object DiyanetPrayerCalculator {
 
         val nextIdx = entries.indexOfFirst { it.third > nowSeconds }
 
+        val nowMillis = now.timeInMillis
+
         return if (nextIdx == -1) {
             // After Yatsı -> counting down to tomorrow's İmsak
             val prevSec = entries.last().third
@@ -196,7 +199,8 @@ object DiyanetPrayerCalculator {
                 remainingHours = remaining / 3600,
                 remainingMinutes = (remaining % 3600) / 60,
                 remainingSeconds = remaining % 60,
-                periodProgress = progress
+                periodProgress = progress,
+                targetEpochMillis = nowMillis + remaining * 1_000L
             )
         } else if (nextIdx == 0) {
             // Before today's İmsak -> still in Yatsı period from previous night
@@ -212,7 +216,8 @@ object DiyanetPrayerCalculator {
                 remainingHours = remaining / 3600,
                 remainingMinutes = (remaining % 3600) / 60,
                 remainingSeconds = remaining % 60,
-                periodProgress = progress
+                periodProgress = progress,
+                targetEpochMillis = nowMillis + remaining * 1_000L
             )
         } else {
             val prev = entries[nextIdx - 1]
@@ -227,8 +232,130 @@ object DiyanetPrayerCalculator {
                 remainingHours = remaining / 3600,
                 remainingMinutes = (remaining % 3600) / 60,
                 remainingSeconds = remaining % 60,
-                periodProgress = progress
+                periodProgress = progress,
+                targetEpochMillis = nowMillis + remaining * 1_000L
             )
+        }
+    }
+
+    /**
+     * Detects whether the given date falls in Ramadan (9th Hijri month).
+     * Prefers official Diyanet Hijri text when available; otherwise uses the civil Hijri engine.
+     */
+    fun isRamadanDate(
+        now: Calendar = nowInTurkey(),
+        hijriDisplay: String? = null
+    ): Boolean {
+        val cleanHijri = hijriDisplay?.trim().orEmpty()
+        if (cleanHijri.isNotEmpty()) {
+            if (cleanHijri.contains("Ramazan", ignoreCase = true) ||
+                cleanHijri.contains("Ramadan", ignoreCase = true)
+            ) {
+                return true
+            }
+            if (hijriMonths.any { cleanHijri.contains(it, ignoreCase = true) }) {
+                return false
+            }
+        }
+        val hijri = gregorianToHijri(
+            now.get(Calendar.YEAR),
+            now.get(Calendar.MONTH) + 1,
+            now.get(Calendar.DAY_OF_MONTH)
+        )
+        return hijri.month == 9
+    }
+
+    /**
+     * Smart İftar / Sahur countdown:
+     * - Between İmsak and Akşam -> counts down cleanly to today's İftar (Akşam)
+     * - Before today's İmsak -> counts down cleanly to today's Sahur (İmsak)
+     * - After today's Akşam -> counts down cleanly to tomorrow's Sahur (İmsak)
+     */
+    fun computeFastingCountdown(
+        today: DailyPrayerTimes,
+        tomorrow: DailyPrayerTimes,
+        now: Calendar = nowInTurkey()
+    ): FastingCountdown {
+        val nowSeconds = now.get(Calendar.HOUR_OF_DAY) * 3600 +
+            now.get(Calendar.MINUTE) * 60 +
+            now.get(Calendar.SECOND)
+        val nowMillis = now.timeInMillis
+
+        val todayImsakSec = parseHhMmToSeconds(today.imsak)
+        val todayAksamSec = parseHhMmToSeconds(today.aksam)
+
+        return when {
+            nowSeconds in todayImsakSec until todayAksamSec -> {
+                val total = (todayAksamSec - todayImsakSec).coerceAtLeast(1)
+                val remaining = (todayAksamSec - nowSeconds).coerceAtLeast(0)
+                val progress = ((nowSeconds - todayImsakSec).toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                FastingCountdown(
+                    isIftarTarget = true,
+                    targetTitle = "İftara Kalan",
+                    targetDative = "İftara",
+                    targetTime = today.aksam,
+                    fromLabel = "İmsak",
+                    toLabel = "İftar",
+                    remainingHours = remaining / 3600,
+                    remainingMinutes = (remaining % 3600) / 60,
+                    remainingSeconds = remaining % 60,
+                    periodProgress = progress,
+                    targetEpochMillis = nowMillis + remaining * 1_000L
+                )
+            }
+            nowSeconds < todayImsakSec -> {
+                val prevAksamSec = todayAksamSec - 86400
+                val total = (todayImsakSec - prevAksamSec).coerceAtLeast(1)
+                val remaining = (todayImsakSec - nowSeconds).coerceAtLeast(0)
+                val progress = ((nowSeconds - prevAksamSec).toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                FastingCountdown(
+                    isIftarTarget = false,
+                    targetTitle = "Sahura Kalan",
+                    targetDative = "Sahura",
+                    targetTime = today.imsak,
+                    fromLabel = "İftar",
+                    toLabel = "Sahur",
+                    remainingHours = remaining / 3600,
+                    remainingMinutes = (remaining % 3600) / 60,
+                    remainingSeconds = remaining % 60,
+                    periodProgress = progress,
+                    targetEpochMillis = nowMillis + remaining * 1_000L
+                )
+            }
+            else -> {
+                val tomorrowImsakSec = parseHhMmToSeconds(tomorrow.imsak) + 86400
+                val total = (tomorrowImsakSec - todayAksamSec).coerceAtLeast(1)
+                val remaining = (tomorrowImsakSec - nowSeconds).coerceAtLeast(0)
+                val progress = ((nowSeconds - todayAksamSec).toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                FastingCountdown(
+                    isIftarTarget = false,
+                    targetTitle = "Sahura Kalan",
+                    targetDative = "Sahura",
+                    targetTime = tomorrow.imsak,
+                    fromLabel = "İftar",
+                    toLabel = "Sahur",
+                    remainingHours = remaining / 3600,
+                    remainingMinutes = (remaining % 3600) / 60,
+                    remainingSeconds = remaining % 60,
+                    periodProgress = progress,
+                    targetEpochMillis = nowMillis + remaining * 1_000L
+                )
+            }
+        }
+    }
+
+    /**
+     * Compact Turkish remaining time label for notifications & headers:
+     * e.g. "1 sa 12 dk", "45 dk", "2 sa", "< 1 dk"
+     */
+    fun formatTurkishShortRemaining(hours: Int, minutes: Int): String {
+        val h = hours.coerceAtLeast(0)
+        val m = minutes.coerceAtLeast(0)
+        return when {
+            h > 0 && m > 0 -> "$h sa $m dk"
+            h > 0 -> "$h sa"
+            m > 0 -> "$m dk"
+            else -> "1 dk'dan az"
         }
     }
 

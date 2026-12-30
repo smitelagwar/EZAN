@@ -60,15 +60,15 @@ class PrayerAudioPreviewPlayer(private val context: Context) {
         if (EzanAudioFocusPlayer.isCallInProgress(context)) return
         val option = BuiltInSounds.findById(soundId)
         val uri = Uri.parse("android.resource://${context.packageName}/${option.rawResId}")
-        // Makam previews play 2 full passes (~10-12s) so users clearly hear the makam & volume
-        val repeatOnce = option.category == SoundCategory.MAKAM
+        // Real human ezan previews play smoothly up to 24s; chimes play cleanly once (~3-5s)
+        val isRealEzan = option.category == SoundCategory.EZAN
         startPlayback(
             uri = uri,
             idKey = soundId,
             useAlarmStream = useAlarmStream,
             volumePercent = volumePercent,
-            extraRepeats = if (repeatOnce) 1 else 0,
-            maxDurationMs = if (repeatOnce) 16_000L else 10_000L
+            extraRepeats = 0,
+            maxDurationMs = if (isRealEzan) 24_000L else 8_000L
         )
     }
 
@@ -122,7 +122,7 @@ class PrayerAudioPreviewPlayer(private val context: Context) {
                 return
             }
 
-            val fineGain = applyPreviewVolume(streamType, volumePercent.coerceIn(15, 100))
+            val fineGain = applyPreviewVolume(streamType, volumePercent.coerceIn(1, 100))
             remainingBuiltInRepeats = extraRepeats
 
             val player = MediaPlayer().apply {
@@ -163,9 +163,9 @@ class PrayerAudioPreviewPlayer(private val context: Context) {
     }
 
     private fun applyPreviewVolume(streamType: Int, volumePercent: Int): Float {
-        val am = audioManager ?: return (volumePercent / 100f).coerceIn(0.15f, 1.0f)
+        val am = audioManager ?: return (volumePercent / 100f).coerceIn(0.08f, 1.0f)
         val maxVol = runCatching { am.getStreamMaxVolume(streamType) }.getOrDefault(0)
-        if (maxVol <= 0) return (volumePercent / 100f).coerceIn(0.15f, 1.0f)
+        if (maxVol <= 0) return (volumePercent / 100f).coerceIn(0.08f, 1.0f)
 
         val currentVol = runCatching { am.getStreamVolume(streamType) }.getOrDefault(-1)
         val targetIndex = EzanAudioFocusPlayer.computeTargetStreamVolumeIndex(maxVol, volumePercent)
@@ -179,15 +179,9 @@ class PrayerAudioPreviewPlayer(private val context: Context) {
         }.getOrDefault(false)
 
         if (!applied) {
-            return (volumePercent / 100f).coerceIn(0.15f, 1.0f)
+            return (targetIndex.toFloat() / maxVol.toFloat()).coerceIn(0.08f, 1.0f)
         }
-        val achievedFraction = targetIndex.toFloat() / maxVol.toFloat()
-        val desiredFraction = volumePercent / 100f
-        return if (achievedFraction > 0f) {
-            (desiredFraction / achievedFraction).coerceIn(0.35f, 1.0f)
-        } else {
-            1.0f
-        }
+        return 1.0f
     }
 
     private fun restorePreviewVolume() {

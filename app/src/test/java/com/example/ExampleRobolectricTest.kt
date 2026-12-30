@@ -116,7 +116,7 @@ class ExampleRobolectricTest {
     fun `audio focus suppresses ezan during phone or VoIP calls`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val audioManager = context.getSystemService(AudioManager::class.java)!!
-        val soundUri = android.net.Uri.parse("android.resource://${context.packageName}/${R.raw.ezan_hicaz}")
+        val soundUri = android.net.Uri.parse("android.resource://${context.packageName}/${R.raw.zil_billur}")
 
         assertTrue(UserPreferences().pauseEzanDuringCall)
 
@@ -423,4 +423,315 @@ class ExampleRobolectricTest {
         assertEquals(85, fresh.ezanVolumePercent)
         assertEquals(com.example.model.ThemeMode.DYNAMIC, fresh.themeMode)
     }
+
+    @Test
+    fun `built-in sound catalog prioritizes distinct chimes first and includes 3 verified ezan recordings`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val all = com.example.model.BuiltInSounds.all
+
+        // Chimes come first, optional ezans second
+        assertEquals(
+            listOf(com.example.model.SoundCategory.CHIME, com.example.model.SoundCategory.EZAN),
+            com.example.model.SoundCategory.entries
+        )
+        val chimes = all.filter { it.category == com.example.model.SoundCategory.CHIME }
+        val ezans = all.filter { it.category == com.example.model.SoundCategory.EZAN }
+        assertTrue("Expected at least 5 distinct notification chimes", chimes.size >= 5)
+        assertEquals("Expected 3 optional real human ezan recordings", 3, ezans.size)
+
+        // Every prayer defaults to a calm notification chime, NOT long ezan playback
+        assertTrue(
+            "All default prayer sounds should be notification chimes",
+            PrayerType.entries.all {
+                com.example.model.BuiltInSounds.findById(it.defaultSoundId).category == com.example.model.SoundCategory.CHIME
+            }
+        )
+
+        // Every raw resource must be unique, readable, non-empty, and distinct in content
+        val uniqueResIds = all.map { it.rawResId }.toSet()
+        assertEquals("Every sound must map to a unique raw resource", all.size, uniqueResIds.size)
+
+        val byteHashes = mutableSetOf<Int>()
+        for (sound in all) {
+            val bytes = context.resources.openRawResource(sound.rawResId).use { it.readBytes() }
+            assertTrue("Sound ${sound.id} must be non-empty", bytes.size > 16_000)
+            byteHashes.add(bytes.contentHashCode())
+        }
+        assertEquals("Every audio file must contain distinct audio data", all.size, byteHashes.size)
+
+        // Legacy saved sound IDs migrate safely without crashing
+        assertEquals("ezan_klasik", com.example.model.BuiltInSounds.findById("ezan_hicaz").id)
+        assertEquals("zil_billur", com.example.model.BuiltInSounds.findById("ezan_ussak").id)
+    }
+
+    @Test
+    fun `per-prayer on-time and pre-reminder alerts schedule independently in all 4 combinations`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val alarmManager = context.getSystemService(AlarmManager::class.java)!!
+        val city = TurkeyCitiesData.defaultCity
+        val today = DiyanetPrayerCalculator.calculateDay(city, 2026, 12, 29, 0)
+        val tomorrow = DiyanetPrayerCalculator.calculateDay(city, 2026, 12, 30, 0)
+
+        // Configure 4 distinct combinations:
+        // - AKSAM: BOTH OFF (user doesn't want Akşam)
+        // - YATSI: BOTH ON (on-time SOUND + 15 dk pre-reminder)
+        // - IKINDI: ONLY pre-reminder ON (on-time SILENT + 10 dk pre-reminder)
+        // - OGLE: ONLY on-time ON (on-time SOUND + 0 dk pre-reminder)
+        val customConfigs = PrayerType.entries.associateWith { type ->
+            when (type) {
+                PrayerType.AKSAM -> com.example.model.PrayerAlertConfig(
+                    prayerType = type,
+                    alertMode = com.example.model.AlertMode.SILENT,
+                    preReminderMinutes = 0
+                )
+                PrayerType.YATSI -> com.example.model.PrayerAlertConfig(
+                    prayerType = type,
+                    alertMode = com.example.model.AlertMode.SOUND,
+                    preReminderMinutes = 15
+                )
+                PrayerType.IKINDI -> com.example.model.PrayerAlertConfig(
+                    prayerType = type,
+                    alertMode = com.example.model.AlertMode.SILENT,
+                    preReminderMinutes = 10
+                )
+                PrayerType.OGLE -> com.example.model.PrayerAlertConfig(
+                    prayerType = type,
+                    alertMode = com.example.model.AlertMode.SOUND,
+                    preReminderMinutes = 0
+                )
+                else -> com.example.model.PrayerAlertConfig(
+                    prayerType = type,
+                    alertMode = com.example.model.AlertMode.SILENT,
+                    preReminderMinutes = 0
+                )
+            }
+        }
+        val prefs = UserPreferences(
+            preReminderEnabled = true,
+            fridayReminderEnabled = false,
+            autoSilentEnabled = false,
+            fridayAutoSilentEnabled = false,
+            alertConfigs = customConfigs
+        )
+
+        // Verify summary labels match user expectations
+        assertEquals("Kapalı", customConfigs[PrayerType.AKSAM]!!.summaryLabel(true))
+        assertEquals("Yalnızca 10 dk önce", customConfigs[PrayerType.IKINDI]!!.summaryLabel(true))
+        assertFalse(customConfigs[PrayerType.AKSAM]!!.hasAnyAlert(true))
+        assertTrue(customConfigs[PrayerType.IKINDI]!!.hasAnyAlert(true))
+
+        PrayerAlarmScheduler.invalidateScheduleCache()
+        PrayerAlarmScheduler.scheduleUpcomingAlarms(context, prefs, today, tomorrow, forceReschedule = true)
+
+        val scheduled = Shadows.shadowOf(alarmManager).scheduledAlarms.map { alarm ->
+            val intent = Shadows.shadowOf(alarm.operation).savedIntent
+            Triple(
+                intent.getStringExtra(PrayerAlarmScheduler.EXTRA_PRAYER_KEY),
+                intent.getBooleanExtra(PrayerAlarmScheduler.EXTRA_IS_REMINDER, false),
+                intent.getIntExtra(PrayerAlarmScheduler.EXTRA_REMINDER_MINUTES, 0)
+            )
+        }
+
+        // AKSAM: zero alarms
+        assertFalse("Akşam should have no alarms", scheduled.any { it.first == PrayerType.AKSAM.key })
+
+        // YATSI: both main and 15-min reminder alarms
+        assertTrue("Yatsı should have main alarm", scheduled.any { it.first == PrayerType.YATSI.key && !it.second })
+        assertTrue("Yatsı should have 15m pre-reminder", scheduled.any { it.first == PrayerType.YATSI.key && it.second && it.third == 15 })
+
+        // IKINDI: ONLY 10-min pre-reminder (no main alarm)
+        assertFalse("İkindi should NOT have main alarm", scheduled.any { it.first == PrayerType.IKINDI.key && !it.second })
+        assertTrue("İkindi MUST still have 10m pre-reminder", scheduled.any { it.first == PrayerType.IKINDI.key && it.second && it.third == 10 })
+
+        // OGLE: ONLY main alarm (no pre-reminder)
+        assertTrue("Öğle should have main alarm", scheduled.any { it.first == PrayerType.OGLE.key && !it.second })
+        assertFalse("Öğle should NOT have pre-reminder", scheduled.any { it.first == PrayerType.OGLE.key && it.second })
+    }
+
+    @Test
+    fun `live countdown notification formats natural Turkish standard and ramadan strings`() {
+        val standardCountdown = com.example.model.NextPrayerCountdown(
+            currentPeriod = PrayerType.IKINDI,
+            nextPrayer = PrayerType.AKSAM,
+            nextPrayerTime = "17:42",
+            remainingHours = 1,
+            remainingMinutes = 12,
+            remainingSeconds = 30,
+            periodProgress = 0.6f,
+            targetEpochMillis = System.currentTimeMillis() + 4_350_000L
+        )
+        assertEquals(
+            "Akşama 1 sa 12 dk · 17:42",
+            com.example.alarm.LiveCountdownNotificationHelper.formatLiveTitle(
+                countdown = standardCountdown,
+                fastingCountdown = null,
+                isFastingModeActive = false
+            )
+        )
+
+        val iftarCountdown = com.example.model.FastingCountdown(
+            isIftarTarget = true,
+            targetTitle = "İftara Kalan",
+            targetDative = "İftara",
+            targetTime = "19:18",
+            fromLabel = "İmsak",
+            toLabel = "İftar",
+            remainingHours = 2,
+            remainingMinutes = 5,
+            remainingSeconds = 0,
+            periodProgress = 0.72f,
+            targetEpochMillis = System.currentTimeMillis() + 7_500_000L
+        )
+        assertEquals(
+            "İftara 2 sa 5 dk · 19:18",
+            com.example.alarm.LiveCountdownNotificationHelper.formatLiveTitle(
+                countdown = standardCountdown,
+                fastingCountdown = iftarCountdown,
+                isFastingModeActive = true
+            )
+        )
+
+        assertEquals(
+            "İstanbul",
+            com.example.alarm.LiveCountdownNotificationHelper.formatLiveSubtitle("İstanbul", isMutedToday = false)
+        )
+        assertEquals(
+            "İstanbul · Bugünlük sessizde",
+            com.example.alarm.LiveCountdownNotificationHelper.formatLiveSubtitle("İstanbul", isMutedToday = true)
+        )
+    }
+
+    @Test
+    fun `mute today skips todays alarms, keeps tomorrow armed, and auto-resets after midnight`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val alarmManager = context.getSystemService(AlarmManager::class.java)!!
+        val city = TurkeyCitiesData.defaultCity
+        val today = DiyanetPrayerCalculator.calculateDay(city, 2026, 12, 29, 0)
+        val tomorrow = DiyanetPrayerCalculator.calculateDay(city, 2026, 12, 30, 0)
+
+        val mutedPrefs = UserPreferences(
+            mutedUntilDateIso = today.dateIso,
+            fridayReminderEnabled = false,
+            autoSilentEnabled = false,
+            fridayAutoSilentEnabled = false
+        )
+        assertTrue(mutedPrefs.isMutedToday(today.dateIso))
+        assertFalse("Mute must automatically expire tomorrow", mutedPrefs.isMutedToday(tomorrow.dateIso))
+
+        PrayerAlarmScheduler.invalidateScheduleCache()
+        PrayerAlarmScheduler.scheduleUpcomingAlarms(context, mutedPrefs, today, tomorrow, forceReschedule = true)
+
+        val scheduled = Shadows.shadowOf(alarmManager).scheduledAlarms
+        assertTrue("Tomorrow's alarms must remain scheduled so alerts resume automatically", scheduled.isNotEmpty())
+        val startOfTomorrowMs = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Europe/Istanbul")).apply {
+            set(2026, java.util.Calendar.DECEMBER, 30, 0, 0, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        assertTrue(
+            "All scheduled prayer triggers while muted today must be for tomorrow or later",
+            scheduled.all { it.triggerAtTime >= startOfTomorrowMs - 60 * 60_000L }
+        )
+    }
+
+    @Test
+    fun `ramadan auto mode, fasting countdown phases, and dedicated sahur wake-up alarm work cleanly`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val alarmManager = context.getSystemService(AlarmManager::class.java)!!
+        val city = TurkeyCitiesData.defaultCity
+        val today = DiyanetPrayerCalculator.calculateDay(city, 2026, 3, 15, 0)
+        val tomorrow = DiyanetPrayerCalculator.calculateDay(city, 2026, 3, 16, 0)
+
+        val tz = java.util.TimeZone.getTimeZone("Europe/Istanbul")
+
+        // 1) Official Diyanet Hijri display containing Ramazan triggers automatic Ramadan detection
+        val midday = java.util.Calendar.getInstance(tz).apply {
+            set(2026, java.util.Calendar.MARCH, 15, 14, 0, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        assertTrue(DiyanetPrayerCalculator.isRamadanDate(midday, "25 Ramazan 1447"))
+        assertFalse(DiyanetPrayerCalculator.isRamadanDate(midday, "10 Şevval 1447"))
+
+        // 2) FastingViewMode switching: AUTO vs FORCE_FASTING vs FORCE_STANDARD
+        val autoPrefs = UserPreferences(fastingViewMode = com.example.model.FastingViewMode.AUTO)
+        assertTrue(autoPrefs.isFastingViewActive(isRamadanToday = true))
+        assertFalse(autoPrefs.isFastingViewActive(isRamadanToday = false))
+        assertTrue(
+            UserPreferences(fastingViewMode = com.example.model.FastingViewMode.FORCE_FASTING)
+                .isFastingViewActive(isRamadanToday = false)
+        )
+        assertFalse(
+            "User must be able to switch back to normal view even during Ramadan",
+            UserPreferences(fastingViewMode = com.example.model.FastingViewMode.FORCE_STANDARD)
+                .isFastingViewActive(isRamadanToday = true)
+        )
+
+        // 3) Daytime (between İmsak and Akşam) targets İftar; post-Akşam targets tomorrow's Sahur (İmsak)
+        val daytimeFasting = DiyanetPrayerCalculator.computeFastingCountdown(today, tomorrow, midday)
+        assertTrue(daytimeFasting.isIftarTarget)
+        assertEquals("İftara", daytimeFasting.targetDative)
+        assertEquals(today.aksam, daytimeFasting.targetTime)
+
+        val lateNight = java.util.Calendar.getInstance(tz).apply {
+            set(2026, java.util.Calendar.MARCH, 15, 22, 30, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val nightFasting = DiyanetPrayerCalculator.computeFastingCountdown(today, tomorrow, lateNight)
+        assertFalse(nightFasting.isIftarTarget)
+        assertEquals("Sahura", nightFasting.targetDative)
+        assertEquals(tomorrow.imsak, nightFasting.targetTime)
+
+        // 4) Dedicated Sahur Wake-Up Alarm schedules 45 minutes before İmsak
+        assertEquals(listOf(30, 45, 60, 75, 90), UserPreferences.SAHUR_ALARM_OPTIONS)
+        val sahurPrefs = UserPreferences(
+            sahurAlarmEnabled = true,
+            sahurAlarmMinutesBeforeImsak = 45,
+            sahurAlarmSoundId = "zil_uyari"
+        )
+        PrayerAlarmScheduler.invalidateScheduleCache()
+        PrayerAlarmScheduler.scheduleUpcomingAlarms(context, sahurPrefs, today, tomorrow, forceReschedule = true)
+        val hasSahurAlarm = Shadows.shadowOf(alarmManager).scheduledAlarms.any { alarm ->
+            val intent = Shadows.shadowOf(alarm.operation).savedIntent
+            intent.getBooleanExtra(PrayerAlarmScheduler.EXTRA_IS_SAHUR_ALARM, false) &&
+                intent.getIntExtra(PrayerAlarmScheduler.EXTRA_REMINDER_MINUTES, 0) == 45
+        }
+        assertTrue("Expected dedicated Sahur wake-up alarm scheduled 45 min before İmsak", hasSahurAlarm)
+    }
+
+    @Test
+    fun `animation level controls motion flags, durations, and persists across preferences`() = kotlinx.coroutines.runBlocking {
+        assertTrue(com.example.model.AnimationLevel.FULL.allowsMotion)
+        assertTrue(com.example.model.AnimationLevel.FULL.allowsRichMotion)
+        assertEquals(300, com.example.model.AnimationLevel.FULL.duration(300, 120))
+
+        assertTrue(com.example.model.AnimationLevel.REDUCED.allowsMotion)
+        assertFalse(com.example.model.AnimationLevel.REDUCED.allowsRichMotion)
+        assertEquals(120, com.example.model.AnimationLevel.REDUCED.duration(300, 120))
+
+        assertFalse(com.example.model.AnimationLevel.OFF.allowsMotion)
+        assertFalse(com.example.model.AnimationLevel.OFF.allowsRichMotion)
+        assertEquals(0, com.example.model.AnimationLevel.OFF.duration(300, 120))
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo = com.example.data.PreferencesRepository(context)
+        repo.setAnimationLevel(com.example.model.AnimationLevel.OFF)
+        repo.setLiveCountdownNotificationEnabled(true)
+        repo.setSahurAlarmEnabled(true)
+        repo.setSahurAlarmMinutesBeforeImsak(60)
+        repo.setFastingViewMode(com.example.model.FastingViewMode.FORCE_FASTING)
+
+        val snap = repo.getSnapshot()
+        assertEquals(com.example.model.AnimationLevel.OFF, snap.animationLevel)
+        assertTrue(snap.liveCountdownNotificationEnabled)
+        assertTrue(snap.sahurAlarmEnabled)
+        assertEquals(60, snap.sahurAlarmMinutesBeforeImsak)
+        assertEquals(com.example.model.FastingViewMode.FORCE_FASTING, snap.fastingViewMode)
+
+        repo.resetAllToDefaults()
+        val reset = repo.getSnapshot()
+        assertEquals(com.example.model.AnimationLevel.FULL, reset.animationLevel)
+        assertFalse(reset.liveCountdownNotificationEnabled)
+        assertFalse(reset.sahurAlarmEnabled)
+        assertEquals(com.example.model.FastingViewMode.AUTO, reset.fastingViewMode)
+    }
 }
+

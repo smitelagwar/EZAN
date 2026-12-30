@@ -5,16 +5,17 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationManagerCompat
 import com.example.audio.EzanAudioFocusPlayer
+import com.example.audio.EzanStopReason
 
 /**
- * Stops active AudioFocus-managed ezan playback when the user taps "Ezanı Durdur"
+ * Stops active AudioFocus-managed ezan playback when the user taps "Sustur"
  * or dismisses a prayer notification.
  */
 class EzanStopReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != ACTION_STOP_EZAN) return
-        EzanAudioFocusPlayer.stop()
+        EzanAudioFocusPlayer.stop(EzanStopReason.USER_BUTTON)
         val notifId = intent.getIntExtra(EXTRA_NOTIFICATION_ID, -1)
         if (notifId > 0) {
             runCatching { NotificationManagerCompat.from(context).cancel(notifId) }

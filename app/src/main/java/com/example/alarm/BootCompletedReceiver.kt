@@ -56,6 +56,13 @@ class BootCompletedReceiver : BroadcastReceiver() {
                         tomorrow = tomorrowTimes,
                         forceReschedule = true
                     )
+                    LiveCountdownNotificationHelper.syncNotification(
+                        context = context,
+                        prefs = prefs,
+                        today = todayTimes,
+                        tomorrow = tomorrowTimes,
+                        now = now
+                    )
                     com.example.widget.VakitWidgetProvider.requestUpdateAll(context)
                     com.example.work.DiyanetWorkScheduler.syncSchedule(context, prefs.backgroundAutoRefreshEnabled)
                 }

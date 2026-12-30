@@ -11,6 +11,8 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.AlertMode
+import com.example.model.AnimationLevel
+import com.example.model.FastingViewMode
 import com.example.model.PrayerAlertConfig
 import com.example.model.PrayerType
 import com.example.model.ThemeMode
@@ -52,6 +54,14 @@ class PreferencesRepository(private val context: Context) {
     private val keyFridayReminderMinutes = intPreferencesKey("friday_reminder_minutes")
     private val keyFridayAutoSilentEnabled = booleanPreferencesKey("friday_auto_silent_enabled")
     private val keyFridayAutoSilentDuration = intPreferencesKey("friday_auto_silent_duration_minutes")
+    private val keyLiveCountdownNotification = booleanPreferencesKey("live_countdown_notification_enabled")
+    private val keyMutedUntilDateIso = stringPreferencesKey("muted_until_date_iso")
+    private val keyFastingViewMode = stringPreferencesKey("fasting_view_mode")
+    private val keySahurAlarmEnabled = booleanPreferencesKey("sahur_alarm_enabled")
+    private val keySahurAlarmMinutes = intPreferencesKey("sahur_alarm_minutes_before_imsak")
+    private val keySahurAlarmSoundId = stringPreferencesKey("sahur_alarm_sound_id")
+    private val keyAnimationLevel = stringPreferencesKey("animation_level")
+    private val keyFullScreenSilence = booleanPreferencesKey("full_screen_silence_enabled")
 
     private fun modeKey(type: PrayerType) = stringPreferencesKey("alert_mode_${type.key}")
     private fun soundKey(type: PrayerType) = stringPreferencesKey("alert_sound_${type.key}")
@@ -112,6 +122,16 @@ class PreferencesRepository(private val context: Context) {
             fridayAutoSilentDurationMinutes = (prefs[keyFridayAutoSilentDuration] ?: 45).let { dur ->
                 if (dur in UserPreferences.FRIDAY_SILENT_DURATIONS) dur else 45
             },
+            liveCountdownNotificationEnabled = prefs[keyLiveCountdownNotification] ?: false,
+            mutedUntilDateIso = prefs[keyMutedUntilDateIso]?.takeIf { it.isNotBlank() },
+            fastingViewMode = FastingViewMode.fromKey(prefs[keyFastingViewMode]),
+            sahurAlarmEnabled = prefs[keySahurAlarmEnabled] ?: false,
+            sahurAlarmMinutesBeforeImsak = (prefs[keySahurAlarmMinutes] ?: 45).let { mins ->
+                if (mins in UserPreferences.SAHUR_ALARM_OPTIONS) mins else 45
+            },
+            sahurAlarmSoundId = prefs[keySahurAlarmSoundId]?.takeIf { it.isNotBlank() } ?: "zil_uyari",
+            animationLevel = AnimationLevel.fromKey(prefs[keyAnimationLevel]),
+            fullScreenSilenceEnabled = prefs[keyFullScreenSilence] ?: true,
             alertConfigs = configs
         )
     }
@@ -248,6 +268,44 @@ class PreferencesRepository(private val context: Context) {
         context.vakitDataStore.edit { it[keyFridayAutoSilentDuration] = valid }
     }
 
+    suspend fun setLiveCountdownNotificationEnabled(enabled: Boolean) {
+        context.vakitDataStore.edit { it[keyLiveCountdownNotification] = enabled }
+    }
+
+    suspend fun setMutedUntilDateIso(dateIso: String?) {
+        context.vakitDataStore.edit { prefs ->
+            if (dateIso.isNullOrBlank()) {
+                prefs.remove(keyMutedUntilDateIso)
+            } else {
+                prefs[keyMutedUntilDateIso] = dateIso
+            }
+        }
+    }
+
+    suspend fun setFastingViewMode(mode: FastingViewMode) {
+        context.vakitDataStore.edit { it[keyFastingViewMode] = mode.key }
+    }
+
+    suspend fun setSahurAlarmEnabled(enabled: Boolean) {
+        context.vakitDataStore.edit { it[keySahurAlarmEnabled] = enabled }
+    }
+
+    suspend fun setSahurAlarmMinutesBeforeImsak(minutes: Int) {
+        val valid = if (minutes in UserPreferences.SAHUR_ALARM_OPTIONS) minutes else 45
+        context.vakitDataStore.edit { prefs ->
+            prefs[keySahurAlarmEnabled] = true
+            prefs[keySahurAlarmMinutes] = valid
+        }
+    }
+
+    suspend fun setSahurAlarmSoundId(soundId: String) {
+        context.vakitDataStore.edit { it[keySahurAlarmSoundId] = soundId }
+    }
+
+    suspend fun setAnimationLevel(level: AnimationLevel) {
+        context.vakitDataStore.edit { it[keyAnimationLevel] = level.key }
+    }
+
     suspend fun updatePrayerAlert(config: PrayerAlertConfig) {
         val type = config.prayerType
         context.vakitDataStore.edit { prefs ->
@@ -272,9 +330,6 @@ class PreferencesRepository(private val context: Context) {
                 prefs[soundKey(type)] = soundId
                 prefs[customUriKey(type)] = customUri.orEmpty()
                 prefs[customNameKey(type)] = customName.orEmpty()
-                if (type != PrayerType.GUNES) {
-                    prefs[modeKey(type)] = AlertMode.SOUND.key
-                }
             }
         }
     }
@@ -286,6 +341,12 @@ class PreferencesRepository(private val context: Context) {
                 prefs[customUriKey(type)] = ""
                 prefs[customNameKey(type)] = ""
             }
+        }
+    }
+
+    suspend fun setFullScreenSilenceEnabled(enabled: Boolean) {
+        context.vakitDataStore.edit { prefs ->
+            prefs[keyFullScreenSilence] = enabled
         }
     }
 

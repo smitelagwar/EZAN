@@ -23,10 +23,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -47,6 +43,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -58,9 +55,11 @@ import com.example.domain.DiyanetPrayerCalculator
 import com.example.model.DailyPrayerTimes
 import com.example.model.ReligiousHoliday
 import com.example.ui.VakitUiState
+import com.example.ui.components.VakitBrandColors
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalElderlyReadingMode
 import com.example.ui.theme.TabularCompactTimeStyle
+import com.example.ui.theme.VakitSuccessEmeraldDark
 import java.util.Calendar
 
 private val SHORT_WEEKDAYS_TR = arrayOf("", "Pz", "Pt", "Sa", "Ça", "Pe", "Cu", "Ct")
@@ -123,10 +122,10 @@ fun ImsakiyeScreen(
                             )
                         } else {
                             Icon(
-                                imageVector = Icons.Rounded.Sync,
+                                painter = painterResource(R.drawable.ic_vakit_sync),
                                 contentDescription = stringResource(R.string.imsakiye_sync_button),
                                 tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(19.dp)
                             )
                         }
                     }
@@ -276,9 +275,10 @@ private fun MonthlyTimetableView(
             modifier = Modifier.testTag("imsakiye_prev_month")
         ) {
             Icon(
-                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                painter = painterResource(R.drawable.ic_vakit_chevron_left),
                 contentDescription = stringResource(R.string.imsakiye_prev_month_cd),
-                tint = MaterialTheme.colorScheme.onSurface
+                tint = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(20.dp)
             )
         }
         Text(
@@ -291,9 +291,10 @@ private fun MonthlyTimetableView(
             modifier = Modifier.testTag("imsakiye_next_month")
         ) {
             Icon(
-                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                painter = painterResource(R.drawable.ic_vakit_chevron_right),
                 contentDescription = stringResource(R.string.imsakiye_next_month_cd),
-                tint = MaterialTheme.colorScheme.onSurface
+                tint = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(20.dp)
             )
         }
     }
@@ -536,16 +537,16 @@ private fun ReligiousHolidaysView(holidays: List<ReligiousHoliday>) {
 private fun NextHolidaySpotlightCard(holiday: ReligiousHoliday) {
     val gradient = Brush.linearGradient(
         colors = listOf(
-            Color(0xFF0A3A35),
-            Color(0xFF10524B),
-            Color(0xFF144248)
+            VakitBrandColors.GunInk,
+            VakitBrandColors.ObsidianSurface,
+            VakitBrandColors.ObsidianCard
         )
     )
 
     Surface(
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(22.dp),
         color = Color.Transparent,
-        border = BorderStroke(1.dp, Color(0xFF4FD1BC).copy(alpha = 0.30f)),
+        border = BorderStroke(0.9.dp, Color.White.copy(alpha = 0.09f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -560,30 +561,30 @@ private fun NextHolidaySpotlightCard(holiday: ReligiousHoliday) {
                     text = "SIRADAKİ",
                     style = MaterialTheme.typography.labelSmall.copy(
                         letterSpacing = 1.4.sp,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.SemiBold
                     ),
-                    color = Color(0xFF7CEAD7)
+                    color = VakitSuccessEmeraldDark
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = holiday.name,
-                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                    color = Color(0xFFF7FBF9)
+                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = VakitBrandColors.GunPaper
                 )
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(5.dp))
                 Text(
                     text = "${holiday.gregorianDisplay}  ·  ${holiday.hijriDisplay}",
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFFC9DFDA)
+                    color = VakitBrandColors.TextSecondary
                 )
             }
 
             Spacer(modifier = Modifier.width(12.dp))
 
             Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = Color(0xFF072825).copy(alpha = 0.65f),
-                border = BorderStroke(1.dp, Color(0xFF7CEAD7).copy(alpha = 0.25f))
+                shape = RoundedCornerShape(16.dp),
+                color = Color.White.copy(alpha = 0.07f),
+                border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.10f))
             ) {
                 Column(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
@@ -593,7 +594,7 @@ private fun NextHolidaySpotlightCard(holiday: ReligiousHoliday) {
                         Text(
                             text = stringResource(R.string.holidays_today),
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = Color(0xFF7CEAD7)
+                            color = VakitSuccessEmeraldDark
                         )
                     } else {
                         Text(
@@ -603,12 +604,12 @@ private fun NextHolidaySpotlightCard(holiday: ReligiousHoliday) {
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 28.sp
                             ),
-                            color = Color(0xFFF7FBF9)
+                            color = VakitBrandColors.GunPaper
                         )
                         Text(
                             text = "gün",
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFF7CEAD7)
+                            color = VakitSuccessEmeraldDark
                         )
                     }
                 }

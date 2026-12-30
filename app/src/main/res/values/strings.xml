@@ -70,8 +70,8 @@
     <string name="qibla_accuracy_low">Kalibrasyon Önerilir</string>
 
     <!-- Settings & Audio Screen -->
-    <string name="settings_title">Sesler ve Ayarlar</string>
-    <string name="section_sound_gallery">Ezan ve Zil Sesleri</string>
+    <string name="settings_title">Ayarlar</string>
+    <string name="section_sound_gallery">Hazır Ezan Sesleri</string>
     <string name="section_prayer_rules">Vakit Bazlı Bildirim Kuralları</string>
     <string name="section_phone_compatibility">Telefon Uyumu ve Tanılama</string>
     <string name="section_appearance_calibration">Görünüm ve Vakit İnce Ayarı</string>
@@ -112,7 +112,7 @@
     <string name="section_friday_special">Cuma Namazı Özel Ayarları</string>
     <string name="compat_pause_during_call">Görüşmede Ezanı Durdur (AudioFocus)</string>
     <string name="compat_pause_during_call_desc">Telefon veya WhatsApp görüşmesi sırasında ezanı otomatik durdurur, görüşmeyi bölmez.</string>
-    <string name="notif_stop_ezan_action">Ezanı Durdur</string>
+    <string name="notif_stop_ezan_action">Sustur</string>
     <string name="notif_call_paused_suffix">Görüşme sırasında ezan sesi otomatik durduruldu.</string>
     <string name="widget_name">ezan vakti · saatler</string>
     <string name="widget_description">Tam genişlikli, yüksekliğe göre şekillenen canlı ezan vakti ve geri sayım ana ekran aracı.</string>
@@ -146,10 +146,10 @@
     <string name="battery_open_app_info">Uygulama Pil Ayarını Aç</string>
 
     <!-- Categorized Settings, Elderly Reading Mode & Enhanced Ezan Audio -->
-    <string name="settings_cat_ezan">Ezan &amp; Uyarılar</string>
-    <string name="settings_cat_cuma_silent">Cuma &amp; Sessiz</string>
+    <string name="settings_cat_ezan">Ses &amp; Uyarılar</string>
+    <string name="settings_cat_cuma_silent">Ramazan, Cuma &amp; Sessiz</string>
     <string name="settings_cat_location_display">Konum &amp; Görünüm</string>
-    <string name="settings_cat_battery_device">Pil &amp; Cihaz</string>
+    <string name="settings_cat_battery_device">Pil, İzinler &amp; Cihaz</string>
     <string name="elderly_mode_title">Büyük Yazı / Kolay Okuma</string>
     <string name="elderly_mode_desc">Ana ekrandaki vakit saatlerini ve menü yazılarını ekstra büyük ve yüksek kontrastlı yapar.</string>
     <string name="elderly_mode_on_badge">Kolay Okuma Açık</string>
@@ -176,4 +176,15 @@
     <string name="reset_app_confirm_body">Kayıtlı konumunuz, özel ezan sesleriniz, hatırlatmalar ve tüm görünüm ayarları sıfırlanacak; 5 adımlı başlangıç kurulumu yeniden açılacaktır.</string>
     <string name="reset_app_confirm_action">Sıfırla ve Baştan Kur</string>
     <string name="cancel_button">İptal</string>
+
+    <!-- Live Countdown Notification, Mute Today, Ramadan & Animations -->
+    <string name="notif_channel_live_countdown_name">Canlı Geri Sayım</string>
+    <string name="notif_channel_live_countdown_desc">Bildirim çubuğu ve kilit ekranında sıradaki vakte kalan süreyi sessizce gösterir.</string>
+    <string name="notif_sahur_title">Sahur Vakti · İmsaka %1$d Dk</string>
+    <string name="notif_sahur_body">%1$s · İmsak saat %2$s. Bereketli sahurlar dileriz.</string>
+    <string name="mute_today_cd">Bugünlük sustur</string>
+    <string name="unmute_today_cd">Bugünlük susturmayı kapat</string>
+    <string name="silence_screen_button">Sustur</string>
+    <string name="silence_screen_button_cd">Çalan ezan veya zil sesini sustur</string>
+    <string name="silence_screen_completed">Tamamlandı</string>
 </resources>

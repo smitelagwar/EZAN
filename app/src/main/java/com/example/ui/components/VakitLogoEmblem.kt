@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.ui.theme.LocalAnimationLevel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -114,6 +115,7 @@ fun VakitAnimatedEmblem(
     onIntroFinished: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val animLevel = LocalAnimationLevel.current
     val animationsDisabled = remember(context) {
         runCatching {
             Settings.Global.getFloat(
@@ -124,28 +126,40 @@ fun VakitAnimatedEmblem(
         }.getOrDefault(false)
     }
 
-    val skipIntro = !playIntroAnimation || animationsDisabled
+    val skipIntro = !playIntroAnimation || animationsDisabled || !animLevel.allowsMotion
+    val reducedMotion = !animLevel.allowsRichMotion
 
     // Draw-phase Animatables (zero recomposition overhead at 60/120 FPS)
     val entranceAlpha = remember { Animatable(if (skipIntro) 1f else 0f) }
-    val entranceScale = remember { Animatable(if (skipIntro) 1f else 0.80f) }
-    val entranceRotation = remember { Animatable(if (skipIntro) 0f else -24f) }
+    val entranceScale = remember { Animatable(if (skipIntro || reducedMotion) 1f else 0.80f) }
+    val entranceRotation = remember { Animatable(if (skipIntro || reducedMotion) 0f else -24f) }
     // 0f = unified circle at (50, 50); 1f = exact spec positions (4-unit gap, 20-unit vertical shift)
-    val gapSplit = remember { Animatable(if (skipIntro) 1f else 0f) }
-    val verticalShear = remember { Animatable(if (skipIntro) 1f else 0f) }
+    val gapSplit = remember { Animatable(if (skipIntro || reducedMotion) 1f else 0f) }
+    val verticalShear = remember { Animatable(if (skipIntro || reducedMotion) 1f else 0f) }
 
     // Pre-allocated Path instances (zero per-frame allocations)
     val pieceAPath = remember { Path() }
     val pieceBPath = remember { Path() }
     val useSmallVariant = size <= 32.dp
 
-    LaunchedEffect(playIntroAnimation, fastMode, animationsDisabled) {
+    LaunchedEffect(playIntroAnimation, fastMode, animationsDisabled, animLevel) {
         if (skipIntro) {
             entranceAlpha.snapTo(1f)
             entranceScale.snapTo(1f)
             entranceRotation.snapTo(0f)
             gapSplit.snapTo(1f)
             verticalShear.snapTo(1f)
+            onIntroFinished()
+            return@LaunchedEffect
+        }
+
+        if (reducedMotion) {
+            entranceAlpha.snapTo(0f)
+            entranceScale.snapTo(1f)
+            entranceRotation.snapTo(0f)
+            gapSplit.snapTo(1f)
+            verticalShear.snapTo(1f)
+            entranceAlpha.animateTo(1f, tween(220, easing = FastOutSlowInEasing))
             onIntroFinished()
             return@LaunchedEffect
         }
@@ -296,6 +310,7 @@ fun VakitFastSplashOverlay(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val animLevel = LocalAnimationLevel.current
     val animationsDisabled = remember(context) {
         runCatching {
             Settings.Global.getFloat(
@@ -306,16 +321,28 @@ fun VakitFastSplashOverlay(
         }.getOrDefault(false)
     }
 
+    val skipAll = animationsDisabled || !animLevel.allowsMotion
+    val reducedMotion = !animLevel.allowsRichMotion
+
     val surfaceColor = if (darkTheme) VakitBrandColors.GunInk else VakitBrandColors.GunPaper
     val markColor = if (darkTheme) VakitBrandColors.GunPaper else VakitBrandColors.GunInk
 
-    val wordmarkProgress = remember { Animatable(if (animationsDisabled) 1f else 0f) }
+    val wordmarkProgress = remember { Animatable(if (skipAll || reducedMotion) 1f else 0f) }
     val overlayAlpha = remember { Animatable(1f) }
     val overlayScale = remember { Animatable(1f) }
 
-    LaunchedEffect(animationsDisabled) {
-        if (animationsDisabled) {
-            delay(300L)
+    LaunchedEffect(skipAll, reducedMotion) {
+        if (skipAll) {
+            onFinished()
+            return@LaunchedEffect
+        }
+
+        if (reducedMotion) {
+            delay(360L)
+            overlayAlpha.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
+            )
             onFinished()
             return@LaunchedEffect
         }

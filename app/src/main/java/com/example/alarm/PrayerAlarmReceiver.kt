@@ -33,6 +33,7 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
         val prayerTimeExtra = intent.getStringExtra(PrayerAlarmScheduler.EXTRA_PRAYER_TIME).orEmpty()
         val isReminder = intent.getBooleanExtra(PrayerAlarmScheduler.EXTRA_IS_REMINDER, false)
         val isFridayReminder = intent.getBooleanExtra(PrayerAlarmScheduler.EXTRA_IS_FRIDAY_REMINDER, false)
+        val isSahurAlarm = intent.getBooleanExtra(PrayerAlarmScheduler.EXTRA_IS_SAHUR_ALARM, false)
         val reminderMinutes = intent.getIntExtra(PrayerAlarmScheduler.EXTRA_REMINDER_MINUTES, 0)
 
         CoroutineScope(Dispatchers.IO).launch {
@@ -41,26 +42,47 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
                     val container = app.container
                     val prefs = container.preferencesRepository.getSnapshot()
                     val city = prefs.resolveSelectedCity(TurkeyCitiesData.findById(prefs.selectedCityId))
-                    val config = prefs.alertConfigs[prayerType] ?: PrayerAlertConfig(prayerType)
-
-                    PrayerNotificationHelper.showPrayerNotification(
-                        context = context,
-                        prayerType = prayerType,
-                        cityName = cityNameExtra ?: city.displayName,
-                        prayerTime = prayerTimeExtra,
-                        config = config,
-                        useAlarmStream = prefs.useAlarmAudioStream,
-                        isPreReminder = isReminder,
-                        reminderMinutes = reminderMinutes,
-                        isFridaySpecial = isFridayReminder,
-                        pauseDuringCall = prefs.pauseEzanDuringCall,
-                        silenceOnFlip = prefs.silenceEzanOnFlip,
-                        silenceOnVolumeKey = prefs.silenceEzanOnVolumeKey,
-                        ezanVolumePercent = prefs.ezanVolumePercent
+                    val now = DiyanetPrayerCalculator.nowInTurkey()
+                    val todayIso = DiyanetPrayerCalculator.formatIsoDate(
+                        now.get(Calendar.YEAR),
+                        now.get(Calendar.MONTH) + 1,
+                        now.get(Calendar.DAY_OF_MONTH)
                     )
+                    val isMutedToday = prefs.isMutedToday(todayIso)
+
+                    if (!isMutedToday) {
+                        val baseConfig = prefs.alertConfigs[prayerType] ?: PrayerAlertConfig(prayerType)
+                        val dispatchConfig = if (isSahurAlarm) {
+                            baseConfig.copy(
+                                alertMode = com.example.model.AlertMode.SOUND,
+                                soundId = prefs.sahurAlarmSoundId,
+                                customRingtoneUri = null,
+                                customRingtoneName = null
+                            )
+                        } else {
+                            baseConfig
+                        }
+
+                        PrayerNotificationHelper.showPrayerNotification(
+                            context = context,
+                            prayerType = prayerType,
+                            cityName = cityNameExtra ?: city.displayName,
+                            prayerTime = prayerTimeExtra,
+                            config = dispatchConfig,
+                            useAlarmStream = prefs.useAlarmAudioStream || isSahurAlarm,
+                            isPreReminder = isReminder,
+                            reminderMinutes = reminderMinutes,
+                            isFridaySpecial = isFridayReminder,
+                            isSahurAlarm = isSahurAlarm,
+                            pauseDuringCall = prefs.pauseEzanDuringCall,
+                            silenceOnFlip = prefs.silenceEzanOnFlip,
+                            silenceOnVolumeKey = prefs.silenceEzanOnVolumeKey,
+                            ezanVolumePercent = prefs.ezanVolumePercent,
+                            fullScreenSilenceEnabled = prefs.fullScreenSilenceEnabled
+                        )
+                    }
 
                     // Chain-schedule next day's alarms cleanly
-                    val now = DiyanetPrayerCalculator.nowInTurkey()
                     val tomorrow = (now.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 1) }
                     val todayTimes = container.prayerRepository.getDayImmediate(
                         city = city,
@@ -82,6 +104,13 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
                         today = todayTimes,
                         tomorrow = tomorrowTimes,
                         forceReschedule = true
+                    )
+                    LiveCountdownNotificationHelper.syncNotification(
+                        context = context,
+                        prefs = prefs,
+                        today = todayTimes,
+                        tomorrow = tomorrowTimes,
+                        now = now
                     )
                     com.example.widget.VakitWidgetProvider.requestUpdateAll(context)
                 }

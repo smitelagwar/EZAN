@@ -2,116 +2,125 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Anatolian Serenity — Light Palette (Warm Alabaster, Deep Emerald & Antique Gold)
-val EmeraldPrimary = Color(0xFF0F4C45)
+// =============================================================================
+// "ezan vakti — Gün" Unified Minimalist Palette
+// Rooted strictly in Gün Ink (#181A1B), Gün Paper (#E8E5DE), and calm Emerald
+// =============================================================================
+
+// Light Palette — Gün Kağıt (Warm Stone Paper, Charcoal Ink, Calm Architectural Emerald)
+val EmeraldPrimary = Color(0xFF0E7C5F)
 val EmeraldOnPrimary = Color(0xFFFFFFFF)
-val EmeraldPrimaryContainer = Color(0xFFCDEEE8)
-val EmeraldOnPrimaryContainer = Color(0xFF062C27)
+val EmeraldPrimaryContainer = Color(0xFFDDF2EB)
+val EmeraldOnPrimaryContainer = Color(0xFF073B2D)
 
-val AntiqueGoldSecondary = Color(0xFF9C6F23)
+val AntiqueGoldSecondary = Color(0xFF8C6A30)
 val AntiqueGoldOnSecondary = Color(0xFFFFFFFF)
-val AntiqueGoldContainer = Color(0xFFF9E6C4)
-val AntiqueGoldOnContainer = Color(0xFF3A2500)
+val AntiqueGoldContainer = Color(0xFFF2E7D3)
+val AntiqueGoldOnContainer = Color(0xFF3A280A)
 
-val TerracottaTertiary = Color(0xFF9F4D3B)
+val TerracottaTertiary = Color(0xFFB44C3D)
 val TerracottaOnTertiary = Color(0xFFFFFFFF)
-val TerracottaContainer = Color(0xFFFFDAD2)
-val TerracottaOnContainer = Color(0xFF3C1209)
+val TerracottaContainer = Color(0xFFFCE0DB)
+val TerracottaOnContainer = Color(0xFF47150E)
 
-val AlabasterBackground = Color(0xFFF7F4EE)
-val InkOnBackground = Color(0xFF141D1B)
-val AlabasterSurface = Color(0xFFF7F4EE)
-val CardSurfaceLight = Color(0xFFFFFFFF)
-val SurfaceVariantLight = Color(0xFFEBE5DA)
-val OnSurfaceVariantLight = Color(0xFF495754)
-val OutlineLight = Color(0xFFC7BFB1)
-val OutlineVariantLight = Color(0xFFE2DCD1)
+val AlabasterBackground = Color(0xFFF0EDE6)
+val InkOnBackground = Color(0xFF181A1B)
+val AlabasterSurface = Color(0xFFF0EDE6)
+val CardSurfaceLight = Color(0xFFFAF9F6)
+val SurfaceVariantLight = Color(0xFFE6E2D9)
+val OnSurfaceVariantLight = Color(0xFF606360)
+val OutlineLight = Color(0xFFBDB8AE)
+val OutlineVariantLight = Color(0xFFDDD9D0)
 
-// Anatolian Night — Dark Palette (Midnight Sapphire, Luminous Turquoise & Warm Brass)
-val TurquoisePrimaryDark = Color(0xFF4FD1BC)
-val TurquoiseOnPrimaryDark = Color(0xFF003730)
-val TurquoisePrimaryContainerDark = Color(0xFF0D4A42)
-val TurquoiseOnPrimaryContainerDark = Color(0xFFC7F7EE)
+// Dark Palette — Gün Mürekkep (Charcoal Ink #181A1B, Gün Paper #E8E5DE, Luminous Emerald)
+val TurquoisePrimaryDark = Color(0xFF10C48F)
+val TurquoiseOnPrimaryDark = Color(0xFF08241C)
+val TurquoisePrimaryContainerDark = Color(0xFF16372D)
+val TurquoiseOnPrimaryContainerDark = Color(0xFFA7F5DC)
 
-val BrassGoldSecondaryDark = Color(0xFFE8B85A)
-val BrassGoldOnSecondaryDark = Color(0xFF3E2900)
-val BrassGoldContainerDark = Color(0xFF5A3D06)
-val BrassGoldOnContainerDark = Color(0xFFFFE4B5)
+val BrassGoldSecondaryDark = Color(0xFFD9B56F)
+val BrassGoldOnSecondaryDark = Color(0xFF332508)
+val BrassGoldContainerDark = Color(0xFF362D1C)
+val BrassGoldOnContainerDark = Color(0xFFF3DFB6)
 
-val CoralTertiaryDark = Color(0xFFF09D8B)
-val CoralOnTertiaryDark = Color(0xFF4C190F)
-val CoralContainerDark = Color(0xFF6B2D20)
-val CoralOnContainerDark = Color(0xFFFFDAD2)
+val CoralTertiaryDark = Color(0xFFE87A6D)
+val CoralOnTertiaryDark = Color(0xFF421510)
+val CoralContainerDark = Color(0xFF4A211C)
+val CoralOnContainerDark = Color(0xFFFFDBD6)
 
-val MidnightBackground = Color(0xFF0B1319)
-val StarlightOnBackground = Color(0xFFE7EFEA)
-val MidnightSurface = Color(0xFF0B1319)
-val CardSurfaceDark = Color(0xFF132029)
-val SurfaceVariantDark = Color(0xFF1C2D38)
-val OnSurfaceVariantDark = Color(0xFFA7B8B5)
-val OutlineDark = Color(0xFF384C58)
-val OutlineVariantDark = Color(0xFF213440)
+val MidnightBackground = Color(0xFF181A1B)
+val StarlightOnBackground = Color(0xFFE8E5DE)
+val MidnightSurface = Color(0xFF181A1B)
+val CardSurfaceDark = Color(0xFF212426)
+val SurfaceVariantDark = Color(0xFF2A2E30)
+val OnSurfaceVariantDark = Color(0xFF9E9C96)
+val OutlineDark = Color(0xFF474C50)
+val OutlineVariantDark = Color(0xFF303538)
 
 // High-Contrast Tokens for Elder-Friendly Easy Reading Mode
-val HighContrastEmeraldLight = Color(0xFF073A34)
-val HighContrastInkLight = Color(0xFF050B0A)
-val HighContrastMutedLight = Color(0xFF1F2D2A)
-val HighContrastOutlineLight = Color(0xFF5D6C68)
-val HighContrastOutlineVariantLight = Color(0xFF8C9A96)
-val HighContrastBgLight = Color(0xFFFCFBF8)
+val HighContrastEmeraldLight = Color(0xFF095E47)
+val HighContrastInkLight = Color(0xFF0C0E0F)
+val HighContrastMutedLight = Color(0xFF2B2F2E)
+val HighContrastOutlineLight = Color(0xFF6E6B64)
+val HighContrastOutlineVariantLight = Color(0xFFB5B0A5)
+val HighContrastBgLight = Color(0xFFF6F4EE)
 
-val HighContrastTurquoiseDark = Color(0xFF78F3DD)
-val HighContrastStarlightDark = Color(0xFFFFFFFF)
-val HighContrastMutedDark = Color(0xFFD5E5E1)
-val HighContrastOutlineDark = Color(0xFF7B98A8)
-val HighContrastOutlineVariantDark = Color(0xFF476270)
-val HighContrastBgDark = Color(0xFF050B10)
+val HighContrastTurquoiseDark = Color(0xFF2BE3AC)
+val HighContrastStarlightDark = Color(0xFFF7F5F0)
+val HighContrastMutedDark = Color(0xFFD5D2CA)
+val HighContrastOutlineDark = Color(0xFF7B8085)
+val HighContrastOutlineVariantDark = Color(0xFF474D52)
+val HighContrastBgDark = Color(0xFF101213)
 
-// Dynamic Time-of-Day Celestial Gradients (Hero Atmosphere)
+// Dedicated Success Emerald for green checkmarks across Light & Dark themes
+val VakitSuccessEmeraldLight = Color(0xFF0E8A68)
+val VakitSuccessEmeraldDark = Color(0xFF10C994)
+
+// Calm Architectural Time-of-Day Hero Atmospheres (Rooted in Gün Ink #181A1B)
 data class SkyAtmosphere(
     val topColor: Color,
     val midColor: Color,
     val bottomColor: Color,
     val accentGlow: Color,
-    val onSkyPrimary: Color = Color(0xFFFDFBF7),
-    val onSkyMuted: Color = Color(0xFFD5E3DF)
+    val onSkyPrimary: Color = Color(0xFFE8E5DE),
+    val onSkyMuted: Color = Color(0xFFA7A59F)
 )
 
 object PrayerAtmospheres {
     val Imsak = SkyAtmosphere(
-        topColor = Color(0xFF111834),
-        midColor = Color(0xFF23305C),
-        bottomColor = Color(0xFF3F4668),
-        accentGlow = Color(0xFFE9B96E)
+        topColor = Color(0xFF161922),
+        midColor = Color(0xFF1C202B),
+        bottomColor = Color(0xFF232836),
+        accentGlow = Color(0xFF74D9B8)
     )
     val Gunes = SkyAtmosphere(
-        topColor = Color(0xFF1D4350),
-        midColor = Color(0xFF3F6A6A),
-        bottomColor = Color(0xFFB57C43),
-        accentGlow = Color(0xFFFFD88A)
+        topColor = Color(0xFF1D2022),
+        midColor = Color(0xFF272A2B),
+        bottomColor = Color(0xFF39342C),
+        accentGlow = Color(0xFFE5C07B)
     )
     val Ogle = SkyAtmosphere(
-        topColor = Color(0xFF0A433D),
-        midColor = Color(0xFF13635A),
-        bottomColor = Color(0xFF1F7D71),
-        accentGlow = Color(0xFFE7C576)
+        topColor = Color(0xFF181C1D),
+        midColor = Color(0xFF1E2526),
+        bottomColor = Color(0xFF253030),
+        accentGlow = Color(0xFF10C48F)
     )
     val Ikindi = SkyAtmosphere(
-        topColor = Color(0xFF1A4346),
-        midColor = Color(0xFF425D56),
-        bottomColor = Color(0xFFA66B3B),
-        accentGlow = Color(0xFFF4C57A)
+        topColor = Color(0xFF1B1D1E),
+        midColor = Color(0xFF242626),
+        bottomColor = Color(0xFF332D26),
+        accentGlow = Color(0xFFDAB673)
     )
     val Aksam = SkyAtmosphere(
-        topColor = Color(0xFF1B1B3A),
-        midColor = Color(0xFF4A2C4A),
-        bottomColor = Color(0xFF9C4D47),
-        accentGlow = Color(0xFFF5BA73)
+        topColor = Color(0xFF1A191E),
+        midColor = Color(0xFF252128),
+        bottomColor = Color(0xFF36282A),
+        accentGlow = Color(0xFFE4A578)
     )
     val Yatsi = SkyAtmosphere(
-        topColor = Color(0xFF08141E),
-        midColor = Color(0xFF0E2936),
-        bottomColor = Color(0xFF163D44),
-        accentGlow = Color(0xFFE5B95C)
+        topColor = Color(0xFF151718),
+        midColor = Color(0xFF1A1D1E),
+        bottomColor = Color(0xFF212628),
+        accentGlow = Color(0xFF10C48F)
     )
 }

@@ -6,16 +6,17 @@ import com.example.R
 enum class PrayerType(
     val key: String,
     val turkishName: String,
+    val turkishDative: String,
     val defaultSoundId: String,
     val defaultAlertMode: AlertMode,
     val defaultReminderMinutes: Int
 ) {
-    IMSAK("imsak", "İmsak", "ezan_saba", AlertMode.SOUND, 15),
-    GUNES("gunes", "Güneş", "zil_doga", AlertMode.VIBRATE, 15),
-    OGLE("ogle", "Öğle", "ezan_ussak", AlertMode.SOUND, 15),
-    IKINDI("ikindi", "İkindi", "ezan_hicaz", AlertMode.SOUND, 15),
-    AKSAM("aksam", "Akşam", "ezan_segah", AlertMode.SOUND, 15),
-    YATSI("yatsi", "Yatsı", "ezan_hicaz", AlertMode.SOUND, 15);
+    IMSAK("imsak", "İmsak", "İmsaka", "zil_huzur", AlertMode.SOUND, 15),
+    GUNES("gunes", "Güneş", "Güneşe", "zil_billur", AlertMode.VIBRATE, 15),
+    OGLE("ogle", "Öğle", "Öğleye", "zil_billur", AlertMode.SOUND, 15),
+    IKINDI("ikindi", "İkindi", "İkindiye", "zil_marimba", AlertMode.SOUND, 15),
+    AKSAM("aksam", "Akşam", "Akşama", "zil_bronz", AlertMode.SOUND, 15),
+    YATSI("yatsi", "Yatsı", "Yatsıya", "zil_huzur", AlertMode.SOUND, 15);
 
     companion object {
         fun fromKey(key: String?): PrayerType =
@@ -51,6 +52,37 @@ enum class ThemeMode(val key: String, val label: String) {
     }
 }
 
+enum class FastingViewMode(val key: String, val label: String) {
+    AUTO("auto", "Otomatik"),
+    FORCE_FASTING("fasting", "İftar · Sahur"),
+    FORCE_STANDARD("standard", "Normal");
+
+    companion object {
+        fun fromKey(key: String?): FastingViewMode =
+            entries.firstOrNull { it.key == key } ?: AUTO
+    }
+}
+
+enum class AnimationLevel(val key: String, val label: String) {
+    FULL("full", "Tam"),
+    REDUCED("reduced", "Azalt"),
+    OFF("off", "Kapalı");
+
+    val allowsMotion: Boolean get() = this != OFF
+    val allowsRichMotion: Boolean get() = this == FULL
+
+    fun duration(fullMs: Int, reducedMs: Int = (fullMs * 0.45f).toInt().coerceAtLeast(1)): Int = when (this) {
+        FULL -> fullMs
+        REDUCED -> reducedMs
+        OFF -> 0
+    }
+
+    companion object {
+        fun fromKey(key: String?): AnimationLevel =
+            entries.firstOrNull { it.key == key } ?: FULL
+    }
+}
+
 enum class PrayerDataSource(val key: String, val shortLabel: String) {
     DIYANET_OFFICIAL("diyanet_official", "Diyanet Resmi"),
     ALADHAN_DIYANET("aladhan_diyanet", "Diyanet Önbellek"),
@@ -63,8 +95,8 @@ enum class PrayerDataSource(val key: String, val shortLabel: String) {
 }
 
 enum class SoundCategory(val label: String) {
-    MAKAM("Ezan Makamları"),
-    CHIME("Zil ve Doğa Sesleri")
+    CHIME("Bildirim ve Zil Sesleri"),
+    EZAN("Gerçek Ezan Kayıtları (İsteğe Bağlı)")
 }
 
 data class SoundOption(
@@ -78,58 +110,76 @@ data class SoundOption(
 object BuiltInSounds {
     val all: List<SoundOption> = listOf(
         SoundOption(
-            id = "ezan_saba",
-            title = "Sabah · Saba Makamı",
-            subtitle = "Fecir ve sabah vaktine özel dingin ney motifi",
-            category = SoundCategory.MAKAM,
-            rawResId = R.raw.ezan_saba
-        ),
-        SoundOption(
-            id = "ezan_hicaz",
-            title = "Klasik · Hicaz Makamı",
-            subtitle = "Geleneksel Türk ezanı makam ezgisi",
-            category = SoundCategory.MAKAM,
-            rawResId = R.raw.ezan_hicaz
-        ),
-        SoundOption(
-            id = "ezan_ussak",
-            title = "Öğle · Uşşak Makamı",
-            subtitle = "Yumuşak ve huzurlu öğle vakti melodisi",
-            category = SoundCategory.MAKAM,
-            rawResId = R.raw.ezan_ussak
-        ),
-        SoundOption(
-            id = "ezan_segah",
-            title = "Akşam · Segah Makamı",
-            subtitle = "Alacakaranlık için sıcak akşam makamı",
-            category = SoundCategory.MAKAM,
-            rawResId = R.raw.ezan_segah
-        ),
-        SoundOption(
-            id = "zil_klasik",
-            title = "Klasik Yumuşak Çan",
-            subtitle = "Üçlü sıcak bronz çan uyarısı",
-            category = SoundCategory.CHIME,
-            rawResId = R.raw.zil_klasik
-        ),
-        SoundOption(
             id = "zil_billur",
             title = "Billur Bildirim",
-            subtitle = "Kısa, berrak ve modern bildirim zili",
+            subtitle = "Berrak, kısa ve modern kristal bildirim sesi",
             category = SoundCategory.CHIME,
             rawResId = R.raw.zil_billur
         ),
         SoundOption(
-            id = "zil_doga",
-            title = "Seher Kuş Sesi",
-            subtitle = "Hafif sabah kuş cıvıltısı ve arp tınısı",
+            id = "zil_bronz",
+            title = "Sıcak Bronz Çan",
+            subtitle = "Derin, dingin ve tok bronz çan tınısı",
             category = SoundCategory.CHIME,
-            rawResId = R.raw.zil_doga
+            rawResId = R.raw.zil_bronz
+        ),
+        SoundOption(
+            id = "zil_huzur",
+            title = "Huzurlu Arp Akoru",
+            subtitle = "Yumuşak telli arp ve dingin melodi",
+            category = SoundCategory.CHIME,
+            rawResId = R.raw.zil_huzur
+        ),
+        SoundOption(
+            id = "zil_marimba",
+            title = "Yumuşak Marimba",
+            subtitle = "Sıcak ahşap marimba bildirim melodisi",
+            category = SoundCategory.CHIME,
+            rawResId = R.raw.zil_marimba
+        ),
+        SoundOption(
+            id = "zil_uyari",
+            title = "Net Alarm Zili",
+            subtitle = "Yüksek ve kolay duyulan çift tonlu uyarı",
+            category = SoundCategory.CHIME,
+            rawResId = R.raw.zil_uyari
+        ),
+        SoundOption(
+            id = "ezan_klasik",
+            title = "Klasik Cami Ezanı",
+            subtitle = "Gerçek okuyuş · Ferah cami akustiği",
+            category = SoundCategory.EZAN,
+            rawResId = R.raw.ezan_klasik
+        ),
+        SoundOption(
+            id = "ezan_sade",
+            title = "Sade ve Net Ezan",
+            subtitle = "Gerçek okuyuş · Yalın ve anlaşılır ses",
+            category = SoundCategory.EZAN,
+            rawResId = R.raw.ezan_sade
+        ),
+        SoundOption(
+            id = "ezan_makam",
+            title = "Geleneksel Makam Ezanı",
+            subtitle = "Gerçek okuyuş · Klasik doğu makamı",
+            category = SoundCategory.EZAN,
+            rawResId = R.raw.ezan_makam
         )
     )
 
-    fun findById(id: String?): SoundOption =
-        all.firstOrNull { it.id == id } ?: all.first()
+    private val legacyIdMap: Map<String, String> = mapOf(
+        "ezan_saba" to "zil_huzur",
+        "ezan_hicaz" to "ezan_klasik",
+        "ezan_ussak" to "zil_billur",
+        "ezan_segah" to "zil_bronz",
+        "zil_klasik" to "zil_bronz",
+        "zil_doga" to "zil_huzur"
+    )
+
+    fun findById(id: String?): SoundOption {
+        val resolvedId = legacyIdMap[id] ?: id
+        return all.firstOrNull { it.id == resolvedId } ?: all.first()
+    }
 }
 
 data class TurkishCity(
@@ -269,10 +319,27 @@ data class PrayerAlertConfig(
     val effectiveSoundLabel: String
         get() = when (alertMode) {
             AlertMode.SILENT -> "Sessiz"
-            AlertMode.VIBRATE -> "Yalnızca Titreşim"
+            AlertMode.VIBRATE -> "Titreşim"
             AlertMode.SOUND -> customRingtoneName?.takeIf { it.isNotBlank() }
                 ?: BuiltInSounds.findById(soundId).title
         }
+
+    fun hasAnyAlert(preReminderGloballyEnabled: Boolean): Boolean {
+        val onTimeOn = alertMode != AlertMode.SILENT
+        val preOn = preReminderGloballyEnabled && preReminderMinutes > 0
+        return onTimeOn || preOn
+    }
+
+    fun summaryLabel(preReminderGloballyEnabled: Boolean): String {
+        val onTimeOn = alertMode != AlertMode.SILENT
+        val preOn = preReminderGloballyEnabled && preReminderMinutes > 0
+        return when {
+            onTimeOn && preOn -> "$effectiveSoundLabel · $preReminderMinutes dk önce"
+            onTimeOn -> effectiveSoundLabel
+            preOn -> "Yalnızca $preReminderMinutes dk önce"
+            else -> "Kapalı"
+        }
+    }
 }
 
 data class UserPreferences(
@@ -304,6 +371,14 @@ data class UserPreferences(
     val fridayReminderMinutes: Int = 30,
     val fridayAutoSilentEnabled: Boolean = false,
     val fridayAutoSilentDurationMinutes: Int = 45,
+    val liveCountdownNotificationEnabled: Boolean = false,
+    val mutedUntilDateIso: String? = null,
+    val fastingViewMode: FastingViewMode = FastingViewMode.AUTO,
+    val sahurAlarmEnabled: Boolean = false,
+    val sahurAlarmMinutesBeforeImsak: Int = 45,
+    val sahurAlarmSoundId: String = "zil_uyari",
+    val animationLevel: AnimationLevel = AnimationLevel.FULL,
+    val fullScreenSilenceEnabled: Boolean = true,
     val alertConfigs: Map<PrayerType, PrayerAlertConfig> = PrayerType.entries.associateWith {
         PrayerAlertConfig(prayerType = it)
     }
@@ -313,8 +388,18 @@ data class UserPreferences(
         val PRE_REMINDER_OPTIONS: List<Int> = listOf(30, 20, 15, 10, 5, 3)
         val FRIDAY_REMINDER_OPTIONS: List<Int> = listOf(60, 45, 30, 20, 15)
         val FRIDAY_SILENT_DURATIONS: List<Int> = listOf(30, 45, 60, 75)
-        const val EZAN_VOLUME_MIN: Int = 15
+        val SAHUR_ALARM_OPTIONS: List<Int> = listOf(30, 45, 60, 75, 90)
+        const val EZAN_VOLUME_MIN: Int = 1
         const val EZAN_VOLUME_MAX: Int = 100
+    }
+
+    fun isMutedToday(todayIso: String): Boolean =
+        !mutedUntilDateIso.isNullOrBlank() && mutedUntilDateIso == todayIso
+
+    fun isFastingViewActive(isRamadanToday: Boolean): Boolean = when (fastingViewMode) {
+        FastingViewMode.AUTO -> isRamadanToday
+        FastingViewMode.FORCE_FASTING -> true
+        FastingViewMode.FORCE_STANDARD -> false
     }
     fun resolveSelectedCity(baseCity: TurkishCity): TurkishCity {
         val cleanDistrict = selectedDistrictName.takeIf {
@@ -349,7 +434,31 @@ data class NextPrayerCountdown(
     val remainingHours: Int,
     val remainingMinutes: Int,
     val remainingSeconds: Int,
-    val periodProgress: Float
+    val periodProgress: Float,
+    val targetEpochMillis: Long = 0L
+) {
+    val formattedCountdown: String
+        get() = String.format(
+            java.util.Locale.US,
+            "%02d:%02d:%02d",
+            remainingHours.coerceAtLeast(0),
+            remainingMinutes.coerceAtLeast(0),
+            remainingSeconds.coerceAtLeast(0)
+        )
+}
+
+data class FastingCountdown(
+    val isIftarTarget: Boolean,
+    val targetTitle: String,
+    val targetDative: String,
+    val targetTime: String,
+    val fromLabel: String,
+    val toLabel: String,
+    val remainingHours: Int,
+    val remainingMinutes: Int,
+    val remainingSeconds: Int,
+    val periodProgress: Float,
+    val targetEpochMillis: Long
 ) {
     val formattedCountdown: String
         get() = String.format(

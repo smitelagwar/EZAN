@@ -1,84 +1,87 @@
 package com.example.ui.screens
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.activity.compose.BackHandler
+import androidx.annotation.DrawableRes
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.BatteryChargingFull
-import androidx.compose.material.icons.rounded.DoNotDisturbOn
-import androidx.compose.material.icons.rounded.LocationOn
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.TextIncrease
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.alarm.LiveCountdownNotificationHelper
+import com.example.audio.EzanAudioFocusPlayer
+import com.example.model.AnimationLevel
+import com.example.model.BuiltInSounds
+import com.example.model.FastingViewMode
 import com.example.model.PrayerType
 import com.example.model.ThemeMode
 import com.example.ui.VakitUiState
+import com.example.ui.components.VakitMotionEase
+import com.example.ui.components.vakitSuccessGreen
+import com.example.ui.screens.settings.SettingsActionRow
+import com.example.ui.screens.settings.SettingsDevicePage
+import com.example.ui.screens.settings.SettingsDivider
+import com.example.ui.screens.settings.SettingsFooterSpacer
+import com.example.ui.screens.settings.SettingsGrid
+import com.example.ui.screens.settings.SettingsGroupCard
+import com.example.ui.screens.settings.SettingsLocationAppearancePage
+import com.example.ui.screens.settings.SettingsNavRow
+import com.example.ui.screens.settings.SettingsSectionHeader
+import com.example.ui.screens.settings.SettingsSoundPage
+import com.example.ui.screens.settings.SettingsSpecialDaysPage
+import com.example.ui.screens.settings.SettingsSubPageTopBar
+import com.example.ui.screens.settings.SettingsSwitchRow
+import com.example.ui.theme.LocalAnimationLevel
 
 enum class SettingsCategory(
     val key: String,
     val labelRes: Int,
-    val subtitle: String,
-    val icon: ImageVector
+    @DrawableRes val iconRes: Int
 ) {
     EZAN_SOUND(
         key = "ezan",
         labelRes = R.string.settings_cat_ezan,
-        subtitle = "Ses, MP3, makamlar",
-        icon = Icons.Rounded.MusicNote
+        iconRes = R.drawable.ic_vakit_volume
     ),
     CUMA_SILENT(
         key = "cuma_silent",
         labelRes = R.string.settings_cat_cuma_silent,
-        subtitle = "Cuma ve sessiz mod",
-        icon = Icons.Rounded.DoNotDisturbOn
+        iconRes = R.drawable.ic_vakit_moon
     ),
     LOCATION_DISPLAY(
         key = "location_display",
         labelRes = R.string.settings_cat_location_display,
-        subtitle = "Konum, önbellek, yazı",
-        icon = Icons.Rounded.LocationOn
+        iconRes = R.drawable.ic_vakit_pin
     ),
     BATTERY_DEVICE(
         key = "battery_device",
         labelRes = R.string.settings_cat_battery_device,
-        subtitle = "Pil, alarm, izinler",
-        icon = Icons.Rounded.BatteryChargingFull
+        iconRes = R.drawable.ic_vakit_battery
     )
 }
 
@@ -105,375 +108,311 @@ fun SettingsScreen(
     onTestAutoSilentNow: () -> Unit,
     onRestoreRingerNow: () -> Unit,
     onToggleBuiltInPreview: (String) -> Unit,
-    onToggleCustomPreview: (String) -> Unit,
     onApplyBuiltInToAll: (String, String) -> Unit,
-    onPickAudioFileForAll: () -> Unit,
-    onPickSystemRingtoneForAll: () -> Unit,
-    onResetCustomAudioToDefaultMakam: () -> Unit,
     onConfigurePrayer: (PrayerType) -> Unit,
     onRequestNotificationPermission: () -> Unit,
     onRequestExactAlarmPermission: () -> Unit,
+    onRequestFullScreenIntentPermission: () -> Unit,
     onSendTestNotification: () -> Unit,
+    onPreviewSilenceScreen: () -> Unit,
     onToggleAlarmAudioStream: (Boolean) -> Unit,
     onToggleUseAlarmClock: (Boolean) -> Unit,
+    onToggleFullScreenSilence: (Boolean) -> Unit,
     onOpenBatteryOptimizationSettings: () -> Unit,
     onOpenAppBatteryDetails: () -> Unit,
     onTogglePauseEzanDuringCall: (Boolean) -> Unit,
     onToggleSilenceEzanOnFlip: (Boolean) -> Unit,
     onToggleSilenceEzanOnVolumeKey: (Boolean) -> Unit,
     onSelectThemeMode: (ThemeMode) -> Unit,
+    onSelectAnimationLevel: (AnimationLevel) -> Unit,
+    onToggleLiveCountdownNotification: (Boolean) -> Unit,
+    onToggleMuteToday: () -> Unit,
+    onSelectFastingViewMode: (FastingViewMode) -> Unit,
+    onToggleSahurAlarm: (Boolean) -> Unit,
+    onSelectSahurAlarmMinutes: (Int) -> Unit,
+    onSelectSahurAlarmSoundId: (String) -> Unit,
     onChangeTemkinOffset: (Int) -> Unit,
     onReopenOnboardingWizard: () -> Unit,
     onResetApp: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var selectedCategory by rememberSaveable { mutableStateOf(SettingsCategory.EZAN_SOUND) }
-    val listState = rememberLazyListState()
+    var activeSubPage by rememberSaveable { mutableStateOf<SettingsCategory?>(null) }
+    val animLevel = LocalAnimationLevel.current
 
-    val batteryOrPermNeedsAttention = !state.isIgnoringBatteryOptimizations ||
-        !state.hasNotificationPermission ||
-        !state.canScheduleExactAlarms
-
-    LaunchedEffect(selectedCategory) {
-        if (listState.firstVisibleItemIndex > 1) {
-            listState.animateScrollToItem(0)
-        }
+    BackHandler(enabled = activeSubPage != null) {
+        activeSubPage = null
     }
 
-    LazyColumn(
-        state = listState,
-        modifier = modifier
-            .fillMaxSize()
-            .testTag("settings_list"),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        // 1. Elder-friendly top header with 1-tap Kolay Okuma toggle
-        item(key = "settings_header") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(R.string.settings_title),
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Text(
-                        text = "İlgili kategoriye dokunarak kolayca düzenleyin",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                QuickElderlyModeChip(
-                    enabled = state.preferences.elderlyReadingMode,
-                    onToggle = { onToggleElderlyReadingMode(!state.preferences.elderlyReadingMode) }
-                )
+    AnimatedContent(
+        targetState = activeSubPage,
+        modifier = modifier.fillMaxSize(),
+        transitionSpec = {
+            if (!animLevel.allowsMotion) {
+                EnterTransition.None togetherWith ExitTransition.None
+            } else if (!animLevel.allowsRichMotion) {
+                fadeIn(tween(animLevel.duration(160, 100))) togetherWith fadeOut(tween(animLevel.duration(110, 70)))
+            } else {
+                val drillingIn = targetState != null && initialState == null
+                val enter = slideInHorizontally(tween(260, easing = VakitMotionEase)) { w ->
+                    if (drillingIn) w / 3 else -w / 4
+                } + fadeIn(tween(220, easing = FastOutSlowInEasing))
+                val exit = slideOutHorizontally(tween(200, easing = FastOutSlowInEasing)) { w ->
+                    if (drillingIn) -w / 5 else w / 4
+                } + fadeOut(tween(150))
+                enter togetherWith exit
             }
-        }
-
-        // 2. Clean 2x2 Category Grid (all 4 groups visible at once, zero horizontal scrolling)
-        item(key = "settings_category_grid") {
-            SettingsCategoryGrid(
-                selected = selectedCategory,
-                showBatteryAttentionDot = batteryOrPermNeedsAttention,
-                onSelect = { selectedCategory = it }
+        },
+        label = "settings_drilldown_transition"
+    ) { page ->
+        if (page == null) {
+            SettingsHubContent(
+                state = state,
+                onOpenSubPage = { activeSubPage = it },
+                onToggleMuteToday = onToggleMuteToday,
+                onToggleLiveCountdownNotification = onToggleLiveCountdownNotification,
+                onPreviewSilenceScreen = onPreviewSilenceScreen,
+                onSendTestNotification = onSendTestNotification
             )
-        }
-
-        // 3. Selected Category Content
-        when (selectedCategory) {
-            SettingsCategory.EZAN_SOUND -> {
-                item(key = "cat_ezan_volume") {
-                    EzanVolumeControlCard(
-                        volumePercent = state.preferences.ezanVolumePercent,
-                        isPlayingAny = state.playingSoundId != null,
-                        onChangeVolume = onChangeEzanVolumePercent,
-                        onPreviewVolume = onPreviewCurrentEzanVolume
-                    )
-                }
-                item(key = "cat_custom_audio") {
-                    CustomAudioSourceCard(
+        } else {
+            Column(modifier = Modifier.fillMaxSize()) {
+                SettingsSubPageTopBar(
+                    title = stringResource(page.labelRes),
+                    onBack = { activeSubPage = null }
+                )
+                when (page) {
+                    SettingsCategory.EZAN_SOUND -> SettingsSoundPage(
                         state = state,
-                        onPickAudioFileForAll = onPickAudioFileForAll,
-                        onPickSystemRingtoneForAll = onPickSystemRingtoneForAll,
-                        onToggleCustomPreview = onToggleCustomPreview,
-                        onResetToDefaultMakam = onResetCustomAudioToDefaultMakam
-                    )
-                }
-                item(key = "cat_sound_gallery") {
-                    SoundGalleryCard(
-                        state = state,
+                        onChangeEzanVolumePercent = onChangeEzanVolumePercent,
+                        onPreviewCurrentEzanVolume = onPreviewCurrentEzanVolume,
                         onToggleBuiltInPreview = onToggleBuiltInPreview,
-                        onApplyBuiltInToAll = onApplyBuiltInToAll
-                    )
-                }
-                item(key = "cat_pre_reminder") {
-                    PreReminderCard(
-                        state = state,
+                        onApplyBuiltInToAll = onApplyBuiltInToAll,
                         onTogglePreReminder = onTogglePreReminder,
-                        onSelectPreReminderMinutesAll = onSelectPreReminderMinutesAll
+                        onSelectPreReminderMinutesAll = onSelectPreReminderMinutesAll,
+                        onConfigurePrayer = onConfigurePrayer,
+                        modifier = Modifier.weight(1f)
                     )
-                }
-                item(key = "cat_prayer_rules") {
-                    PrayerRulesCard(
-                        state = state,
-                        onConfigurePrayer = onConfigurePrayer
-                    )
-                }
-            }
 
-            SettingsCategory.CUMA_SILENT -> {
-                item(key = "cat_friday_special") {
-                    FridaySpecialCard(
+                    SettingsCategory.CUMA_SILENT -> SettingsSpecialDaysPage(
                         state = state,
+                        onSelectFastingViewMode = onSelectFastingViewMode,
+                        onToggleSahurAlarm = onToggleSahurAlarm,
+                        onSelectSahurAlarmMinutes = onSelectSahurAlarmMinutes,
+                        onSelectSahurAlarmSoundId = onSelectSahurAlarmSoundId,
+                        onToggleBuiltInPreview = onToggleBuiltInPreview,
                         onToggleFridayReminder = onToggleFridayReminder,
                         onSelectFridayReminderMinutes = onSelectFridayReminderMinutes,
                         onToggleFridayAutoSilent = onToggleFridayAutoSilent,
                         onSelectFridayAutoSilentDuration = onSelectFridayAutoSilentDuration,
-                        onRequestDndPolicyAccess = onRequestDndPolicyAccess
-                    )
-                }
-                item(key = "cat_auto_silent") {
-                    AutoSilentCard(
-                        state = state,
                         onToggleAutoSilent = onToggleAutoSilent,
                         onSelectAutoSilentDuration = onSelectAutoSilentDuration,
                         onRequestDndPolicyAccess = onRequestDndPolicyAccess,
                         onTestAutoSilentNow = onTestAutoSilentNow,
-                        onRestoreRingerNow = onRestoreRingerNow
+                        onRestoreRingerNow = onRestoreRingerNow,
+                        modifier = Modifier.weight(1f)
                     )
-                }
-            }
 
-            SettingsCategory.LOCATION_DISPLAY -> {
-                item(key = "cat_elderly_mode") {
-                    ElderlyReadingModeCard(
-                        enabled = state.preferences.elderlyReadingMode,
-                        onToggle = onToggleElderlyReadingMode
-                    )
-                }
-                item(key = "cat_saved_location") {
-                    SavedLocationCard(
+                    SettingsCategory.LOCATION_DISPLAY -> SettingsLocationAppearancePage(
                         state = state,
                         onOpenCityPicker = onOpenCityPicker,
                         onSync30Days = onSync30Days,
                         onSyncAnnualCache = onSyncAnnualCache,
-                        onToggleBackgroundAutoRefresh = onToggleBackgroundAutoRefresh
-                    )
-                }
-                item(key = "cat_appearance") {
-                    AppearanceCalibrationCard(
-                        state = state,
+                        onToggleBackgroundAutoRefresh = onToggleBackgroundAutoRefresh,
+                        onToggleElderlyReadingMode = onToggleElderlyReadingMode,
                         onSelectThemeMode = onSelectThemeMode,
-                        onChangeTemkinOffset = onChangeTemkinOffset
+                        onSelectAnimationLevel = onSelectAnimationLevel,
+                        onChangeTemkinOffset = onChangeTemkinOffset,
+                        onPinHomeWidget = onPinHomeWidget,
+                        modifier = Modifier.weight(1f)
                     )
-                }
-                item(key = "cat_widget") {
-                    HomeWidgetPromoCard(onPinHomeWidget = onPinHomeWidget)
-                }
-                item(key = "cat_replay_oobe") {
-                    ReplayOnboardingCard(onReopenOnboardingWizard = onReopenOnboardingWizard)
-                }
-                item(key = "cat_reset_app") {
-                    ResetAppCard(onConfirmResetApp = onResetApp)
-                }
-            }
 
-            SettingsCategory.BATTERY_DEVICE -> {
-                item(key = "cat_battery_health") {
-                    BatteryOptimizationCard(
-                        state = state,
-                        onToggleUseAlarmClock = onToggleUseAlarmClock,
-                        onOpenBatteryOptimizationSettings = onOpenBatteryOptimizationSettings,
-                        onOpenAppBatteryDetails = onOpenAppBatteryDetails
-                    )
-                }
-                item(key = "cat_device_compat") {
-                    DeviceCompatibilityCard(
+                    SettingsCategory.BATTERY_DEVICE -> SettingsDevicePage(
                         state = state,
                         onRequestNotificationPermission = onRequestNotificationPermission,
                         onRequestExactAlarmPermission = onRequestExactAlarmPermission,
+                        onRequestFullScreenIntentPermission = onRequestFullScreenIntentPermission,
+                        onOpenBatteryOptimizationSettings = onOpenBatteryOptimizationSettings,
+                        onOpenAppBatteryDetails = onOpenAppBatteryDetails,
+                        onToggleUseAlarmClock = onToggleUseAlarmClock,
                         onToggleAlarmAudioStream = onToggleAlarmAudioStream,
+                        onToggleFullScreenSilence = onToggleFullScreenSilence,
                         onTogglePauseEzanDuringCall = onTogglePauseEzanDuringCall,
                         onToggleSilenceEzanOnFlip = onToggleSilenceEzanOnFlip,
                         onToggleSilenceEzanOnVolumeKey = onToggleSilenceEzanOnVolumeKey,
-                        onSendTestNotification = onSendTestNotification
+                        onReopenOnboardingWizard = onReopenOnboardingWizard,
+                        onResetApp = onResetApp,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsHubContent(
+    state: VakitUiState,
+    onOpenSubPage: (SettingsCategory) -> Unit,
+    onToggleMuteToday: () -> Unit,
+    onToggleLiveCountdownNotification: (Boolean) -> Unit,
+    onPreviewSilenceScreen: () -> Unit,
+    onSendTestNotification: () -> Unit
+) {
+    val green = vakitSuccessGreen()
+    val prefs = state.preferences
+
+    val livePreviewText = LiveCountdownNotificationHelper.formatLiveTitle(
+        countdown = state.countdown,
+        fastingCountdown = state.fastingCountdown,
+        isFastingModeActive = state.isFastingViewActive
+    )
+
+    val maxSteps = state.volumeMaxSteps.coerceAtLeast(1)
+    val currentStep = EzanAudioFocusPlayer.percentToHardwareStep(prefs.ezanVolumePercent, maxSteps)
+    val activeSoundTitle = BuiltInSounds.findById(prefs.alertConfigs[PrayerType.OGLE]?.soundId).title
+        .substringBefore(" ")
+    val themeSummary = when (prefs.themeMode) {
+        ThemeMode.DYNAMIC -> "Sistem"
+        ThemeMode.LIGHT -> "Açık"
+        ThemeMode.DARK -> "Koyu"
+    }
+    val specialSummary = buildList {
+        if (prefs.sahurAlarmEnabled) add("Sahur")
+        if (prefs.fridayReminderEnabled || prefs.fridayAutoSilentEnabled) add("Cuma")
+        if (prefs.autoSilentEnabled) add("Sessiz")
+    }.takeIf { it.isNotEmpty() }?.joinToString(" · ") ?: "Standart"
+
+    val readyCount = listOf(
+        state.hasNotificationPermission,
+        state.canScheduleExactAlarms,
+        state.canUseFullScreenIntent,
+        state.isIgnoringBatteryOptimizations,
+        true
+    ).count { it }
+    val allPermsReady = readyCount == 5
+    val batteryOrPermNeedsAttention = !state.isIgnoringBatteryOptimizations ||
+        !state.hasNotificationPermission ||
+        !state.canScheduleExactAlarms ||
+        (prefs.fullScreenSilenceEnabled && !state.canUseFullScreenIntent)
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("settings_list"),
+        contentPadding = PaddingValues(
+            horizontal = SettingsGrid.ScreenHorizontal,
+            vertical = 12.dp
+        ),
+        verticalArrangement = Arrangement.spacedBy(SettingsGrid.GroupSpacing)
+    ) {
+        // Clean Apple/Pixel Settings Title (zero redundant chips)
+        item(key = "hub_title") {
+            Text(
+                text = stringResource(R.string.settings_title),
+                style = MaterialTheme.typography.headlineMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = (-0.3).sp
+                ),
+                color = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 2.dp, top = 2.dp)
+            )
+        }
+
+        // Group 1: Quick Daily Toggles
+        item(key = "hub_quick_controls") {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                SettingsSectionHeader("Hızlı Kontrol")
+                SettingsGroupCard {
+                    SettingsSwitchRow(
+                        iconRes = if (state.isMutedToday) R.drawable.ic_vakit_bell_off else R.drawable.ic_vakit_silent,
+                        title = "Bugünlük Sustur",
+                        subtitle = if (state.isMutedToday) "Yarın otomatik açılır" else null,
+                        subtitleAccent = true,
+                        checked = state.isMutedToday,
+                        onCheckedChange = { onToggleMuteToday() },
+                        switchTag = "mute_today_switch"
+                    )
+                    SettingsDivider(insetToText = true)
+                    SettingsSwitchRow(
+                        iconRes = R.drawable.ic_vakit_clock,
+                        title = "Canlı Geri Sayım",
+                        subtitle = if (prefs.liveCountdownNotificationEnabled) livePreviewText else null,
+                        subtitleAccent = true,
+                        checked = prefs.liveCountdownNotificationEnabled,
+                        onCheckedChange = onToggleLiveCountdownNotification,
+                        switchTag = "live_countdown_switch"
                     )
                 }
             }
         }
 
-        item(key = "bottom_spacer") {
-            Spacer(modifier = Modifier.height(16.dp))
-        }
-    }
-}
-
-@Composable
-private fun QuickElderlyModeChip(
-    enabled: Boolean,
-    onToggle: () -> Unit
-) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = if (enabled) {
-            MaterialTheme.colorScheme.primary
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerHigh
-        },
-        border = BorderStroke(
-            width = if (enabled) 1.5.dp else 1.dp,
-            color = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-        ),
-        modifier = Modifier
-            .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onToggle)
-            .testTag("quick_elderly_mode_chip")
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.TextIncrease,
-                contentDescription = stringResource(R.string.elderly_mode_title),
-                tint = if (enabled) {
-                    MaterialTheme.colorScheme.onPrimary
-                } else {
-                    MaterialTheme.colorScheme.primary
-                },
-                modifier = Modifier.size(18.dp)
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = if (enabled) "Büyük Yazı" else "Büyük Yazı",
-                style = MaterialTheme.typography.labelLarge,
-                color = if (enabled) {
-                    MaterialTheme.colorScheme.onPrimary
-                } else {
-                    MaterialTheme.colorScheme.onSurface
-                },
-                maxLines = 1
-            )
-        }
-    }
-}
-
-@Composable
-private fun SettingsCategoryGrid(
-    selected: SettingsCategory,
-    showBatteryAttentionDot: Boolean,
-    onSelect: (SettingsCategory) -> Unit
-) {
-    val rows = SettingsCategory.entries.chunked(2)
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        rows.forEach { rowItems ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                rowItems.forEach { category ->
-                    val isSelected = category == selected
-                    val hasAlertDot = category == SettingsCategory.BATTERY_DEVICE && showBatteryAttentionDot
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = if (isSelected) {
-                            MaterialTheme.colorScheme.primaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainer
-                        },
-                        border = BorderStroke(
-                            width = if (isSelected) 1.8.dp else 1.dp,
-                            color = if (isSelected) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.outlineVariant
-                            }
-                        ),
-                        tonalElevation = if (isSelected) 2.dp else 0.dp,
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 66.dp)
-                            .clip(RoundedCornerShape(18.dp))
-                            .clickable { onSelect(category) }
-                            .testTag("settings_tab_${category.key}")
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box {
-                                Box(
-                                    modifier = Modifier
-                                        .size(38.dp)
-                                        .background(
-                                            color = if (isSelected) {
-                                                MaterialTheme.colorScheme.primary
-                                            } else {
-                                                MaterialTheme.colorScheme.surfaceVariant
-                                            },
-                                            shape = RoundedCornerShape(12.dp)
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = category.icon,
-                                        contentDescription = stringResource(category.labelRes),
-                                        tint = if (isSelected) {
-                                            MaterialTheme.colorScheme.onPrimary
-                                        } else {
-                                            MaterialTheme.colorScheme.primary
-                                        },
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                                if (hasAlertDot) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(10.dp)
-                                            .align(Alignment.TopEnd)
-                                            .background(MaterialTheme.colorScheme.tertiary, CircleShape)
-                                    )
-                                }
-                            }
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = stringResource(category.labelRes),
-                                    style = MaterialTheme.typography.titleSmall.copy(
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold
-                                    ),
-                                    color = if (isSelected) {
-                                        MaterialTheme.colorScheme.onPrimaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface
-                                    },
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = category.subtitle,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (isSelected) {
-                                        MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
+        // Group 2: Calm 4-Row Categorized Settings Drill-Down
+        item(key = "hub_categories") {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                SettingsSectionHeader("Ayarlar")
+                SettingsGroupCard {
+                    SettingsNavRow(
+                        iconRes = SettingsCategory.LOCATION_DISPLAY.iconRes,
+                        title = stringResource(SettingsCategory.LOCATION_DISPLAY.labelRes),
+                        trailingValue = "${state.selectedCity.province} · $themeSummary",
+                        onClick = { onOpenSubPage(SettingsCategory.LOCATION_DISPLAY) },
+                        testTag = "settings_tab_${SettingsCategory.LOCATION_DISPLAY.key}"
+                    )
+                    SettingsDivider(insetToText = true)
+                    SettingsNavRow(
+                        iconRes = SettingsCategory.EZAN_SOUND.iconRes,
+                        title = stringResource(SettingsCategory.EZAN_SOUND.labelRes),
+                        trailingValue = "$activeSoundTitle · $currentStep/$maxSteps",
+                        onClick = { onOpenSubPage(SettingsCategory.EZAN_SOUND) },
+                        testTag = "settings_tab_${SettingsCategory.EZAN_SOUND.key}"
+                    )
+                    SettingsDivider(insetToText = true)
+                    SettingsNavRow(
+                        iconRes = SettingsCategory.CUMA_SILENT.iconRes,
+                        title = stringResource(SettingsCategory.CUMA_SILENT.labelRes),
+                        trailingValue = specialSummary,
+                        onClick = { onOpenSubPage(SettingsCategory.CUMA_SILENT) },
+                        testTag = "settings_tab_${SettingsCategory.CUMA_SILENT.key}"
+                    )
+                    SettingsDivider(insetToText = true)
+                    SettingsNavRow(
+                        iconRes = SettingsCategory.BATTERY_DEVICE.iconRes,
+                        title = stringResource(SettingsCategory.BATTERY_DEVICE.labelRes),
+                        trailingValue = if (allPermsReady) "Hazır" else "$readyCount / 5",
+                        trailingValueColor = if (allPermsReady) green else MaterialTheme.colorScheme.tertiary,
+                        showAttentionDot = batteryOrPermNeedsAttention,
+                        onClick = { onOpenSubPage(SettingsCategory.BATTERY_DEVICE) },
+                        testTag = "settings_tab_${SettingsCategory.BATTERY_DEVICE.key}"
+                    )
                 }
             }
+        }
+
+        // Group 3: Quick Test Actions
+        item(key = "hub_quick_tests") {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                SettingsSectionHeader("Hızlı Test")
+                SettingsGroupCard {
+                    SettingsActionRow(
+                        iconRes = R.drawable.ic_vakit_bell_off,
+                        title = "Sustur Ekranını Dene",
+                        onClick = onPreviewSilenceScreen,
+                        testTag = "preview_silence_screen_button"
+                    )
+                    SettingsDivider(insetToText = true)
+                    SettingsActionRow(
+                        iconRes = R.drawable.ic_vakit_bell,
+                        title = "Test Bildirimi Gönder",
+                        onClick = onSendTestNotification,
+                        testTag = "send_test_notification_button"
+                    )
+                }
+            }
+        }
+
+        item(key = "hub_bottom_spacer") {
+            SettingsFooterSpacer()
         }
     }
 }

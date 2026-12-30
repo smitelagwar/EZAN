@@ -1,0 +1,247 @@
+package com.example
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import com.example.audio.EzanAudioFocusPlayer
+import com.example.model.AnimationLevel
+import com.example.model.UserPreferences
+import com.example.ui.VakitUiState
+import com.example.ui.screens.SettingsScreen
+import com.example.ui.theme.VakitTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36], qualifiers = "w411dp-h915dp-xxhdpi")
+class SettingsHubUiRobolectricTest {
+
+    @get:Rule
+    val composeTestRule = createComposeRule()
+
+    @Test
+    fun `Settings Hub renders calm grouped layout without duplicate header chip and drills cleanly into sub-pages`() {
+        var previewSilenceClicked = false
+        var testNotifClicked = false
+
+        val initialState = VakitUiState(
+            preferences = UserPreferences(
+                ezanVolumePercent = EzanAudioFocusPlayer.hardwareStepToPercent(5, 7)
+            ),
+            volumeMaxSteps = 7,
+            hasNotificationPermission = true,
+            canScheduleExactAlarms = true,
+            canUseFullScreenIntent = true,
+            isIgnoringBatteryOptimizations = true
+        )
+
+        composeTestRule.setContent {
+            VakitTheme(
+                darkTheme = true,
+                elderlyReadingMode = false,
+                animationLevel = AnimationLevel.OFF
+            ) {
+                SettingsScreen(
+                    state = initialState,
+                    onOpenCityPicker = {},
+                    onSync30Days = {},
+                    onSyncAnnualCache = {},
+                    onToggleBackgroundAutoRefresh = {},
+                    onPinHomeWidget = {},
+                    onToggleElderlyReadingMode = {},
+                    onChangeEzanVolumePercent = {},
+                    onPreviewCurrentEzanVolume = {},
+                    onTogglePreReminder = {},
+                    onSelectPreReminderMinutesAll = {},
+                    onToggleFridayReminder = {},
+                    onSelectFridayReminderMinutes = {},
+                    onToggleFridayAutoSilent = {},
+                    onSelectFridayAutoSilentDuration = {},
+                    onToggleAutoSilent = {},
+                    onSelectAutoSilentDuration = {},
+                    onRequestDndPolicyAccess = {},
+                    onTestAutoSilentNow = {},
+                    onRestoreRingerNow = {},
+                    onToggleBuiltInPreview = {},
+                    onApplyBuiltInToAll = { _, _ -> },
+                    onConfigurePrayer = {},
+                    onRequestNotificationPermission = {},
+                    onRequestExactAlarmPermission = {},
+                    onRequestFullScreenIntentPermission = {},
+                    onSendTestNotification = { testNotifClicked = true },
+                    onPreviewSilenceScreen = { previewSilenceClicked = true },
+                    onToggleAlarmAudioStream = {},
+                    onToggleUseAlarmClock = {},
+                    onToggleFullScreenSilence = {},
+                    onOpenBatteryOptimizationSettings = {},
+                    onOpenAppBatteryDetails = {},
+                    onTogglePauseEzanDuringCall = {},
+                    onToggleSilenceEzanOnFlip = {},
+                    onToggleSilenceEzanOnVolumeKey = {},
+                    onSelectThemeMode = {},
+                    onSelectAnimationLevel = {},
+                    onToggleLiveCountdownNotification = {},
+                    onToggleMuteToday = {},
+                    onSelectFastingViewMode = {},
+                    onToggleSahurAlarm = {},
+                    onSelectSahurAlarmMinutes = {},
+                    onSelectSahurAlarmSoundId = {},
+                    onChangeTemkinOffset = {},
+                    onReopenOnboardingWizard = {},
+                    onResetApp = {}
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        // 1. Calm Root Hub: header, quick controls, 4 sub-page nav rows, zero redundant Büyük Yazı chip
+        composeTestRule.onNodeWithTag("settings_list").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("quick_elderly_mode_chip").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("mute_today_switch").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("live_countdown_switch").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("settings_tab_location_display").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("settings_tab_ezan").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("settings_tab_cuma_silent").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("settings_tab_battery_device").assertIsDisplayed()
+
+        // Quick Test actions right on the Hub (scroll inside default Robolectric viewport)
+        composeTestRule.onNodeWithTag("settings_list")
+            .performScrollToNode(androidx.compose.ui.test.hasTestTag("preview_silence_screen_button"))
+        composeTestRule.onNodeWithTag("preview_silence_screen_button").performClick()
+        composeTestRule.onNodeWithTag("settings_list")
+            .performScrollToNode(androidx.compose.ui.test.hasTestTag("send_test_notification_button"))
+        composeTestRule.onNodeWithTag("send_test_notification_button").performClick()
+        assertTrue(previewSilenceClicked)
+        assertTrue(testNotifClicked)
+
+        // 2. Drill down into Ses & Uyarılar -> verify top bar + volume bar -> return to Hub
+        composeTestRule.onNodeWithTag("settings_list")
+            .performScrollToNode(androidx.compose.ui.test.hasTestTag("settings_tab_ezan"))
+        composeTestRule.onNodeWithTag("settings_tab_ezan").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("settings_subpage_title").assertIsDisplayed().assertTextEquals("Ses & Uyarılar")
+        composeTestRule.onNodeWithTag("ezan_volume_step_label").assertIsDisplayed().assertTextEquals("5 / 7")
+        composeTestRule.onNodeWithTag("ezan_volume_test_btn").assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("settings_subpage_back").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("settings_list").assertIsDisplayed()
+
+        // 3. Drill down into Konum & Görünüm -> verify top bar -> back
+        composeTestRule.onNodeWithTag("settings_tab_location_display").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("settings_subpage_title").assertIsDisplayed().assertTextEquals("Konum & Görünüm")
+        composeTestRule.onNodeWithTag("settings_subpage_back").performClick()
+        composeTestRule.waitForIdle()
+
+        // 4. Drill down into Ramazan, Cuma & Sessiz -> verify top bar -> back
+        composeTestRule.onNodeWithTag("settings_tab_cuma_silent").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("settings_subpage_title").assertIsDisplayed().assertTextEquals("Ramazan, Cuma & Sessiz")
+        composeTestRule.onNodeWithTag("settings_subpage_back").performClick()
+        composeTestRule.waitForIdle()
+
+        // 5. Drill down into Pil, İzinler & Cihaz -> verify top bar & permissions -> back
+        composeTestRule.onNodeWithTag("settings_tab_battery_device").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("settings_subpage_title").assertIsDisplayed().assertTextEquals("Pil, İzinler & Cihaz")
+        composeTestRule.onNodeWithText("Bildirimler").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("compat_notif_perm_btn").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("settings_subpage_back").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("settings_list").assertIsDisplayed()
+    }
+
+    @Test
+    fun `refined hardware volume bar steps accurately on plus and minus edge buttons`() {
+        var volumePercent by mutableStateOf(EzanAudioFocusPlayer.hardwareStepToPercent(4, 7))
+
+        composeTestRule.setContent {
+            VakitTheme(
+                darkTheme = true,
+                elderlyReadingMode = false,
+                animationLevel = AnimationLevel.OFF
+            ) {
+                SettingsScreen(
+                    state = VakitUiState(
+                        preferences = UserPreferences(ezanVolumePercent = volumePercent),
+                        volumeMaxSteps = 7
+                    ),
+                    onOpenCityPicker = {},
+                    onSync30Days = {},
+                    onSyncAnnualCache = {},
+                    onToggleBackgroundAutoRefresh = {},
+                    onPinHomeWidget = {},
+                    onToggleElderlyReadingMode = {},
+                    onChangeEzanVolumePercent = { volumePercent = it },
+                    onPreviewCurrentEzanVolume = {},
+                    onTogglePreReminder = {},
+                    onSelectPreReminderMinutesAll = {},
+                    onToggleFridayReminder = {},
+                    onSelectFridayReminderMinutes = {},
+                    onToggleFridayAutoSilent = {},
+                    onSelectFridayAutoSilentDuration = {},
+                    onToggleAutoSilent = {},
+                    onSelectAutoSilentDuration = {},
+                    onRequestDndPolicyAccess = {},
+                    onTestAutoSilentNow = {},
+                    onRestoreRingerNow = {},
+                    onToggleBuiltInPreview = {},
+                    onApplyBuiltInToAll = { _, _ -> },
+                    onConfigurePrayer = {},
+                    onRequestNotificationPermission = {},
+                    onRequestExactAlarmPermission = {},
+                    onRequestFullScreenIntentPermission = {},
+                    onSendTestNotification = {},
+                    onPreviewSilenceScreen = {},
+                    onToggleAlarmAudioStream = {},
+                    onToggleUseAlarmClock = {},
+                    onToggleFullScreenSilence = {},
+                    onOpenBatteryOptimizationSettings = {},
+                    onOpenAppBatteryDetails = {},
+                    onTogglePauseEzanDuringCall = {},
+                    onToggleSilenceEzanOnFlip = {},
+                    onToggleSilenceEzanOnVolumeKey = {},
+                    onSelectThemeMode = {},
+                    onSelectAnimationLevel = {},
+                    onToggleLiveCountdownNotification = {},
+                    onToggleMuteToday = {},
+                    onSelectFastingViewMode = {},
+                    onToggleSahurAlarm = {},
+                    onSelectSahurAlarmMinutes = {},
+                    onSelectSahurAlarmSoundId = {},
+                    onChangeTemkinOffset = {},
+                    onReopenOnboardingWizard = {},
+                    onResetApp = {}
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("settings_tab_ezan").performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("ezan_volume_step_label").assertTextEquals("4 / 7")
+        composeTestRule.onNodeWithTag("ezan_volume_plus_btn").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(5, EzanAudioFocusPlayer.percentToHardwareStep(volumePercent, 7))
+        composeTestRule.onNodeWithTag("ezan_volume_step_label").assertTextEquals("5 / 7")
+
+        composeTestRule.onNodeWithTag("ezan_volume_minus_btn").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(4, EzanAudioFocusPlayer.percentToHardwareStep(volumePercent, 7))
+        composeTestRule.onNodeWithTag("ezan_volume_step_label").assertTextEquals("4 / 7")
+    }
+}

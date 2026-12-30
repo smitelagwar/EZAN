@@ -11,16 +11,21 @@ import androidx.lifecycle.viewModelScope
 import com.example.VakitApplication
 import com.example.alarm.AutoSilentRuntimeState
 import com.example.alarm.BatteryHealthHelper
+import com.example.alarm.LiveCountdownNotificationHelper
 import com.example.alarm.OemBatteryProfile
 import com.example.alarm.PrayerAlarmScheduler
 import com.example.alarm.PrayerAutoSilentManager
 import com.example.alarm.PrayerNotificationHelper
+import com.example.audio.EzanAudioFocusPlayer
 import com.example.data.TurkeyCitiesData
 import com.example.data.TurkishSearchMatcher
 import com.example.domain.DiyanetPrayerCalculator
 import com.example.model.AlertMode
+import com.example.model.AnimationLevel
 import com.example.model.DailyPrayerTimes
 import com.example.model.DistrictOption
+import com.example.model.FastingCountdown
+import com.example.model.FastingViewMode
 import com.example.model.LocalityKind
 import com.example.model.LocalityOption
 import com.example.model.NextPrayerCountdown
@@ -94,6 +99,7 @@ data class VakitUiState(
     val playingSoundId: String? = null,
     val hasNotificationPermission: Boolean = true,
     val canScheduleExactAlarms: Boolean = true,
+    val canUseFullScreenIntent: Boolean = true,
     val hasDndPolicyAccess: Boolean = false,
     val isIgnoringBatteryOptimizations: Boolean = true,
     val oemBatteryProfile: OemBatteryProfile = BatteryHealthHelper.detectCurrentOemProfile(),
@@ -101,8 +107,17 @@ data class VakitUiState(
     val isReplayingOnboarding: Boolean = false,
     val onboardingLocationConfirmed: Boolean = false,
     val isOnboardingBackgroundSyncing: Boolean = false,
+    val volumeMaxSteps: Int = 7,
+    val isRamadanToday: Boolean = false,
+    val fastingCountdown: FastingCountdown? = null,
     val statusMessage: String? = null
-)
+) {
+    val isMutedToday: Boolean
+        get() = preferences.isMutedToday(todayIso)
+
+    val isFastingViewActive: Boolean
+        get() = preferences.isFastingViewActive(isRamadanToday)
+}
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class VakitViewModel(application: Application) : AndroidViewModel(application) {
@@ -151,11 +166,15 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
             now.get(Calendar.YEAR),
             now.get(Calendar.MONTH) + 1
         )
+        val isRamadan = DiyanetPrayerCalculator.isRamadanDate(now, today.hijriDisplay)
         return VakitUiState(
             selectedCity = city,
             todayTimes = today,
             tomorrowTimes = tmrw,
             countdown = DiyanetPrayerCalculator.computeCountdown(today, tmrw, now),
+            volumeMaxSteps = EzanAudioFocusPlayer.getHardwareVolumeStepCount(app, useAlarmStream = false),
+            isRamadanToday = isRamadan,
+            fastingCountdown = DiyanetPrayerCalculator.computeFastingCountdown(today, tmrw, now),
             imsakiyeYear = now.get(Calendar.YEAR),
             imsakiyeMonth = now.get(Calendar.MONTH) + 1,
             monthlyTimes = monthList,
@@ -247,6 +266,8 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                         )
 
                     val countdown = DiyanetPrayerCalculator.computeCountdown(todayTimes, tomorrowTimes, now)
+                    val isRamadan = DiyanetPrayerCalculator.isRamadanDate(now, todayTimes.hijriDisplay)
+                    val fastingCountdown = DiyanetPrayerCalculator.computeFastingCountdown(todayTimes, tomorrowTimes, now)
                     val (selYear, selMonth) = _selectedMonthYear.value
 
                     _uiState.update { state ->
@@ -257,6 +278,8 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                             todayTimes = todayTimes,
                             tomorrowTimes = tomorrowTimes,
                             countdown = countdown,
+                            isRamadanToday = isRamadan,
+                            fastingCountdown = fastingCountdown,
                             imsakiyeYear = selYear,
                             imsakiyeMonth = selMonth,
                             monthlyTimes = data.selectedMonth,
@@ -270,6 +293,13 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                         prefs = data.prefs,
                         today = todayTimes,
                         tomorrow = tomorrowTimes
+                    )
+                    LiveCountdownNotificationHelper.syncNotification(
+                        context = app,
+                        prefs = data.prefs,
+                        today = todayTimes,
+                        tomorrow = tomorrowTimes,
+                        now = now
                     )
                     val widgetSig = "${data.city.cacheKey}|${data.city.displayName}|$todayIso|" +
                         "${todayTimes.imsak}|${todayTimes.ogle}|${todayTimes.aksam}|" +
@@ -306,6 +336,7 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
      * the app is visibly in the foreground (STARTED). In the background, CPU usage drops to 0%.
      */
     fun setAppInForeground(inForeground: Boolean) {
+        com.example.alarm.AlertPresentationPolicy.isAppInForeground = inForeground
         if (!inForeground) {
             countdownTickerJob?.cancel()
             countdownTickerJob = null
@@ -337,17 +368,32 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                         tomorrowCal.get(Calendar.DAY_OF_MONTH),
                         state.preferences.temkinOffsetMinutes
                     )
+                    val isRamadan = DiyanetPrayerCalculator.isRamadanDate(now, todayTimes.hijriDisplay)
                     _uiState.update {
                         it.copy(
                             todayTimes = todayTimes,
                             tomorrowTimes = tomorrowTimes,
                             todayIso = currentIso,
                             countdown = DiyanetPrayerCalculator.computeCountdown(todayTimes, tomorrowTimes, now),
+                            isRamadanToday = isRamadan,
+                            fastingCountdown = DiyanetPrayerCalculator.computeFastingCountdown(todayTimes, tomorrowTimes, now),
                             holidays = DiyanetPrayerCalculator.upcomingReligiousHolidays(now)
                         )
                     }
+                    LiveCountdownNotificationHelper.syncNotification(
+                        context = app,
+                        prefs = state.preferences,
+                        today = todayTimes,
+                        tomorrow = tomorrowTimes,
+                        now = now
+                    )
                 } else {
                     val updatedCountdown = DiyanetPrayerCalculator.computeCountdown(
+                        state.todayTimes,
+                        state.tomorrowTimes,
+                        now
+                    )
+                    val updatedFasting = DiyanetPrayerCalculator.computeFastingCountdown(
                         state.todayTimes,
                         state.tomorrowTimes,
                         now
@@ -358,11 +404,17 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                         _uiState.update {
                             it.copy(
                                 countdown = updatedCountdown,
+                                fastingCountdown = updatedFasting,
                                 autoSilentRuntime = refreshedSilent
                             )
                         }
                     } else {
-                        _uiState.update { it.copy(countdown = updatedCountdown) }
+                        _uiState.update {
+                            it.copy(
+                                countdown = updatedCountdown,
+                                fastingCountdown = updatedFasting
+                            )
+                        }
                     }
                 }
                 delay(1_000L)
@@ -374,14 +426,29 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshDeviceCompatibility() {
         PrayerAutoSilentManager.reconcileOnBootOrResume(app)
+        val hasNotif = PrayerNotificationHelper.hasNotificationPermission(app)
         _uiState.update {
             it.copy(
-                hasNotificationPermission = PrayerNotificationHelper.hasNotificationPermission(app),
+                hasNotificationPermission = hasNotif,
                 canScheduleExactAlarms = PrayerAlarmScheduler.canScheduleExactAlarms(app),
+                canUseFullScreenIntent = com.example.alarm.AlertPresentationPolicy.canUseFullScreenIntent(app),
                 hasDndPolicyAccess = PrayerAutoSilentManager.hasNotificationPolicyAccess(app),
                 isIgnoringBatteryOptimizations = BatteryHealthHelper.isIgnoringBatteryOptimizations(app),
                 oemBatteryProfile = BatteryHealthHelper.detectCurrentOemProfile(),
-                autoSilentRuntime = PrayerAutoSilentManager.getRuntimeState(app)
+                autoSilentRuntime = PrayerAutoSilentManager.getRuntimeState(app),
+                volumeMaxSteps = EzanAudioFocusPlayer.getHardwareVolumeStepCount(
+                    app,
+                    useAlarmStream = it.preferences.useAlarmAudioStream
+                )
+            )
+        }
+        val st = _uiState.value
+        if (st.isPreferencesLoaded) {
+            LiveCountdownNotificationHelper.syncNotification(
+                context = app,
+                prefs = st.preferences,
+                today = st.todayTimes,
+                tomorrow = st.tomorrowTimes
             )
         }
     }
@@ -788,6 +855,8 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
     fun resetAppToFreshInstall() {
         stopAudioPreview()
         liveSearchJob?.cancel()
+        EzanAudioFocusPlayer.stop()
+        LiveCountdownNotificationHelper.cancel(app)
         PrayerAutoSilentManager.restorePreviousState(app)
         PrayerAlarmScheduler.invalidateScheduleCache()
         lastAutoSyncedCacheKey = null
@@ -923,9 +992,21 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun cyclePrayerAlertMode(prayerType: PrayerType) {
-        val current = _uiState.value.preferences.alertConfigs[prayerType]
-            ?: PrayerAlertConfig(prayerType)
-        val updated = current.copy(alertMode = current.alertMode.next())
+        val prefs = _uiState.value.preferences
+        val current = prefs.alertConfigs[prayerType] ?: PrayerAlertConfig(prayerType)
+        val nextMode = current.alertMode.next()
+        val updated = when (nextMode) {
+            AlertMode.SILENT -> current.copy(alertMode = AlertMode.SILENT, preReminderMinutes = 0)
+            AlertMode.SOUND -> current.copy(
+                alertMode = AlertMode.SOUND,
+                preReminderMinutes = if (current.preReminderMinutes == 0 && prefs.preReminderEnabled) {
+                    prefs.defaultPreReminderMinutes
+                } else {
+                    current.preReminderMinutes
+                }
+            )
+            AlertMode.VIBRATE -> current.copy(alertMode = AlertMode.VIBRATE)
+        }
         viewModelScope.launch {
             container.preferencesRepository.updatePrayerAlert(updated)
         }
@@ -1111,6 +1192,14 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
     fun setUseAlarmAudioStream(enabled: Boolean) {
         viewModelScope.launch {
             container.preferencesRepository.setUseAlarmAudioStream(enabled)
+            _uiState.update {
+                it.copy(
+                    volumeMaxSteps = EzanAudioFocusPlayer.getHardwareVolumeStepCount(
+                        app,
+                        useAlarmStream = enabled
+                    )
+                )
+            }
         }
     }
 
@@ -1384,7 +1473,8 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
             pauseDuringCall = state.preferences.pauseEzanDuringCall,
             silenceOnFlip = state.preferences.silenceEzanOnFlip,
             silenceOnVolumeKey = state.preferences.silenceEzanOnVolumeKey,
-            ezanVolumePercent = state.preferences.ezanVolumePercent
+            ezanVolumePercent = state.preferences.ezanVolumePercent,
+            fullScreenSilenceEnabled = state.preferences.fullScreenSilenceEnabled
         )
         _uiState.update {
             it.copy(
@@ -1396,6 +1486,154 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         return sent
+    }
+
+    fun previewSilenceScreen() {
+        stopAudioPreview()
+        val state = _uiState.value
+        val next = state.countdown.nextPrayer
+        val baseConfig = state.preferences.alertConfigs[next] ?: PrayerAlertConfig(next)
+        val effectiveConfig = baseConfig.copy(alertMode = AlertMode.SOUND)
+        val soundUri = PrayerNotificationHelper.resolveSoundUri(app, effectiveConfig) ?: return
+        val playbackInfo = com.example.audio.ActiveEzanPlayback(
+            prayerType = next,
+            title = "${next.turkishName} Vakti",
+            subtitle = state.selectedCity.displayName,
+            timeDisplay = state.todayTimes.timeFor(next),
+            soundLabel = effectiveConfig.effectiveSoundLabel,
+            notificationId = -1,
+            isTest = true,
+            silenceOnFlipEnabled = state.preferences.silenceEzanOnFlip,
+            silenceOnVolumeKeyEnabled = state.preferences.silenceEzanOnVolumeKey
+        )
+        EzanAudioFocusPlayer.play(
+            context = app,
+            soundUri = soundUri,
+            useAlarmStream = state.preferences.useAlarmAudioStream,
+            pauseDuringCall = state.preferences.pauseEzanDuringCall,
+            silenceOnFlip = state.preferences.silenceEzanOnFlip,
+            silenceOnVolumeKey = state.preferences.silenceEzanOnVolumeKey,
+            volumePercent = state.preferences.ezanVolumePercent,
+            playbackInfo = playbackInfo
+        )
+    }
+
+    fun silenceActivePlayback() {
+        EzanAudioFocusPlayer.stop(com.example.audio.EzanStopReason.USER_BUTTON)
+    }
+
+    fun setFullScreenSilenceEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            container.preferencesRepository.setFullScreenSilenceEnabled(enabled)
+        }
+    }
+
+    fun setLiveCountdownNotificationEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            container.preferencesRepository.setLiveCountdownNotificationEnabled(enabled)
+            val st = _uiState.value
+            if (!enabled) {
+                LiveCountdownNotificationHelper.cancel(app)
+                _uiState.update { it.copy(statusMessage = "Bildirim çubuğu geri sayımı kapatıldı") }
+            } else {
+                val hasNotif = PrayerNotificationHelper.hasNotificationPermission(app)
+                _uiState.update {
+                    it.copy(
+                        hasNotificationPermission = hasNotif,
+                        statusMessage = if (hasNotif) {
+                            "Canlı geri sayım bildirim çubuğuna eklendi"
+                        } else {
+                            "Geri sayım için bildirim izni gerekiyor"
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    fun toggleMuteToday() {
+        val st = _uiState.value
+        val todayIso = st.todayIso.ifBlank {
+            val now = DiyanetPrayerCalculator.nowInTurkey()
+            DiyanetPrayerCalculator.formatIsoDate(
+                now.get(Calendar.YEAR),
+                now.get(Calendar.MONTH) + 1,
+                now.get(Calendar.DAY_OF_MONTH)
+            )
+        }
+        val turningOn = !st.preferences.isMutedToday(todayIso)
+        if (turningOn) {
+            EzanAudioFocusPlayer.stop()
+            stopAudioPreview()
+        }
+        viewModelScope.launch {
+            PrayerAlarmScheduler.invalidateScheduleCache()
+            container.preferencesRepository.setMutedUntilDateIso(if (turningOn) todayIso else null)
+            _uiState.update {
+                it.copy(
+                    statusMessage = if (turningOn) {
+                        "Bugünlük tüm sesler kapatıldı · Yarın otomatik açılır"
+                    } else {
+                        "Sesli uyarılar tekrar açıldı"
+                    }
+                )
+            }
+        }
+    }
+
+    fun setFastingViewMode(mode: FastingViewMode) {
+        viewModelScope.launch {
+            container.preferencesRepository.setFastingViewMode(mode)
+        }
+    }
+
+    fun toggleFastingQuickView() {
+        val st = _uiState.value
+        val nextMode = if (st.isFastingViewActive) {
+            if (st.isRamadanToday) FastingViewMode.FORCE_STANDARD else FastingViewMode.AUTO
+        } else {
+            if (st.isRamadanToday) FastingViewMode.AUTO else FastingViewMode.FORCE_FASTING
+        }
+        setFastingViewMode(nextMode)
+    }
+
+    fun setSahurAlarmEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            PrayerAlarmScheduler.invalidateScheduleCache()
+            container.preferencesRepository.setSahurAlarmEnabled(enabled)
+            val mins = _uiState.value.preferences.sahurAlarmMinutesBeforeImsak
+            _uiState.update {
+                it.copy(
+                    statusMessage = if (enabled) {
+                        "Sahur zili açıldı · İmsaktan $mins dk önce"
+                    } else {
+                        "Sahur zili kapatıldı"
+                    }
+                )
+            }
+        }
+    }
+
+    fun setSahurAlarmMinutesBeforeImsak(minutes: Int) {
+        viewModelScope.launch {
+            PrayerAlarmScheduler.invalidateScheduleCache()
+            container.preferencesRepository.setSahurAlarmMinutesBeforeImsak(minutes)
+            _uiState.update {
+                it.copy(statusMessage = "Sahur zili İmsaktan $minutes dk önce olarak ayarlandı")
+            }
+        }
+    }
+
+    fun setSahurAlarmSoundId(soundId: String) {
+        viewModelScope.launch {
+            container.preferencesRepository.setSahurAlarmSoundId(soundId)
+        }
+    }
+
+    fun setAnimationLevel(level: AnimationLevel) {
+        viewModelScope.launch {
+            container.preferencesRepository.setAnimationLevel(level)
+        }
     }
 
     fun clearStatusMessage() {

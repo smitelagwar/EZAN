@@ -1,9 +1,7 @@
 package com.example
 
 import android.Manifest
-import android.app.Activity
 import android.content.Intent
-import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -14,6 +12,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
@@ -25,15 +28,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.CalendarMonth
-import androidx.compose.material.icons.outlined.Explore
-import androidx.compose.material.icons.outlined.Mosque
-import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material.icons.rounded.CalendarMonth
-import androidx.compose.material.icons.rounded.Explore
-import androidx.compose.material.icons.rounded.Mosque
-import androidx.compose.material.icons.rounded.Tune
+import androidx.annotation.DrawableRes
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -57,10 +55,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -71,14 +70,17 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.audio.EzanAudioFocusPlayer
 import com.example.model.PrayerAlertConfig
 import com.example.model.PrayerType
 import com.example.model.ThemeMode
 import com.example.ui.VakitViewModel
+import com.example.ui.components.ActivePlaybackSilenceOverlay
 import com.example.ui.components.CityPickerSheet
 import com.example.ui.components.PrayerAlertSheet
 import com.example.ui.components.VakitBrandColors
 import com.example.ui.components.VakitFastSplashOverlay
+import com.example.ui.components.vakitSuccessGreen
 import com.example.ui.screens.ImsakiyeScreen
 import com.example.ui.screens.OnboardingWizardScreen
 import com.example.ui.screens.QiblaScreen
@@ -89,13 +91,12 @@ import com.example.ui.theme.VakitTheme
 private enum class VakitDestination(
     val route: String,
     val labelRes: Int,
-    val selectedIcon: ImageVector,
-    val unselectedIcon: ImageVector
+    @DrawableRes val iconRes: Int
 ) {
-    VAKITLER("vakitler", R.string.nav_prayers, Icons.Rounded.Mosque, Icons.Outlined.Mosque),
-    IMSAKIYE("imsakiye", R.string.nav_imsakiye, Icons.Rounded.CalendarMonth, Icons.Outlined.CalendarMonth),
-    QIBLA("qibla", R.string.nav_qibla, Icons.Rounded.Explore, Icons.Outlined.Explore),
-    SETTINGS("settings", R.string.nav_settings, Icons.Rounded.Tune, Icons.Outlined.Tune)
+    VAKITLER("vakitler", R.string.nav_prayers, R.drawable.ic_vakit_nav_prayers),
+    IMSAKIYE("imsakiye", R.string.nav_imsakiye, R.drawable.ic_vakit_nav_calendar),
+    QIBLA("qibla", R.string.nav_qibla, R.drawable.ic_vakit_nav_qibla),
+    SETTINGS("settings", R.string.nav_settings, R.drawable.ic_vakit_nav_settings)
 }
 
 class MainActivity : ComponentActivity() {
@@ -124,13 +125,12 @@ class MainActivity : ComponentActivity() {
 private fun VakitAppRoot(viewModel: VakitViewModel) {
     val context = LocalContext.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val activePlayback by EzanAudioFocusPlayer.activePlayback.collectAsStateWithLifecycle()
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
 
     var showCityPicker by remember { mutableStateOf(false) }
     var editingPrayerType by remember { mutableStateOf<PrayerType?>(null) }
-    var ringtoneTargetPrayer by remember { mutableStateOf<PrayerType?>(null) }
-    var audioFileTargetPrayer by remember { mutableStateOf<PrayerType?>(null) }
     var showReturningFastSplash by rememberSaveable { mutableStateOf(true) }
     var splashReplayNonce by remember { mutableIntStateOf(0) }
     var wasBackgrounded by remember { mutableStateOf(false) }
@@ -151,7 +151,8 @@ private fun VakitAppRoot(viewModel: VakitViewModel) {
             if (!suppressNextResumeSplash &&
                 state.isPreferencesLoaded &&
                 state.preferences.hasCompletedSetup &&
-                !state.isReplayingOnboarding
+                !state.isReplayingOnboarding &&
+                state.preferences.animationLevel.allowsMotion
             ) {
                 splashReplayNonce += 1
                 showReturningFastSplash = true
@@ -191,56 +192,6 @@ private fun VakitAppRoot(viewModel: VakitViewModel) {
         }
     }
 
-    val ringtonePickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            @Suppress("DEPRECATION")
-            val pickedUri: Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                result.data?.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI, Uri::class.java)
-            } else {
-                result.data?.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
-            }
-            viewModel.applySystemRingtone(pickedUri, ringtoneTargetPrayer)
-        }
-        ringtoneTargetPrayer = null
-    }
-
-    val audioFilePickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { pickedUri ->
-        if (pickedUri != null) {
-            runCatching {
-                context.contentResolver.takePersistableUriPermission(
-                    pickedUri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
-            }
-            viewModel.applyCustomAudioFile(pickedUri, audioFileTargetPrayer)
-        }
-        audioFileTargetPrayer = null
-    }
-
-    fun launchSystemRingtonePicker(target: PrayerType?) {
-        suppressNextResumeSplash = true
-        ringtoneTargetPrayer = target
-        val intent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
-            putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_ALL)
-            putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
-            putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false)
-            putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, context.getString(R.string.pick_system_ringtone))
-        }
-        runCatching { ringtonePickerLauncher.launch(intent) }
-    }
-
-    fun launchAudioFilePicker(target: PrayerType?) {
-        suppressNextResumeSplash = true
-        audioFileTargetPrayer = target
-        runCatching {
-            audioFilePickerLauncher.launch(arrayOf("audio/*"))
-        }
-    }
-
     fun requestNotifications() {
         suppressNextResumeSplash = true
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -271,7 +222,8 @@ private fun VakitAppRoot(viewModel: VakitViewModel) {
 
     VakitTheme(
         darkTheme = darkTheme,
-        elderlyReadingMode = state.preferences.elderlyReadingMode
+        elderlyReadingMode = state.preferences.elderlyReadingMode,
+        animationLevel = state.preferences.animationLevel
     ) {
         if (!state.isPreferencesLoaded) {
             Box(
@@ -308,9 +260,7 @@ private fun VakitAppRoot(viewModel: VakitViewModel) {
                     locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
                 },
                 onToggleBuiltInPreview = { viewModel.toggleBuiltInPreview(it) },
-                onToggleCustomPreview = { viewModel.toggleCustomAudioPreview(it) },
                 onApplyBuiltInToAll = { id, title -> viewModel.applyBuiltInSoundToAll(id, title) },
-                onPickAudioFileForAll = { launchAudioFilePicker(null) },
                 onChangeEzanVolumePercent = { viewModel.setEzanVolumePercent(it) },
                 onSelectPreReminderMinutesAll = { viewModel.applyPreReminderMinutesToAll(it) },
                 onTogglePreReminder = { viewModel.setPreReminderEnabled(it) },
@@ -361,31 +311,47 @@ private fun VakitAppRoot(viewModel: VakitViewModel) {
                 snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
                 bottomBar = {
                     if (!useNavRail) {
-                        NavigationBar(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                            tonalElevation = 2.dp
-                        ) {
-                            VakitDestination.entries.forEach { dest ->
-                                val selected = currentRoute == dest.route
-                                NavigationBarItem(
-                                    selected = selected,
-                                    onClick = { navigateTo(dest) },
-                                    icon = {
-                                        Icon(
-                                            imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                            contentDescription = stringResource(dest.labelRes)
-                                        )
-                                    },
-                                    label = { Text(stringResource(dest.labelRes), maxLines = 1) },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        selectedTextColor = MaterialTheme.colorScheme.primary,
-                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                    ),
-                                    modifier = Modifier.testTag("nav_${dest.route}")
-                                )
+                        val navAccent = vakitSuccessGreen()
+                        Column {
+                            HorizontalDivider(
+                                thickness = 0.6.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                            )
+                            NavigationBar(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                tonalElevation = 0.dp
+                            ) {
+                                VakitDestination.entries.forEach { dest ->
+                                    val selected = currentRoute == dest.route
+                                    NavigationBarItem(
+                                        selected = selected,
+                                        onClick = { navigateTo(dest) },
+                                        icon = {
+                                            Icon(
+                                                painter = painterResource(dest.iconRes),
+                                                contentDescription = stringResource(dest.labelRes),
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                text = stringResource(dest.labelRes),
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                                ),
+                                                maxLines = 1
+                                            )
+                                        },
+                                        colors = NavigationBarItemDefaults.colors(
+                                            selectedIconColor = navAccent,
+                                            selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                                            indicatorColor = navAccent.copy(alpha = 0.14f),
+                                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                        ),
+                                        modifier = Modifier.testTag("nav_${dest.route}")
+                                    )
+                                }
                             }
                         }
                     }
@@ -397,6 +363,7 @@ private fun VakitAppRoot(viewModel: VakitViewModel) {
                         .padding(innerPadding)
                 ) {
                     if (useNavRail) {
+                        val navAccent = vakitSuccessGreen()
                         NavigationRail(
                             containerColor = MaterialTheme.colorScheme.surfaceContainer,
                             modifier = Modifier.fillMaxHeight()
@@ -408,15 +375,23 @@ private fun VakitAppRoot(viewModel: VakitViewModel) {
                                     onClick = { navigateTo(dest) },
                                     icon = {
                                         Icon(
-                                            imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                            contentDescription = stringResource(dest.labelRes)
+                                            painter = painterResource(dest.iconRes),
+                                            contentDescription = stringResource(dest.labelRes),
+                                            modifier = Modifier.size(22.dp)
                                         )
                                     },
-                                    label = { Text(stringResource(dest.labelRes)) },
+                                    label = {
+                                        Text(
+                                            text = stringResource(dest.labelRes),
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                            )
+                                        )
+                                    },
                                     colors = NavigationRailItemDefaults.colors(
-                                        selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        selectedTextColor = MaterialTheme.colorScheme.primary,
-                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                        selectedIconColor = navAccent,
+                                        selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                                        indicatorColor = navAccent.copy(alpha = 0.14f),
                                         unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                         unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                                     ),
@@ -426,6 +401,7 @@ private fun VakitAppRoot(viewModel: VakitViewModel) {
                         }
                     }
 
+                    val navAnimLevel = state.preferences.animationLevel
                     Box(
                         modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.TopCenter
@@ -433,6 +409,22 @@ private fun VakitAppRoot(viewModel: VakitViewModel) {
                         NavHost(
                             navController = navController,
                             startDestination = VakitDestination.VAKITLER.route,
+                            enterTransition = {
+                                if (navAnimLevel.allowsMotion) fadeIn(tween(navAnimLevel.duration(180, 90)))
+                                else EnterTransition.None
+                            },
+                            exitTransition = {
+                                if (navAnimLevel.allowsMotion) fadeOut(tween(navAnimLevel.duration(140, 70)))
+                                else ExitTransition.None
+                            },
+                            popEnterTransition = {
+                                if (navAnimLevel.allowsMotion) fadeIn(tween(navAnimLevel.duration(180, 90)))
+                                else EnterTransition.None
+                            },
+                            popExitTransition = {
+                                if (navAnimLevel.allowsMotion) fadeOut(tween(navAnimLevel.duration(140, 70)))
+                                else ExitTransition.None
+                            },
                             modifier = Modifier
                                 .fillMaxSize()
                                 .widthIn(max = 960.dp)
@@ -446,7 +438,9 @@ private fun VakitAppRoot(viewModel: VakitViewModel) {
                                     },
                                     onSyncNow = { viewModel.syncDiyanet30Days(userInitiated = true) },
                                     onCycleAlertMode = { viewModel.cyclePrayerAlertMode(it) },
-                                    onConfigurePrayer = { editingPrayerType = it }
+                                    onConfigurePrayer = { editingPrayerType = it },
+                                    onToggleMuteToday = { viewModel.toggleMuteToday() },
+                                    onToggleFastingQuickView = { viewModel.toggleFastingQuickView() }
                                 )
                             }
                             composable(VakitDestination.IMSAKIYE.route) {
@@ -502,14 +496,14 @@ private fun VakitAppRoot(viewModel: VakitViewModel) {
                                     onTestAutoSilentNow = { viewModel.triggerAutoSilentNowForTest() },
                                     onRestoreRingerNow = { viewModel.restorePhoneRingerNow() },
                                     onToggleBuiltInPreview = { viewModel.toggleBuiltInPreview(it) },
-                                    onToggleCustomPreview = { viewModel.toggleCustomAudioPreview(it) },
                                     onApplyBuiltInToAll = { id, title -> viewModel.applyBuiltInSoundToAll(id, title) },
-                                    onPickAudioFileForAll = { launchAudioFilePicker(null) },
-                                    onPickSystemRingtoneForAll = { launchSystemRingtonePicker(null) },
-                                    onResetCustomAudioToDefaultMakam = { viewModel.resetCustomAudioToDefaultMakam() },
                                     onConfigurePrayer = { editingPrayerType = it },
                                     onRequestNotificationPermission = { requestNotifications() },
                                     onRequestExactAlarmPermission = { requestExactAlarmSettings() },
+                                    onRequestFullScreenIntentPermission = {
+                                        suppressNextResumeSplash = true
+                                        com.example.alarm.AlertPresentationPolicy.openFullScreenIntentSettings(context)
+                                    },
                                     onSendTestNotification = {
                                         if (!state.hasNotificationPermission) {
                                             requestNotifications()
@@ -517,8 +511,16 @@ private fun VakitAppRoot(viewModel: VakitViewModel) {
                                             viewModel.sendTestNotification()
                                         }
                                     },
+                                    onPreviewSilenceScreen = { viewModel.previewSilenceScreen() },
                                     onToggleAlarmAudioStream = { viewModel.setUseAlarmAudioStream(it) },
                                     onToggleUseAlarmClock = { viewModel.setUseAlarmClockForPrayers(it) },
+                                    onToggleFullScreenSilence = { enabled ->
+                                        viewModel.setFullScreenSilenceEnabled(enabled)
+                                        if (enabled && !state.canUseFullScreenIntent) {
+                                            suppressNextResumeSplash = true
+                                            com.example.alarm.AlertPresentationPolicy.openFullScreenIntentSettings(context)
+                                        }
+                                    },
                                     onOpenBatteryOptimizationSettings = {
                                         suppressNextResumeSplash = true
                                         com.example.alarm.BatteryHealthHelper.openBatteryOptimizationSettings(context)
@@ -531,6 +533,27 @@ private fun VakitAppRoot(viewModel: VakitViewModel) {
                                     onToggleSilenceEzanOnFlip = { viewModel.setSilenceEzanOnFlip(it) },
                                     onToggleSilenceEzanOnVolumeKey = { viewModel.setSilenceEzanOnVolumeKey(it) },
                                     onSelectThemeMode = { viewModel.setThemeMode(it) },
+                                    onSelectAnimationLevel = { viewModel.setAnimationLevel(it) },
+                                    onToggleLiveCountdownNotification = { enabled ->
+                                        if (enabled && !state.hasNotificationPermission) {
+                                            viewModel.setLiveCountdownNotificationEnabled(true)
+                                            requestNotifications()
+                                        } else {
+                                            viewModel.setLiveCountdownNotificationEnabled(enabled)
+                                        }
+                                    },
+                                    onToggleMuteToday = { viewModel.toggleMuteToday() },
+                                    onSelectFastingViewMode = { viewModel.setFastingViewMode(it) },
+                                    onToggleSahurAlarm = { enabled ->
+                                        if (enabled && !state.hasNotificationPermission) {
+                                            viewModel.setSahurAlarmEnabled(true)
+                                            requestNotifications()
+                                        } else {
+                                            viewModel.setSahurAlarmEnabled(enabled)
+                                        }
+                                    },
+                                    onSelectSahurAlarmMinutes = { viewModel.setSahurAlarmMinutesBeforeImsak(it) },
+                                    onSelectSahurAlarmSoundId = { viewModel.setSahurAlarmSoundId(it) },
                                     onChangeTemkinOffset = { viewModel.setTemkinOffset(it) },
                                     onReopenOnboardingWizard = { viewModel.reopenOnboardingWizard() },
                                     onResetApp = {
@@ -597,9 +620,6 @@ private fun VakitAppRoot(viewModel: VakitViewModel) {
                     prayerTimeDisplay = state.todayTimes.timeFor(prayerToEdit),
                     playingSoundId = state.playingSoundId,
                     onToggleBuiltInPreview = { viewModel.toggleBuiltInPreview(it) },
-                    onToggleCustomPreview = { viewModel.toggleCustomAudioPreview(it) },
-                    onPickAudioFile = { launchAudioFilePicker(prayerToEdit) },
-                    onPickSystemRingtone = { launchSystemRingtonePicker(prayerToEdit) },
                     onSave = { updated ->
                         viewModel.stopAudioPreview()
                         viewModel.updatePrayerAlert(updated)
@@ -610,12 +630,20 @@ private fun VakitAppRoot(viewModel: VakitViewModel) {
                     }
                 )
             }
-            if (showReturningFastSplash) {
+            ActivePlaybackSilenceOverlay(
+                activePlayback = activePlayback,
+                onSilence = { viewModel.silenceActivePlayback() }
+            )
+            if (showReturningFastSplash && state.preferences.animationLevel.allowsMotion) {
                 key(splashReplayNonce) {
                     VakitFastSplashOverlay(
                         darkTheme = darkTheme,
                         onFinished = { showReturningFastSplash = false }
                     )
+                }
+            } else if (showReturningFastSplash) {
+                LaunchedEffect(Unit) {
+                    showReturningFastSplash = false
                 }
             }
         }

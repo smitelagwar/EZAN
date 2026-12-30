@@ -23,11 +23,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Explore
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -50,6 +45,7 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -59,6 +55,7 @@ import com.example.R
 import com.example.domain.DiyanetPrayerCalculator
 import com.example.model.TurkishCity
 import com.example.sensor.CompassReading
+import com.example.ui.components.VakitBrandColors
 import com.example.ui.theme.TabularTimeStyle
 import kotlinx.coroutines.flow.Flow
 import kotlin.math.abs
@@ -149,7 +146,7 @@ fun QiblaScreen(
             modifier = Modifier.padding(top = 4.dp)
         ) {
             Icon(
-                imageVector = Icons.Rounded.LocationOn,
+                painter = painterResource(R.drawable.ic_vakit_pin),
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(16.dp)
@@ -179,7 +176,9 @@ fun QiblaScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
-                    imageVector = if (isAligned) Icons.Rounded.CheckCircle else Icons.Rounded.Explore,
+                    painter = painterResource(
+                        if (isAligned) R.drawable.ic_vakit_check else R.drawable.ic_vakit_nav_qibla
+                    ),
                     contentDescription = null,
                     tint = if (isAligned) {
                         MaterialTheme.colorScheme.onPrimary
@@ -320,12 +319,12 @@ fun QiblaScreen(
                             center = kaabaCenter
                         )
                         drawRect(
-                            color = Color(0xFF141D1B),
+                            color = VakitBrandColors.GunInk,
                             topLeft = Offset(kaabaCenter.x - 5.dp.toPx(), kaabaCenter.y - 5.dp.toPx()),
                             size = androidx.compose.ui.geometry.Size(10.dp.toPx(), 10.dp.toPx())
                         )
                         drawLine(
-                            color = Color(0xFFE8B85A),
+                            color = VakitBrandColors.GoldStart,
                             start = Offset(kaabaCenter.x - 5.dp.toPx(), kaabaCenter.y - 2.dp.toPx()),
                             end = Offset(kaabaCenter.x + 5.dp.toPx(), kaabaCenter.y - 2.dp.toPx()),
                             strokeWidth = 1.6.dp.toPx()
@@ -372,10 +371,10 @@ fun QiblaScreen(
                 verticalAlignment = Alignment.Top
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Info,
+                    painter = painterResource(R.drawable.ic_vakit_info),
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(19.dp)
                 )
                 Spacer(modifier = Modifier.width(10.dp))
                 Column {
