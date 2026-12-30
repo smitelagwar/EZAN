@@ -49,8 +49,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,8 +77,10 @@ import com.example.model.ThemeMode
 import com.example.ui.VakitViewModel
 import com.example.ui.components.CityPickerSheet
 import com.example.ui.components.PrayerAlertSheet
+import com.example.ui.components.VakitBrandColors
+import com.example.ui.components.VakitFastSplashOverlay
 import com.example.ui.screens.ImsakiyeScreen
-import com.example.ui.screens.LocationSetupScreen
+import com.example.ui.screens.OnboardingWizardScreen
 import com.example.ui.screens.QiblaScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.VakitlerScreen
@@ -126,6 +131,10 @@ private fun VakitAppRoot(viewModel: VakitViewModel) {
     var editingPrayerType by remember { mutableStateOf<PrayerType?>(null) }
     var ringtoneTargetPrayer by remember { mutableStateOf<PrayerType?>(null) }
     var audioFileTargetPrayer by remember { mutableStateOf<PrayerType?>(null) }
+    var showReturningFastSplash by rememberSaveable { mutableStateOf(true) }
+    var splashReplayNonce by remember { mutableIntStateOf(0) }
+    var wasBackgrounded by remember { mutableStateOf(false) }
+    var suppressNextResumeSplash by remember { mutableStateOf(false) }
 
     val isNightPeriod = state.countdown.currentPeriod == PrayerType.YATSI ||
         state.countdown.currentPeriod == PrayerType.IMSAK
@@ -137,10 +146,23 @@ private fun VakitAppRoot(viewModel: VakitViewModel) {
 
     LifecycleEventEffect(Lifecycle.Event.ON_START) {
         viewModel.setAppInForeground(true)
+        if (wasBackgrounded) {
+            wasBackgrounded = false
+            if (!suppressNextResumeSplash &&
+                state.isPreferencesLoaded &&
+                state.preferences.hasCompletedSetup &&
+                !state.isReplayingOnboarding
+            ) {
+                splashReplayNonce += 1
+                showReturningFastSplash = true
+            }
+            suppressNextResumeSplash = false
+        }
     }
 
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
         viewModel.setAppInForeground(false)
+        wasBackgrounded = true
     }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
@@ -200,6 +222,7 @@ private fun VakitAppRoot(viewModel: VakitViewModel) {
     }
 
     fun launchSystemRingtonePicker(target: PrayerType?) {
+        suppressNextResumeSplash = true
         ringtoneTargetPrayer = target
         val intent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
             putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_ALL)
@@ -211,6 +234,7 @@ private fun VakitAppRoot(viewModel: VakitViewModel) {
     }
 
     fun launchAudioFilePicker(target: PrayerType?) {
+        suppressNextResumeSplash = true
         audioFileTargetPrayer = target
         runCatching {
             audioFilePickerLauncher.launch(arrayOf("audio/*"))
@@ -218,6 +242,7 @@ private fun VakitAppRoot(viewModel: VakitViewModel) {
     }
 
     fun requestNotifications() {
+        suppressNextResumeSplash = true
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else {
@@ -230,6 +255,7 @@ private fun VakitAppRoot(viewModel: VakitViewModel) {
 
     fun requestExactAlarmSettings() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            suppressNextResumeSplash = true
             val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
                 data = Uri.parse("package:${context.packageName}")
             }
@@ -238,6 +264,7 @@ private fun VakitAppRoot(viewModel: VakitViewModel) {
     }
 
     fun requestDndPolicyAccessSettings() {
+        suppressNextResumeSplash = true
         val intent = Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
         runCatching { context.startActivity(intent) }
     }
@@ -250,39 +277,61 @@ private fun VakitAppRoot(viewModel: VakitViewModel) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.background)
+                    .background(if (darkTheme) VakitBrandColors.GunInk else VakitBrandColors.GunPaper)
             )
             return@VakitTheme
         }
 
-        // First-launch one-time elder-friendly 81 İl -> Tüm İlçeler -> Merkez & Köyler setup
-        if (!state.preferences.hasCompletedSetup) {
-            LocationSetupScreen(
-                selectedProvince = state.pickerProvince,
-                selectedDistrict = state.pickerDistrict,
-                districts = state.pickerDistricts,
-                localities = state.pickerLocalities,
-                searchQuery = state.placeSearchQuery,
-                searchResults = state.placeSearchResults,
-                isSearchingPlaces = state.isSearchingPlaces,
-                isLoadingDistricts = state.isLoadingDistricts,
-                isLoadingLocalities = state.isLoadingLocalities,
-                isSavingLocation = state.isSavingLocation,
-                isDetectingLocation = state.isDetectingLocation,
+        // First-launch Android OOBE 5-step wizard (or replayed from Settings)
+        if (!state.preferences.hasCompletedSetup || state.isReplayingOnboarding) {
+            LaunchedEffect(Unit) {
+                showReturningFastSplash = false
+            }
+            OnboardingWizardScreen(
+                state = state,
+                isReplayMode = state.isReplayingOnboarding,
+                onDismissReplay = { viewModel.dismissReplayOnboarding() },
                 onSearchQueryChange = { viewModel.updatePlaceSearchQuery(it) },
                 onSelectProvince = { viewModel.selectProvinceForDistricts(it) },
                 onSelectDistrict = { viewModel.selectDistrictForLocalities(it) },
                 onConfirmLocality = { locality ->
-                    viewModel.confirmLocalitySelection(locality)
+                    viewModel.selectLocalityDuringOnboarding(locality)
+                },
+                onConfirmPlaceResult = { place ->
+                    viewModel.selectPlaceDuringOnboarding(place)
                 },
                 onBackToProvinces = { viewModel.clearSelectedProvinceInPicker() },
                 onBackToDistricts = { viewModel.clearSelectedDistrictInPicker() },
-                onConfirmPlaceResult = { place ->
-                    viewModel.confirmPlaceSearchResult(place)
-                },
+                onResetSelectedLocation = { viewModel.resetOnboardingLocationConfirmed() },
                 onRequestGpsHelp = {
+                    suppressNextResumeSplash = true
                     locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
-                }
+                },
+                onToggleBuiltInPreview = { viewModel.toggleBuiltInPreview(it) },
+                onToggleCustomPreview = { viewModel.toggleCustomAudioPreview(it) },
+                onApplyBuiltInToAll = { id, title -> viewModel.applyBuiltInSoundToAll(id, title) },
+                onPickAudioFileForAll = { launchAudioFilePicker(null) },
+                onChangeEzanVolumePercent = { viewModel.setEzanVolumePercent(it) },
+                onSelectPreReminderMinutesAll = { viewModel.applyPreReminderMinutesToAll(it) },
+                onTogglePreReminder = { viewModel.setPreReminderEnabled(it) },
+                onToggleAutoSilent = { enabled ->
+                    if (enabled && !state.hasDndPolicyAccess) {
+                        viewModel.setAutoSilentEnabled(true)
+                        requestDndPolicyAccessSettings()
+                    } else {
+                        viewModel.setAutoSilentEnabled(enabled)
+                    }
+                },
+                onRequestNotificationPermission = { requestNotifications() },
+                onRequestExactAlarmPermission = { requestExactAlarmSettings() },
+                onToggleUseAlarmClock = { viewModel.setUseAlarmClockForPrayers(it) },
+                onOpenBatteryOptimizationSettings = {
+                    suppressNextResumeSplash = true
+                    com.example.alarm.BatteryHealthHelper.openBatteryOptimizationSettings(context)
+                },
+                onSelectThemeMode = { viewModel.setThemeMode(it) },
+                onToggleElderlyReadingMode = { viewModel.setElderlyReadingMode(it) },
+                onCompleteSetup = { viewModel.completeOnboardingWizard() }
             )
             return@VakitTheme
         }
@@ -471,16 +520,28 @@ private fun VakitAppRoot(viewModel: VakitViewModel) {
                                     onToggleAlarmAudioStream = { viewModel.setUseAlarmAudioStream(it) },
                                     onToggleUseAlarmClock = { viewModel.setUseAlarmClockForPrayers(it) },
                                     onOpenBatteryOptimizationSettings = {
+                                        suppressNextResumeSplash = true
                                         com.example.alarm.BatteryHealthHelper.openBatteryOptimizationSettings(context)
                                     },
                                     onOpenAppBatteryDetails = {
+                                        suppressNextResumeSplash = true
                                         com.example.alarm.BatteryHealthHelper.openAppDetailsSettings(context)
                                     },
                                     onTogglePauseEzanDuringCall = { viewModel.setPauseEzanDuringCall(it) },
                                     onToggleSilenceEzanOnFlip = { viewModel.setSilenceEzanOnFlip(it) },
                                     onToggleSilenceEzanOnVolumeKey = { viewModel.setSilenceEzanOnVolumeKey(it) },
                                     onSelectThemeMode = { viewModel.setThemeMode(it) },
-                                    onChangeTemkinOffset = { viewModel.setTemkinOffset(it) }
+                                    onChangeTemkinOffset = { viewModel.setTemkinOffset(it) },
+                                    onReopenOnboardingWizard = { viewModel.reopenOnboardingWizard() },
+                                    onResetApp = {
+                                        navController.navigate(VakitDestination.VAKITLER.route) {
+                                            popUpTo(navController.graph.findStartDestination().id) {
+                                                inclusive = false
+                                            }
+                                            launchSingleTop = true
+                                        }
+                                        viewModel.resetAppToFreshInstall()
+                                    }
                                 )
                             }
                         }
@@ -518,6 +579,7 @@ private fun VakitAppRoot(viewModel: VakitViewModel) {
                         }
                     },
                     onRequestLocation = {
+                        suppressNextResumeSplash = true
                         locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
                     },
                     onDismiss = {
@@ -547,6 +609,14 @@ private fun VakitAppRoot(viewModel: VakitViewModel) {
                         editingPrayerType = null
                     }
                 )
+            }
+            if (showReturningFastSplash) {
+                key(splashReplayNonce) {
+                    VakitFastSplashOverlay(
+                        darkTheme = darkTheme,
+                        onFinished = { showReturningFastSplash = false }
+                    )
+                }
             }
         }
     }

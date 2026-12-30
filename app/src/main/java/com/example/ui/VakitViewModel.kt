@@ -98,6 +98,9 @@ data class VakitUiState(
     val isIgnoringBatteryOptimizations: Boolean = true,
     val oemBatteryProfile: OemBatteryProfile = BatteryHealthHelper.detectCurrentOemProfile(),
     val autoSilentRuntime: AutoSilentRuntimeState = AutoSilentRuntimeState(),
+    val isReplayingOnboarding: Boolean = false,
+    val onboardingLocationConfirmed: Boolean = false,
+    val isOnboardingBackgroundSyncing: Boolean = false,
     val statusMessage: String? = null
 )
 
@@ -662,6 +665,151 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             onComplete()
+        }
+    }
+
+    // --- 5-Step Android OOBE Setup Wizard Flows (non-blocking background Diyanet sync) ---
+
+    fun selectPlaceDuringOnboarding(result: PlaceSearchResult) {
+        if (result.isProvinceDrilldown) {
+            selectProvinceForDistricts(result.province)
+            return
+        }
+        if (result.isDistrictDrilldown && !result.districtName.isNullOrBlank()) {
+            val districtOpt = DistrictOption(
+                ilceId = null,
+                sehirId = result.province.diyanetSehirId,
+                name = result.districtName,
+                province = result.province
+            )
+            selectDistrictForLocalities(districtOpt)
+            return
+        }
+        val candidateCity = result.province.copy(
+            district = result.districtName,
+            locality = result.localityName,
+            latitude = result.latitude,
+            longitude = result.longitude,
+            diyanetIlceId = null
+        )
+        saveLocationDuringOnboardingAsync(candidateCity)
+    }
+
+    fun selectLocalityDuringOnboarding(locality: LocalityOption) {
+        val district = locality.district
+        val candidateCity = district.province.copy(
+            district = district.name,
+            locality = if (locality.kind == LocalityKind.CENTER) null else locality.name,
+            latitude = locality.latitude ?: district.province.latitude,
+            longitude = locality.longitude ?: district.province.longitude,
+            diyanetSehirId = district.sehirId ?: district.province.diyanetSehirId,
+            diyanetIlceId = district.ilceId ?: district.province.diyanetIlceId
+        )
+        saveLocationDuringOnboardingAsync(candidateCity)
+    }
+
+    private fun saveLocationDuringOnboardingAsync(candidateCity: TurkishCity) {
+        liveSearchJob?.cancel()
+        viewModelScope.launch {
+            // Save immediately so UI updates instantly and wizard stays open
+            container.preferencesRepository.saveSelectedLocation(
+                city = candidateCity,
+                markSetupComplete = false
+            )
+            _uiState.update {
+                it.copy(
+                    onboardingLocationConfirmed = true,
+                    isOnboardingBackgroundSyncing = true,
+                    pickerProvince = null,
+                    pickerDistricts = emptyList(),
+                    pickerDistrict = null,
+                    pickerLocalities = emptyList(),
+                    isLoadingLocalities = false,
+                    placeSearchQuery = "",
+                    placeSearchResults = emptyList(),
+                    isSearchingPlaces = false
+                )
+            }
+            // Silently resolve Diyanet ID & prefetch 30 days in background while user moves through Steps 3-5
+            val (enrichedCity, _) = container.prayerRepository.resolveAndSyncAtLeast30Days(candidateCity)
+            if (enrichedCity.diyanetIlceId != candidateCity.diyanetIlceId ||
+                enrichedCity.diyanetSehirId != candidateCity.diyanetSehirId
+            ) {
+                container.preferencesRepository.saveSelectedLocation(
+                    city = enrichedCity,
+                    markSetupComplete = _uiState.value.preferences.hasCompletedSetup
+                )
+            }
+            lastAutoSyncedCacheKey = enrichedCity.cacheKey
+            _uiState.update { it.copy(isOnboardingBackgroundSyncing = false) }
+        }
+    }
+
+    fun resetOnboardingLocationConfirmed() {
+        clearSelectedProvinceInPicker()
+        _uiState.update { it.copy(onboardingLocationConfirmed = false) }
+    }
+
+    fun completeOnboardingWizard() {
+        stopAudioPreview()
+        viewModelScope.launch {
+            container.preferencesRepository.markSetupCompleted()
+            refreshDeviceCompatibility()
+            _uiState.update {
+                it.copy(
+                    isReplayingOnboarding = false,
+                    onboardingLocationConfirmed = true
+                )
+            }
+        }
+    }
+
+    fun reopenOnboardingWizard() {
+        stopAudioPreview()
+        clearSelectedProvinceInPicker()
+        _uiState.update {
+            it.copy(
+                isReplayingOnboarding = true,
+                onboardingLocationConfirmed = true
+            )
+        }
+    }
+
+    fun dismissReplayOnboarding() {
+        stopAudioPreview()
+        _uiState.update { it.copy(isReplayingOnboarding = false) }
+    }
+
+    /**
+     * Full factory reset: wipes all saved preferences (location, ezan sounds, volume, reminders,
+     * auto-silent, theme, elderly reading mode, setup flag) and launches the 5-step OOBE setup
+     * wizard from Step 1 as if the app were freshly installed.
+     */
+    fun resetAppToFreshInstall() {
+        stopAudioPreview()
+        liveSearchJob?.cancel()
+        PrayerAutoSilentManager.restorePreviousState(app)
+        PrayerAlarmScheduler.invalidateScheduleCache()
+        lastAutoSyncedCacheKey = null
+        lastWidgetFingerprint = null
+        viewModelScope.launch {
+            container.preferencesRepository.resetAllToDefaults()
+            _uiState.update {
+                it.copy(
+                    isReplayingOnboarding = false,
+                    onboardingLocationConfirmed = false,
+                    isOnboardingBackgroundSyncing = false,
+                    pickerProvince = null,
+                    pickerDistrict = null,
+                    pickerDistricts = emptyList(),
+                    pickerLocalities = emptyList(),
+                    placeSearchQuery = "",
+                    placeSearchResults = emptyList(),
+                    isSearchingPlaces = false,
+                    autoSilentRuntime = PrayerAutoSilentManager.getRuntimeState(app),
+                    statusMessage = null
+                )
+            }
         }
     }
 

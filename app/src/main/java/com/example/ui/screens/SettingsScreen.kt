@@ -123,6 +123,8 @@ fun SettingsScreen(
     onToggleSilenceEzanOnVolumeKey: (Boolean) -> Unit,
     onSelectThemeMode: (ThemeMode) -> Unit,
     onChangeTemkinOffset: (Int) -> Unit,
+    onReopenOnboardingWizard: () -> Unit,
+    onResetApp: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var selectedCategory by rememberSaveable { mutableStateOf(SettingsCategory.EZAN_SOUND) }
@@ -272,6 +274,12 @@ fun SettingsScreen(
                 }
                 item(key = "cat_widget") {
                     HomeWidgetPromoCard(onPinHomeWidget = onPinHomeWidget)
+                }
+                item(key = "cat_replay_oobe") {
+                    ReplayOnboardingCard(onReopenOnboardingWizard = onReopenOnboardingWizard)
+                }
+                item(key = "cat_reset_app") {
+                    ResetAppCard(onConfirmResetApp = onResetApp)
                 }
             }
 

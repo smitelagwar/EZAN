@@ -137,6 +137,12 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun markSetupCompleted() {
+        context.vakitDataStore.edit { prefs ->
+            prefs[keySetupComplete] = true
+        }
+    }
+
     suspend fun setThemeMode(mode: ThemeMode) {
         context.vakitDataStore.edit { it[keyThemeMode] = mode.key }
     }
@@ -280,6 +286,12 @@ class PreferencesRepository(private val context: Context) {
                 prefs[customUriKey(type)] = ""
                 prefs[customNameKey(type)] = ""
             }
+        }
+    }
+
+    suspend fun resetAllToDefaults() {
+        context.vakitDataStore.edit { prefs ->
+            prefs.clear()
         }
     }
 }

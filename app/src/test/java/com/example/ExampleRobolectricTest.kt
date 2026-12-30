@@ -362,4 +362,65 @@ class ExampleRobolectricTest {
         assertEquals(15, com.example.audio.EzanAudioFocusPlayer.computeTargetStreamVolumeIndex(15, 100))
         assertEquals(8, com.example.audio.EzanAudioFocusPlayer.computeTargetStreamVolumeIndex(15, 50))
     }
+
+    @Test
+    fun `onboarding wizard defines 5 ordered steps with valid navigation boundaries`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val steps = com.example.ui.screens.OnboardingStep.entries
+        assertEquals(5, steps.size)
+        assertEquals(
+            listOf("welcome", "location", "audio", "permissions", "personalize"),
+            steps.map { it.key }
+        )
+
+        assertEquals(null, com.example.ui.screens.OnboardingStep.WELCOME.previous())
+        assertEquals(
+            com.example.ui.screens.OnboardingStep.LOCATION,
+            com.example.ui.screens.OnboardingStep.WELCOME.next()
+        )
+        assertEquals(
+            com.example.ui.screens.OnboardingStep.AUDIO,
+            com.example.ui.screens.OnboardingStep.LOCATION.next()
+        )
+        assertEquals(
+            com.example.ui.screens.OnboardingStep.PERMISSIONS,
+            com.example.ui.screens.OnboardingStep.AUDIO.next()
+        )
+        assertEquals(
+            com.example.ui.screens.OnboardingStep.PERSONALIZE,
+            com.example.ui.screens.OnboardingStep.PERMISSIONS.next()
+        )
+        assertEquals(null, com.example.ui.screens.OnboardingStep.PERSONALIZE.next())
+        assertEquals(
+            com.example.ui.screens.OnboardingStep.PERMISSIONS,
+            com.example.ui.screens.OnboardingStep.PERSONALIZE.previous()
+        )
+
+        assertTrue(context.getString(R.string.oobe_start_button).isNotBlank())
+        assertTrue(context.getString(R.string.oobe_replay_title).isNotBlank())
+    }
+
+    @Test
+    fun `resetAllToDefaults wipes setup flag and restores fresh-install defaults`() = kotlinx.coroutines.runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo = com.example.data.PreferencesRepository(context)
+        repo.markSetupCompleted()
+        repo.setElderlyReadingMode(true)
+        repo.setEzanVolumePercent(55)
+        repo.setThemeMode(com.example.model.ThemeMode.DARK)
+
+        val customized = repo.getSnapshot()
+        assertTrue(customized.hasCompletedSetup)
+        assertTrue(customized.elderlyReadingMode)
+        assertEquals(55, customized.ezanVolumePercent)
+        assertEquals(com.example.model.ThemeMode.DARK, customized.themeMode)
+
+        repo.resetAllToDefaults()
+
+        val fresh = repo.getSnapshot()
+        assertFalse("Setup must be marked incomplete after factory reset", fresh.hasCompletedSetup)
+        assertFalse(fresh.elderlyReadingMode)
+        assertEquals(85, fresh.ezanVolumePercent)
+        assertEquals(com.example.model.ThemeMode.DYNAMIC, fresh.themeMode)
+    }
 }

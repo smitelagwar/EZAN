@@ -1,5 +1,5 @@
 {
-  "name": "Vakit",
+  "name": "ezan vakti",
   "description": "Türkiye için hafif, çevrimdışı Diyanet uyumlu ezan vakitleri, zengin ses seçenekleri, imsakiye ve kıble pusulası uygulaması.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Vakit</string>
+    <string name="app_name">ezan vakti</string>
 
     <!-- Bottom Navigation -->
     <string name="nav_prayers">Vakitler</string>
@@ -114,7 +114,7 @@
     <string name="compat_pause_during_call_desc">Telefon veya WhatsApp görüşmesi sırasında ezanı otomatik durdurur, görüşmeyi bölmez.</string>
     <string name="notif_stop_ezan_action">Ezanı Durdur</string>
     <string name="notif_call_paused_suffix">Görüşme sırasında ezan sesi otomatik durduruldu.</string>
-    <string name="widget_name">Vakit · Ezan Saatleri</string>
+    <string name="widget_name">ezan vakti · saatler</string>
     <string name="widget_description">Tam genişlikli, yüksekliğe göre şekillenen canlı ezan vakti ve geri sayım ana ekran aracı.</string>
     <string name="widget_add_title">Ana Ekran Widget\'ı</string>
     <string name="widget_add_desc">Uygulamayı açmadan sıradaki vakti ve tüm günün saatlerini ana ekranınızda görün. Yüksekliğini sürükleyerek 4 farklı görünüm arasında geçiş yapabilirsiniz.</string>
@@ -161,4 +161,19 @@
     <string name="pick_audio_file_short">MP3 / Ses Dosyası Seç</string>
     <string name="custom_audio_active_title">Özel Ezan Kaydı Etkin</string>
     <string name="reset_to_default_makam">Dahili Makamlara Dön</string>
+
+    <!-- 5-Step OOBE Onboarding Wizard -->
+    <string name="oobe_start_button">Kuruluma Başla</string>
+    <string name="oobe_continue_button">Devam Et</string>
+    <string name="oobe_finish_button">ezan vakti\'ni başlat</string>
+    <string name="oobe_skip_button">Şimdilik Geç</string>
+    <string name="oobe_back_cd">Önceki adım</string>
+    <string name="oobe_replay_title">Kurulum Sihirbazını Tekrar Aç</string>
+    <string name="oobe_replay_desc">Açılış animasyonunu ve 5 adımlı kurulum rehberini istediğiniz zaman tekrar çalıştırın.</string>
+    <string name="reset_app_title">Uygulamayı Sıfırla</string>
+    <string name="reset_app_desc">Konum, ezan sesi, tema ve tüm tercihleri silip uygulamayı ilk kez kurulmuş gibi baştan başlatır.</string>
+    <string name="reset_app_confirm_title">Uygulama sıfırlansın mı?</string>
+    <string name="reset_app_confirm_body">Kayıtlı konumunuz, özel ezan sesleriniz, hatırlatmalar ve tüm görünüm ayarları sıfırlanacak; 5 adımlı başlangıç kurulumu yeniden açılacaktır.</string>
+    <string name="reset_app_confirm_action">Sıfırla ve Baştan Kur</string>
+    <string name="cancel_button">İptal</string>
 </resources>
