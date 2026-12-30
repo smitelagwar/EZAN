@@ -405,6 +405,9 @@ data class UserPreferences(
     val themeMode: ThemeMode = ThemeMode.DYNAMIC,
     val elderlyReadingMode: Boolean = false,
     val ezanVolumePercent: Int = 85,
+    val fadeInEzanEnabled: Boolean = false,
+    val fadeInDurationSeconds: Int = 8,
+    val fadeInImsakOnly: Boolean = false,
     val useAlarmAudioStream: Boolean = false,
     val useAlarmClockForPrayers: Boolean = true,
     val pauseEzanDuringCall: Boolean = true,
@@ -442,12 +445,32 @@ data class UserPreferences(
         val FRIDAY_REMINDER_OPTIONS: List<Int> = listOf(60, 45, 30, 20, 15, 10, 5)
         val FRIDAY_SILENT_DURATIONS: List<Int> = listOf(30, 45, 60, 75)
         val SAHUR_ALARM_OPTIONS: List<Int> = listOf(30, 45, 60, 75, 90)
+        val FADE_IN_DURATION_OPTIONS: List<Int> = listOf(5, 8, 12, 15)
         const val EZAN_VOLUME_MIN: Int = 1
         const val EZAN_VOLUME_MAX: Int = 100
     }
 
     val shouldSuppressFridayOgleAlert: Boolean
         get() = fridayReminderEnabled && fridayMuteOgleOnTime
+
+    /**
+     * Resolves the gradual fade-in duration (in seconds) for a specific prayer alert.
+     * Pre-reminders use short chimes and never fade in; on-time alerts & sahur alarms
+     * respect both [fadeInEzanEnabled] and [fadeInImsakOnly].
+     */
+    fun effectiveFadeInSecondsFor(
+        prayerType: PrayerType,
+        isPreReminder: Boolean = false,
+        isSahurAlarm: Boolean = false
+    ): Int {
+        if (!fadeInEzanEnabled || isPreReminder) return 0
+        val clampedDuration = fadeInDurationSeconds.coerceIn(3, 20)
+        return if (fadeInImsakOnly) {
+            if (prayerType == PrayerType.IMSAK || isSahurAlarm) clampedDuration else 0
+        } else {
+            clampedDuration
+        }
+    }
 
     fun isMutedToday(todayIso: String): Boolean =
         !mutedUntilDateIso.isNullOrBlank() && mutedUntilDateIso == todayIso

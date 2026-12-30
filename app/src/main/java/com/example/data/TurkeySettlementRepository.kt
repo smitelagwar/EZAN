@@ -36,6 +36,112 @@ class TurkeySettlementRepository(
     private val overpassApi: OverpassSettlementApi
 ) {
 
+    private val coordinateCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Double, Double>>()
+
+    private fun coordCacheKey(plateCode: Int, districtName: String?, localityName: String?): String {
+        val dNorm = TurkishSearchMatcher.normalize(districtName.orEmpty())
+        val lNorm = TurkishSearchMatcher.normalize(localityName.orEmpty())
+        return "$plateCode|$dNorm|$lNorm"
+    }
+
+    fun peekCachedCoordinates(
+        province: TurkishCity,
+        districtName: String?,
+        localityName: String?
+    ): Pair<Double, Double>? {
+        val dClean = districtName?.trim()?.takeIf { it.isNotBlank() }
+        val lClean = localityName?.trim()?.takeIf { it.isNotBlank() }
+        if (lClean == null && (dClean == null || dClean.equals("Merkez", ignoreCase = true))) {
+            return province.latitude to province.longitude
+        }
+        return coordinateCache[coordCacheKey(province.plateCode, dClean, lClean)]
+    }
+
+    /**
+     * Resolves real geographic coordinates (lat, lon) for any of Turkey's 973 districts or
+     * neighborhoods/villages via fast Photon autocomplete with Nominatim fallback, validated
+     * to lie within the province's geographic neighborhood and cached in memory for 0 ms revisits.
+     */
+    suspend fun resolveCoordinatesForPlace(
+        province: TurkishCity,
+        districtName: String?,
+        localityName: String?
+    ): Pair<Double, Double>? = withContext(Dispatchers.IO) {
+        peekCachedCoordinates(province, districtName, localityName)?.let { return@withContext it }
+
+        val dClean = districtName?.trim()?.takeIf { it.isNotBlank() }
+        val lClean = localityName?.trim()?.takeIf { it.isNotBlank() }
+        val key = coordCacheKey(province.plateCode, dClean, lClean)
+
+        val query = buildString {
+            if (lClean != null) {
+                append(lClean)
+                append(", ")
+            }
+            if (dClean != null && !dClean.equals("Merkez", ignoreCase = true)) {
+                append(dClean)
+                append(", ")
+            }
+            append(province.province)
+            append(", Türkiye")
+        }
+
+        fun isReasonableForProvince(lat: Double, lon: Double): Boolean {
+            if (!lat.isFinite() || !lon.isFinite()) return false
+            if (lat !in 35.6..42.35 || lon !in 25.5..45.0) return false
+            // Stay within ~2.3 deg (~230 km) of the province center so homonymous villages
+            // in distant provinces never hijack the map camera
+            val dLat = kotlin.math.abs(lat - province.latitude)
+            val dLon = kotlin.math.abs(lon - province.longitude)
+            return dLat <= 2.3 && dLon <= 2.6
+        }
+
+        // 1) Fast Komoot Photon lookup (~100-180ms)
+        val photonHit = runCatching {
+            val features = photonApi.searchTurkeyAutocomplete(query = query, limit = 6).features.orEmpty()
+            features.firstNotNullOfOrNull { feat ->
+                val coords = feat.geometry?.coordinates
+                if (coords != null && coords.size >= 2) {
+                    val lon = coords[0]
+                    val lat = coords[1]
+                    if (isReasonableForProvince(lat, lon)) lat to lon else null
+                } else {
+                    null
+                }
+            }
+        }.getOrNull()
+
+        if (photonHit != null) {
+            coordinateCache[key] = photonHit
+            return@withContext photonHit
+        }
+
+        // 2) Fallback to OpenStreetMap Nominatim
+        val nominatimHit = runCatching {
+            val results = nominatimApi.searchTurkeyPlaces(query = query, limit = 5)
+            results.firstNotNullOfOrNull { dto ->
+                val lat = dto.lat.toDoubleOrNull()
+                val lon = dto.lon.toDoubleOrNull()
+                if (lat != null && lon != null && isReasonableForProvince(lat, lon)) {
+                    lat to lon
+                } else {
+                    null
+                }
+            }
+        }.getOrNull()
+
+        if (nominatimHit != null) {
+            coordinateCache[key] = nominatimHit
+            return@withContext nominatimHit
+        }
+
+        // 3) If locality failed, fall back to district's resolved coordinates if available
+        if (lClean != null && dClean != null && !dClean.equals("Merkez", ignoreCase = true)) {
+            return@withContext resolveCoordinatesForPlace(province, dClean, null)
+        }
+        null
+    }
+
     /**
      * Loads İlçe Merkezi + ALL official villages (köyler), towns (beldeler), and neighborhoods
      * (mahalleler) for ANY of the 973 Turkish districts (e.g. Yozgat -> Akdağmadeni -> Merkez + Yeniyapan + all ~78 villages).
@@ -45,17 +151,12 @@ class TurkeySettlementRepository(
             val province = district.province
             val districtNorm = TurkishSearchMatcher.normalize(district.name)
 
-            val centerItem = LocalityOption(
-                id = "center_${province.plateCode}_$districtNorm",
-                name = "${district.name} (İlçe Merkezi)",
-                kind = LocalityKind.CENTER,
-                district = district,
-                latitude = province.latitude,
-                longitude = province.longitude
-            )
+            val centerItem = createCenterLocality(district)
 
             // 1) Fast offline Room cache check
-            val cached = dao.getLocalitiesForDistrict(province.plateCode, districtNorm)
+            val cached = runCatching {
+                dao.getLocalitiesForDistrict(province.plateCode, districtNorm)
+            }.getOrDefault(emptyList())
             if (cached.isNotEmpty()) {
                 return@withContext listOf(centerItem) + sortAndMapEntities(cached, district)
             }
@@ -69,7 +170,7 @@ class TurkeySettlementRepository(
             }
 
             if (fetchedEntities.isNotEmpty()) {
-                dao.upsertLocalities(fetchedEntities)
+                runCatching { dao.upsertLocalities(fetchedEntities) }
             }
 
             listOf(centerItem) + sortAndMapEntities(fetchedEntities, district)
@@ -86,13 +187,14 @@ class TurkeySettlementRepository(
             turkiyeApiFallback.getProvinceWithDistricts(province.plateCode).data
         }.getOrNull() ?: return@coroutineScope emptyList()
 
+        val apiDistricts = provinceDetail.districts.orEmpty()
         val provNorm = TurkishSearchMatcher.normalize(province.province)
-        val targetDistrict = provinceDetail.districts.firstOrNull { d ->
+        val targetDistrict = apiDistricts.firstOrNull { d ->
             val dn = TurkishSearchMatcher.normalize(d.name)
             dn == districtNorm ||
                 (districtNorm == "merkez" && (dn == "merkez" || dn == provNorm)) ||
                 (districtNorm == provNorm && dn == "merkez")
-        } ?: provinceDetail.districts.maxByOrNull { d ->
+        } ?: apiDistricts.maxByOrNull { d ->
             TurkishSearchMatcher.matchScore(district.name, d.name)
         }?.takeIf { TurkishSearchMatcher.matchScore(district.name, it.name) >= 500 }
             ?: return@coroutineScope emptyList()
@@ -100,23 +202,23 @@ class TurkeySettlementRepository(
         val apiToUse = turkiyeApiPrimary
 
         val villagesDeferred = async {
-            runCatching { apiToUse.getVillages(districtId = targetDistrict.id, limit = 500).data }
+            runCatching { apiToUse.getVillages(districtId = targetDistrict.id, limit = 500).data.orEmpty() }
                 .getOrElse {
-                    runCatching { turkiyeApiFallback.getVillages(districtId = targetDistrict.id, limit = 500).data }
+                    runCatching { turkiyeApiFallback.getVillages(districtId = targetDistrict.id, limit = 500).data.orEmpty() }
                         .getOrDefault(emptyList())
                 }
         }
         val townsDeferred = async {
-            runCatching { apiToUse.getTowns(districtId = targetDistrict.id, limit = 250).data }
+            runCatching { apiToUse.getTowns(districtId = targetDistrict.id, limit = 250).data.orEmpty() }
                 .getOrElse {
-                    runCatching { turkiyeApiFallback.getTowns(districtId = targetDistrict.id, limit = 250).data }
+                    runCatching { turkiyeApiFallback.getTowns(districtId = targetDistrict.id, limit = 250).data.orEmpty() }
                         .getOrDefault(emptyList())
                 }
         }
         val neighborhoodsDeferred = async {
-            runCatching { apiToUse.getNeighborhoods(districtId = targetDistrict.id, limit = 500).data }
+            runCatching { apiToUse.getNeighborhoods(districtId = targetDistrict.id, limit = 500).data.orEmpty() }
                 .getOrElse {
-                    runCatching { turkiyeApiFallback.getNeighborhoods(districtId = targetDistrict.id, limit = 500).data }
+                    runCatching { turkiyeApiFallback.getNeighborhoods(districtId = targetDistrict.id, limit = 500).data.orEmpty() }
                         .getOrDefault(emptyList())
                 }
         }
@@ -150,9 +252,10 @@ class TurkeySettlementRepository(
             }
         }
 
+        // Add neighborhoods first so cross-kind deduplication prefers Mahalle over Köy
+        addItems(neighborhoods, LocalityKind.NEIGHBORHOOD)
         addItems(towns, LocalityKind.TOWN)
         addItems(villages, LocalityKind.VILLAGE)
-        addItems(neighborhoods, LocalityKind.NEIGHBORHOOD)
         result
     }
 
@@ -201,34 +304,10 @@ class TurkeySettlementRepository(
         }
     }
 
-    private fun sortAndMapEntities(
+    internal fun sortAndMapEntities(
         entities: List<TurkeyLocalityEntity>,
         district: DistrictOption
-    ): List<LocalityOption> {
-        val kindOrder = mapOf(
-            LocalityKind.TOWN.key to 1,
-            LocalityKind.VILLAGE.key to 2,
-            LocalityKind.NEIGHBORHOOD.key to 3
-        )
-        return entities
-            .sortedWith { a, b ->
-                val ka = kindOrder[a.kind] ?: 4
-                val kb = kindOrder[b.kind] ?: 4
-                if (ka != kb) ka.compareTo(kb)
-                else TurkishSearchMatcher.turkishCollator.compare(a.name, b.name)
-            }
-            .map { e ->
-                val kind = LocalityKind.fromKey(e.kind)
-                LocalityOption(
-                    id = "loc_${e.plateCode}_${e.districtNorm}_${e.kind}_${e.normalizedName}",
-                    name = e.name,
-                    kind = kind,
-                    district = district,
-                    latitude = e.latitude,
-                    longitude = e.longitude
-                )
-            }
-    }
+    ): List<LocalityOption> = Companion.sortAndMapEntities(entities, district)
 
     /**
      * Instant 0ms offline search across:
@@ -295,7 +374,7 @@ class TurkeySettlementRepository(
                         PlaceSearchResult(
                             id = key,
                             title = prov.province,
-                            subtitle = "Plaka ${prov.plateCode.toString().padStart(2, '0')} · İlçelerini ve köylerini gör",
+                            subtitle = "Plaka ${prov.plateCode.toString().padStart(2, '0')} · İlçeleri gör",
                             badgeLabel = "İl",
                             province = prov,
                             districtName = null,
@@ -317,7 +396,7 @@ class TurkeySettlementRepository(
                         PlaceSearchResult(
                             id = key,
                             title = match.districtName,
-                            subtitle = "${match.provinceName} · Merkez ve köylerini gör",
+                            subtitle = "${match.provinceName} · Mahalle ve köyleri gör",
                             badgeLabel = "İlçe",
                             province = prov,
                             districtName = match.districtName,
@@ -333,7 +412,15 @@ class TurkeySettlementRepository(
         } else {
             val districts = TurkeyDistrictsCatalog.districtsByPlate[provinceFilter.plateCode].orEmpty()
             for (dist in districts) {
-                val score = TurkishSearchMatcher.matchScore(trimmed, dist, provinceFilter.province)
+                val isMerkez = dist.equals("Merkez", ignoreCase = true)
+                val score = if (isMerkez) {
+                    maxOf(
+                        TurkishSearchMatcher.matchScore(trimmed, dist, provinceFilter.province),
+                        TurkishSearchMatcher.matchScore(trimmed, provinceFilter.province)
+                    )
+                } else {
+                    TurkishSearchMatcher.matchScore(trimmed, dist, provinceFilter.province)
+                }
                 if (score > 0) {
                     val key = "dist_${provinceFilter.plateCode}_${TurkishSearchMatcher.normalize(dist)}"
                     if (seenKeys.add(key)) {
@@ -341,8 +428,8 @@ class TurkeySettlementRepository(
                             PlaceSearchResult(
                                 id = key,
                                 title = dist,
-                                subtitle = "${provinceFilter.province} · Merkez ve köylerini gör",
-                                badgeLabel = "İlçe",
+                                subtitle = "${provinceFilter.province} · Mahalle ve köyleri gör",
+                                badgeLabel = if (isMerkez) "Merkez" else "İlçe",
                                 province = provinceFilter,
                                 districtName = dist,
                                 localityName = null,
@@ -350,7 +437,7 @@ class TurkeySettlementRepository(
                                 longitude = provinceFilter.longitude,
                                 isProvinceDrilldown = false,
                                 isDistrictDrilldown = true
-                            ) to score + 15
+                            ) to score + if (isMerkez) 25 else 15
                         )
                     }
                 }
@@ -360,7 +447,7 @@ class TurkeySettlementRepository(
         // Also search any villages/beldeler/mahalleler already cached in Room!
         val firstToken = TurkishSearchMatcher.tokens(trimmed).firstOrNull().orEmpty()
         if (firstToken.length >= 2) {
-            val cachedLocs = dao.searchCachedLocalities(firstToken)
+            val cachedLocs = runCatching { dao.searchCachedLocalities(firstToken) }.getOrDefault(emptyList())
             for (loc in cachedLocs) {
                 if (provinceFilter != null && loc.plateCode != provinceFilter.plateCode) continue
                 val prov = TurkeyCitiesData.findByPlateCode(loc.plateCode)
@@ -432,11 +519,11 @@ class TurkeySettlementRepository(
             // Engine 1: Photon (Elasticsearch ASCII-folding + instant prefix autocomplete!)
             val photonDeferred = async {
                 val res1 = runCatching {
-                    photonApi.searchTurkeyAutocomplete(query = contextualRaw, limit = 20).features
+                    photonApi.searchTurkeyAutocomplete(query = contextualRaw, limit = 20).features.orEmpty()
                 }.getOrDefault(emptyList())
                 val res2 = if (!contextualEnriched.equals(contextualRaw, ignoreCase = true)) {
                     runCatching {
-                        photonApi.searchTurkeyAutocomplete(query = contextualEnriched, limit = 15).features
+                        photonApi.searchTurkeyAutocomplete(query = contextualEnriched, limit = 15).features.orEmpty()
                     }.getOrDefault(emptyList())
                 } else {
                     emptyList()
@@ -519,17 +606,17 @@ class TurkeySettlementRepository(
 
         val villagesDef = async {
             runCatching {
-                turkiyeApiPrimary.getVillages(provinceId = provId, name = trQuery, limit = 25).data
+                turkiyeApiPrimary.getVillages(provinceId = provId, name = trQuery, limit = 25).data.orEmpty()
             }.getOrDefault(emptyList())
         }
         val townsDef = async {
             runCatching {
-                turkiyeApiPrimary.getTowns(provinceId = provId, name = trQuery, limit = 15).data
+                turkiyeApiPrimary.getTowns(provinceId = provId, name = trQuery, limit = 15).data.orEmpty()
             }.getOrDefault(emptyList())
         }
         val neighborhoodsDef = async {
             runCatching {
-                turkiyeApiPrimary.getNeighborhoods(provinceId = provId, name = trQuery, limit = 20).data
+                turkiyeApiPrimary.getNeighborhoods(provinceId = provId, name = trQuery, limit = 20).data.orEmpty()
             }.getOrDefault(emptyList())
         }
 
@@ -540,9 +627,14 @@ class TurkeySettlementRepository(
                     ?: TurkeyCitiesData.findByProvinceName(item.province)
                     ?: continue
                 if (provinceFilter != null && prov.plateCode != provinceFilter.plateCode) continue
-                val distName = item.district?.takeIf { it.isNotBlank() }?.let {
-                    TurkeyCitiesData.formatTurkishTitleCase(it)
-                } ?: "Merkez"
+                val rawDist = item.district?.takeIf { it.isNotBlank() }
+                val distName = rawDist?.let {
+                    TurkeyDistrictsCatalog.canonicalizeDistrictName(it, prov)
+                } ?: if (TurkeyDistrictsCatalog.isMetropolitanProvince(prov.plateCode)) {
+                    TurkeyDistrictsCatalog.districtsByPlate[prov.plateCode]?.firstOrNull() ?: prov.province
+                } else {
+                    "Merkez"
+                }
                 if (districtFilter != null &&
                     TurkishSearchMatcher.normalize(distName) != TurkishSearchMatcher.normalize(districtFilter.name)
                 ) {
@@ -592,6 +684,7 @@ class TurkeySettlementRepository(
         if (coords.size < 2) return null
         val lon = coords[0]
         val lat = coords[1]
+        if (!lat.isFinite() || !lon.isFinite()) return null
 
         // Strictly Turkey only
         if (!props.countryCode.isNullOrBlank() && !props.countryCode.equals("TR", ignoreCase = true)) {
@@ -777,10 +870,86 @@ class TurkeySettlementRepository(
         }
     }
 
-    private fun formatSettlementName(raw: String): String {
-        val trimmed = raw.trim()
-        if (trimmed.isEmpty()) return ""
-        val isAllUpper = trimmed.none { it.isLowerCase() }
-        return if (isAllUpper) TurkeyCitiesData.formatTurkishTitleCase(trimmed) else trimmed
+    private fun formatSettlementName(raw: String): String = Companion.formatSettlementName(raw)
+
+    private fun normalizeSettlementDedupKey(name: String): String = Companion.normalizeSettlementDedupKey(name)
+
+    companion object {
+        internal fun formatSettlementName(raw: String): String {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return ""
+            val cleaned = trimmed
+                .replace(Regex("\\s+Mah\\.?$", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("\\s+Mahallesi$", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("\\s+Köyü$", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("\\s+Koyu$", RegexOption.IGNORE_CASE), "")
+                .trim()
+                .ifBlank { trimmed }
+            val isAllUpper = cleaned.none { it.isLowerCase() }
+            return if (isAllUpper) TurkeyCitiesData.formatTurkishTitleCase(cleaned) else cleaned
+        }
+
+        internal fun normalizeSettlementDedupKey(name: String): String {
+            return TurkishSearchMatcher.normalize(name)
+                .removeSuffix(" mahallesi")
+                .removeSuffix(" mah")
+                .removeSuffix(" koyu")
+                .trim()
+        }
+
+        fun sortAndMapEntities(
+            entities: List<TurkeyLocalityEntity>,
+            district: DistrictOption
+        ): List<LocalityOption> {
+            // Mahalleler ALWAYS come first right after Merkez, then Beldeler, then Köyler
+            val kindOrder = mapOf(
+                LocalityKind.NEIGHBORHOOD.key to 1,
+                LocalityKind.TOWN.key to 2,
+                LocalityKind.VILLAGE.key to 3
+            )
+            val dedupedByName = LinkedHashMap<String, TurkeyLocalityEntity>()
+            val sorted = entities.sortedWith { a, b ->
+                val ka = kindOrder[a.kind] ?: 4
+                val kb = kindOrder[b.kind] ?: 4
+                if (ka != kb) ka.compareTo(kb)
+                else TurkishSearchMatcher.turkishCollator.compare(a.name, b.name)
+            }
+            for (entity in sorted) {
+                val cleanedName = formatSettlementName(entity.name)
+                val normKey = normalizeSettlementDedupKey(cleanedName)
+                if (normKey.isBlank()) continue
+                dedupedByName.putIfAbsent(normKey, entity.copy(name = cleanedName))
+            }
+            return dedupedByName.values.map { e ->
+                val kind = LocalityKind.fromKey(e.kind)
+                LocalityOption(
+                    id = "loc_${e.plateCode}_${e.districtNorm}_${e.kind}_${e.normalizedName}",
+                    name = e.name,
+                    kind = kind,
+                    district = district,
+                    latitude = e.latitude,
+                    longitude = e.longitude
+                )
+            }
+        }
+
+        fun createCenterLocality(district: DistrictOption): LocalityOption {
+            val province = district.province
+            val districtNorm = TurkishSearchMatcher.normalize(district.name)
+            val isProvinceMerkez = district.name.equals("Merkez", ignoreCase = true)
+            val displayName = if (isProvinceMerkez) {
+                "${province.province} Merkez"
+            } else {
+                "${district.name} Merkez"
+            }
+            return LocalityOption(
+                id = "center_${province.plateCode}_$districtNorm",
+                name = displayName,
+                kind = LocalityKind.CENTER,
+                district = district,
+                latitude = province.latitude,
+                longitude = province.longitude
+            )
+        }
     }
 }

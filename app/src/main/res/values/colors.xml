@@ -9,4 +9,7 @@
     <color name="white">#FFFFFFFF</color>
     <color name="brand_emerald">#FF0F3D34</color>
     <color name="brand_warm_sand">#FFE8DFC8</color>
+    <color name="notif_countdown_primary">#FF141816</color>
+    <color name="notif_countdown_secondary">#FF535D59</color>
+    <color name="notif_countdown_accent">#FF0E7A5D</color>
 </resources>

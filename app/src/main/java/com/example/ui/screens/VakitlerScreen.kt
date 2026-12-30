@@ -131,7 +131,18 @@ fun VakitlerScreen(
         val isTwoPaneLandscape = (availWidth >= 600.dp && availWidth > availHeight) ||
             (availWidth >= 540.dp && availHeight < 500.dp)
 
-        if (isTwoPaneLandscape) {
+        if (elderlyMode) {
+            ElderlyVakitlerView(
+                state = state,
+                entries = entries,
+                isFridayToday = isFridayToday,
+                onOpenCityPicker = onOpenCityPicker,
+                onToggleMuteToday = onToggleMuteToday,
+                onCycleAlertMode = onCycleAlertMode,
+                onConfigurePrayer = onConfigurePrayer,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else if (isTwoPaneLandscape) {
             val heroDensity = if (availHeight < 420.dp) HeroDensity.COMPACT else HeroDensity.STANDARD
             val rowCompact = availHeight < 440.dp
             val rowGap = if (rowCompact) 5.dp else 7.dp

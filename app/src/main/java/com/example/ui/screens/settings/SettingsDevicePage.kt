@@ -48,6 +48,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.alarm.EzanHealthAction
+import com.example.alarm.EzanHealthChecker
 import com.example.ui.VakitUiState
 import com.example.ui.components.VakitPermissionStatusRow
 import com.example.ui.components.vakitSuccessGreen
@@ -70,12 +72,17 @@ internal fun SettingsDevicePage(
     onToggleSilenceEzanOnVolumeKey: (Boolean) -> Unit,
     onReopenOnboardingWizard: () -> Unit,
     onResetApp: () -> Unit,
+    onToggleMuteToday: () -> Unit = {},
+    onSync30Days: () -> Unit = {},
+    onOpenSoundSettings: () -> Unit = {},
+    onSendTestNotification: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val green = vakitSuccessGreen()
     val animLevel = LocalAnimationLevel.current
     var showOemGuide by rememberSaveable { mutableStateOf(false) }
     var showResetDialog by rememberSaveable { mutableStateOf(false) }
+    val healthReport = EzanHealthChecker.evaluate(state)
 
     val readyCount = listOf(
         state.hasNotificationPermission,
@@ -96,6 +103,29 @@ internal fun SettingsDevicePage(
         ),
         verticalArrangement = Arrangement.spacedBy(SettingsGrid.GroupSpacing)
     ) {
+        // 0. Smart "Ezan Hazır mı?" Real-Time Diagnostic Card
+        item(key = "device_health_check") {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                SettingsSectionHeader("Ezan Hazır mı?")
+                EzanHealthCard(
+                    report = healthReport,
+                    onAction = { action ->
+                        when (action) {
+                            EzanHealthAction.REQUEST_NOTIFICATIONS -> onRequestNotificationPermission()
+                            EzanHealthAction.REQUEST_EXACT_ALARM -> onRequestExactAlarmPermission()
+                            EzanHealthAction.OPEN_BATTERY_SETTINGS -> onOpenBatteryOptimizationSettings()
+                            EzanHealthAction.REQUEST_FULL_SCREEN_INTENT -> onRequestFullScreenIntentPermission()
+                            EzanHealthAction.ENABLE_ALARM_STREAM -> onToggleAlarmAudioStream(true)
+                            EzanHealthAction.UNMUTE_TODAY -> onToggleMuteToday()
+                            EzanHealthAction.SYNC_30_DAYS -> onSync30Days()
+                            EzanHealthAction.OPEN_SOUND_SETTINGS -> onOpenSoundSettings()
+                        }
+                    },
+                    onRunLiveTest = onSendTestNotification
+                )
+            }
+        }
+
         // 1. System Permissions Checklist (5 items with crisp green checks)
         item(key = "device_permissions") {
             Column(modifier = Modifier.fillMaxWidth()) {

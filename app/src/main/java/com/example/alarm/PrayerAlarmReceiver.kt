@@ -67,6 +67,12 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
                             isSahurAlarm = isSahurAlarm
                         )
 
+                        val fadeInSeconds = prefs.effectiveFadeInSecondsFor(
+                            prayerType = prayerType,
+                            isPreReminder = isReminder || isFridayReminder,
+                            isSahurAlarm = isSahurAlarm
+                        )
+
                         PrayerNotificationHelper.showPrayerNotification(
                             context = context,
                             prayerType = prayerType,
@@ -82,7 +88,8 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
                             silenceOnFlip = prefs.silenceEzanOnFlip,
                             silenceOnVolumeKey = prefs.silenceEzanOnVolumeKey,
                             ezanVolumePercent = prefs.ezanVolumePercent,
-                            fullScreenSilenceEnabled = prefs.fullScreenSilenceEnabled
+                            fullScreenSilenceEnabled = prefs.fullScreenSilenceEnabled,
+                            fadeInDurationSeconds = fadeInSeconds
                         )
                     }
 

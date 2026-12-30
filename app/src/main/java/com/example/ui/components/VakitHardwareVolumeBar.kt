@@ -384,16 +384,20 @@ fun VakitHardwareVolumeBar(
                         }
 
                         // Internal sleek leading-edge grip handle
-                        val gripW = 3.2.dp.toPx() * (if (isDragging) 1.12f else 1f)
-                        val gripH = 16.dp.toPx() * gripScale
-                        val gripX = (fillWidth - 9.5.dp.toPx()).coerceIn(8.dp.toPx(), w - 9.5.dp.toPx())
-                        val gripY = (h - gripH) * 0.5f
-                        drawRoundRect(
-                            color = Color.White.copy(alpha = if (isDragging) 0.98f else 0.88f),
-                            topLeft = Offset(gripX - gripW * 0.5f, gripY),
-                            size = Size(gripW, gripH),
-                            cornerRadius = CornerRadius(gripW * 0.5f, gripW * 0.5f)
-                        )
+                        if (w > 1f && h > 1f) {
+                            val gripW = 3.2.dp.toPx() * (if (isDragging) 1.12f else 1f)
+                            val gripH = (16.dp.toPx() * gripScale).coerceAtMost(h)
+                            val minGripX = 8.dp.toPx().coerceAtMost(w * 0.5f)
+                            val maxGripX = (w - 9.5.dp.toPx()).coerceAtLeast(minGripX)
+                            val gripX = (fillWidth - 9.5.dp.toPx()).coerceIn(minGripX, maxGripX)
+                            val gripY = (h - gripH) * 0.5f
+                            drawRoundRect(
+                                color = Color.White.copy(alpha = if (isDragging) 0.98f else 0.88f),
+                                topLeft = Offset(gripX - gripW * 0.5f, gripY),
+                                size = Size(gripW, gripH),
+                                cornerRadius = CornerRadius(gripW * 0.5f, gripW * 0.5f)
+                            )
+                        }
                     }
                 }
             }

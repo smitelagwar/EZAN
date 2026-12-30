@@ -61,6 +61,7 @@ data class ActiveEzanPlayback(
     val isTest: Boolean = false,
     val silenceOnFlipEnabled: Boolean = true,
     val silenceOnVolumeKeyEnabled: Boolean = true,
+    val fadeInDurationSeconds: Int = 0,
     val startedAtMillis: Long = System.currentTimeMillis()
 )
 
@@ -124,8 +125,17 @@ internal class FlipToSilenceDetector {
 object EzanAudioFocusPlayer {
 
     private const val ACTION_VOLUME_CHANGED = "android.media.VOLUME_CHANGED_ACTION"
+    private const val EXTRA_VOLUME_STREAM_TYPE = "android.media.EXTRA_VOLUME_STREAM_TYPE"
+    private const val EXTRA_VOLUME_STREAM_VALUE = "android.media.EXTRA_VOLUME_STREAM_VALUE"
+    private const val EXTRA_PREV_VOLUME_STREAM_VALUE = "android.media.EXTRA_PREV_VOLUME_STREAM_VALUE"
     private const val MAX_PLAYBACK_WAKELOCK_MS = 180_000L
-    private const val SELF_VOLUME_CHANGE_GRACE_MS = 450L
+    private const val SELF_VOLUME_CHANGE_GRACE_MS = 750L
+    const val DEFAULT_CHIME_REPEAT_GAP_MS = 450L
+    const val MIN_DURATION_ON_TIME_PRAYER_MS = 15_000L
+    const val MIN_DURATION_PRE_REMINDER_MS = 12_000L
+    const val MIN_DURATION_SAHUR_ALARM_MS = 25_000L
+    const val MIN_DURATION_TEST_PREVIEW_MS = 12_000L
+    private const val MAX_CHIME_REPEAT_CYCLES = 20
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val lock = Any()
@@ -140,9 +150,18 @@ object EzanAudioFocusPlayer {
     private var focusRequest: AudioFocusRequest? = null
     private var modeChangedListener: Any? = null
     private var watchdogJob: Job? = null
+    private var fadeInJob: Job? = null
+    private var repeatGapJob: Job? = null
 
+    private var activePauseDuringCall: Boolean = true
     private var activeSilenceOnFlip: Boolean = true
     private var activeSilenceOnVolumeKey: Boolean = true
+    private var playbackStartedElapsedMs: Long = 0L
+    private var activeMinimumDurationMs: Long = 0L
+    private var activeRepeatGapMs: Long = DEFAULT_CHIME_REPEAT_GAP_MS
+    private var activeFadeInDurationMs: Long = 0L
+    private var activeTargetFineGain: Float = 1.0f
+    private var completedRepeatCycles: Int = 0
     private var initialStreamVolumes: Map<Int, Int> = emptyMap()
     private var volumeMonitorArmedAtElapsedMs: Long = 0L
     private var savedVolumeStreamType: Int? = null
@@ -170,10 +189,15 @@ object EzanAudioFocusPlayer {
     private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
         when (focusChange) {
             AudioManager.AUDIOFOCUS_LOSS,
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
-                stop(EzanStopReason.PHONE_CALL_OR_FOCUS_LOSS)
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                val am = audioManagerRef
+                val callActive = am != null && isCallAudioMode(am.mode)
+                if (activePauseDuringCall || callActive) {
+                    stop(EzanStopReason.PHONE_CALL_OR_FOCUS_LOSS)
+                }
             }
+            // Ignore AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK (e.g., incoming message notification ping)
+            // so a brief system chime never aborts an active prayer alert.
         }
     }
 
@@ -219,6 +243,56 @@ object EzanAudioFocusPlayer {
     }
 
     /**
+     * Computes a smooth perceptual (ease-in) MediaPlayer gain for gradual ezan fade-in.
+     * Starts softly at 10% of [targetGain] so the user isn't startled (especially at İmsak/Sabah)
+     * and smoothly rises to 100% of [targetGain] over [totalDurationMs].
+     */
+    fun computeFadeInGain(
+        elapsedMs: Long,
+        totalDurationMs: Long,
+        targetGain: Float = 1.0f
+    ): Float {
+        val safeTarget = targetGain.coerceIn(0.05f, 1.0f)
+        if (totalDurationMs <= 0L) return safeTarget
+        val progress = (elapsedMs.coerceAtLeast(0L).toFloat() / totalDurationMs.toFloat()).coerceIn(0f, 1f)
+        // Smooth perceptual curve: gentle start (0.10x) -> quadratic/smooth ramp -> 1.0x
+        val curved = progress * progress * (2f - progress) // blend of quadratic & smoothstep
+        val factor = 0.10f + 0.90f * curved
+        return (safeTarget * factor).coerceIn(0.02f, safeTarget)
+    }
+
+    /**
+     * Determines the ideal minimum audible duration for an alert so short notification chimes
+     * (2–4 s) repeat smoothly with a natural breathing gap instead of stopping before the user can
+     * hear or silence them, while longer full ezan recordings simply play through once naturally.
+     */
+    fun resolveMinimumAlarmDurationMs(
+        isPreReminder: Boolean = false,
+        isFridaySpecial: Boolean = false,
+        isSahurAlarm: Boolean = false,
+        isTest: Boolean = false
+    ): Long = when {
+        isSahurAlarm -> MIN_DURATION_SAHUR_ALARM_MS
+        isTest -> MIN_DURATION_TEST_PREVIEW_MS
+        isPreReminder || isFridaySpecial -> MIN_DURATION_PRE_REMINDER_MS
+        else -> MIN_DURATION_ON_TIME_PRAYER_MS
+    }
+
+    /**
+     * Returns true when a completed audio cycle has not yet satisfied the alert's minimum ring
+     * duration and should smoothly repeat after a gentle breathing pause.
+     */
+    fun shouldRepeatAfterCompletion(
+        elapsedMs: Long,
+        minimumDurationMs: Long,
+        completedCycles: Int = 0
+    ): Boolean {
+        if (minimumDurationMs <= 0L) return false
+        if (completedCycles >= MAX_CHIME_REPEAT_CYCLES) return false
+        return elapsedMs.coerceAtLeast(0L) < minimumDurationMs
+    }
+
+    /**
      * Returns true if the device is currently ringing or in a cellular/VoIP phone call.
      * Uses AudioManager.mode (zero dangerous permissions required; works across API 24-37+).
      */
@@ -240,8 +314,7 @@ object EzanAudioFocusPlayer {
             return true
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            (audioMode == AudioManager.MODE_CALL_REDIRECT ||
-                audioMode == AudioManager.MODE_COMMUNICATION_REDIRECT)
+            audioMode == AudioManager.MODE_CALL_REDIRECT
         ) {
             return true
         }
@@ -256,7 +329,11 @@ object EzanAudioFocusPlayer {
         silenceOnFlip: Boolean = true,
         silenceOnVolumeKey: Boolean = true,
         volumePercent: Int = 85,
-        playbackInfo: ActiveEzanPlayback? = null
+        playbackInfo: ActiveEzanPlayback? = null,
+        bypassRingerSilent: Boolean = false,
+        fadeInDurationSeconds: Int = 0,
+        minimumDurationMs: Long = 0L,
+        repeatGapMs: Long = DEFAULT_CHIME_REPEAT_GAP_MS
     ): EzanPlaybackStartResult {
         val appContext = context.applicationContext
         val am = appContext.getSystemService(AudioManager::class.java)
@@ -267,35 +344,38 @@ object EzanAudioFocusPlayer {
             return EzanPlaybackStartResult.SUPPRESSED_FOR_CALL
         }
 
-        // If the phone is on Silent or Vibrate and the user has NOT enabled Alarm Stream override,
-        // do not play silent audio or wake the lock screen with a pointless "Sustur" screen.
-        if (!useAlarmStream && am.ringerMode != AudioManager.RINGER_MODE_NORMAL) {
+        // If the phone is on Silent or Vibrate and the user has NOT enabled Alarm Stream override
+        // (and this is not an explicit user-tapped UI preview), do not play audio or wake lock screen.
+        val allowOverSilentRinger = useAlarmStream || bypassRingerSilent
+        if (!allowOverSilentRinger && am.ringerMode != AudioManager.RINGER_MODE_NORMAL) {
             return EzanPlaybackStartResult.SUPPRESSED_RINGER_SILENT
         }
 
         synchronized(lock) {
             stopLocked(EzanStopReason.REPLACED_OR_RESET)
 
-            val effectiveStream = if (useAlarmStream) {
+            val effectiveStream = if (allowOverSilentRinger) {
                 AudioManager.STREAM_ALARM
             } else {
                 AudioManager.STREAM_NOTIFICATION
             }
             val attrs = AudioAttributes.Builder()
                 .setUsage(
-                    if (useAlarmStream) AudioAttributes.USAGE_ALARM
+                    if (allowOverSilentRinger) AudioAttributes.USAGE_ALARM
                     else AudioAttributes.USAGE_NOTIFICATION
                 )
                 .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                 .build()
 
-            val focusGranted = requestTransientFocusLocked(am, attrs, useAlarmStream)
-            if (pauseDuringCall && !focusGranted) {
-                return EzanPlaybackStartResult.SUPPRESSED_NO_FOCUS
-            }
+            // Request transient audio focus as a best-effort pause hint to music/video apps.
+            // NEVER treat a denied/delayed focus request from a background BroadcastReceiver
+            // (common on Android 12+ / MIUI / HyperOS) as an active phone call — real call state
+            // is strictly determined by isCallAudioMode(am.mode).
+            runCatching { requestTransientFocusLocked(am, attrs, allowOverSilentRinger) }
 
             appContextRef = appContext
             audioManagerRef = am
+            activePauseDuringCall = pauseDuringCall
             activeSilenceOnFlip = silenceOnFlip
             activeSilenceOnVolumeKey = silenceOnVolumeKey
 
@@ -304,15 +384,27 @@ object EzanAudioFocusPlayer {
                 am = am,
                 streamType = effectiveStream,
                 volumePercent = clampedPercent,
-                bypassRingerSilent = useAlarmStream
+                bypassRingerSilent = allowOverSilentRinger
             )
+            val safeFadeInSec = fadeInDurationSeconds.coerceIn(0, 20)
+            val fadeInDurationMs = safeFadeInSec * 1_000L
+            val initialGain = if (fadeInDurationMs > 0L) {
+                computeFadeInGain(0L, fadeInDurationMs, playerFineGain)
+            } else {
+                playerFineGain
+            }
+            val safeMinimumDurationMs = minimumDurationMs.coerceIn(0L, MAX_PLAYBACK_WAKELOCK_MS)
+            val safeRepeatGapMs = repeatGapMs.coerceIn(150L, 2_000L)
 
             val started = runCatching {
+                val startedAtElapsed = SystemClock.elapsedRealtime()
                 val player = MediaPlayer().apply {
                     setAudioAttributes(attrs)
                     setDataSource(appContext, soundUri)
-                    setVolume(playerFineGain, playerFineGain)
-                    setOnCompletionListener { stop(EzanStopReason.COMPLETED_NATURALLY) }
+                    setVolume(initialGain, initialGain)
+                    setOnCompletionListener { completed ->
+                        handlePlayerCompletion(completed)
+                    }
                     setOnErrorListener { _, _, _ ->
                         stop(EzanStopReason.COMPLETED_NATURALLY)
                         true
@@ -321,11 +413,26 @@ object EzanAudioFocusPlayer {
                     start()
                 }
                 mediaPlayer = player
+                playbackStartedElapsedMs = startedAtElapsed
+                activeMinimumDurationMs = safeMinimumDurationMs
+                activeRepeatGapMs = safeRepeatGapMs
+                activeFadeInDurationMs = fadeInDurationMs
+                activeTargetFineGain = playerFineGain
+                completedRepeatCycles = 0
                 lastCompletedNaturallyElapsedMs = 0L
                 _lastStopReason.value = null
-                _activePlayback.value = playbackInfo
+                _activePlayback.value = playbackInfo?.copy(fadeInDurationSeconds = safeFadeInSec)
                 _isPlaying.value = true
                 acquirePlaybackWakeLockLocked(appContext)
+
+                if (fadeInDurationMs > 0L) {
+                    startFadeInRampLocked(
+                        targetPlayer = player,
+                        startedAtElapsedMs = startedAtElapsed,
+                        totalDurationMs = fadeInDurationMs,
+                        targetGain = playerFineGain
+                    )
+                }
 
                 if (silenceOnFlip) {
                     registerFlipToSilenceSensorLocked(appContext)
@@ -347,6 +454,67 @@ object EzanAudioFocusPlayer {
                 return EzanPlaybackStartResult.FAILED
             }
             return EzanPlaybackStartResult.STARTED
+        }
+    }
+
+    private fun handlePlayerCompletion(completedPlayer: MediaPlayer) {
+        synchronized(lock) {
+            if (mediaPlayer !== completedPlayer || !_isPlaying.value) return
+            val elapsedMs = (SystemClock.elapsedRealtime() - playbackStartedElapsedMs).coerceAtLeast(0L)
+            if (!shouldRepeatAfterCompletion(elapsedMs, activeMinimumDurationMs, completedRepeatCycles)) {
+                stopLocked(EzanStopReason.COMPLETED_NATURALLY)
+                return
+            }
+            completedRepeatCycles += 1
+            val gapMs = activeRepeatGapMs
+            repeatGapJob?.cancel()
+            repeatGapJob = scope.launch {
+                delay(gapMs)
+                synchronized(lock) {
+                    if (!isActive || !_isPlaying.value || mediaPlayer !== completedPlayer) return@launch
+                    val nowElapsed = (SystemClock.elapsedRealtime() - playbackStartedElapsedMs).coerceAtLeast(0L)
+                    val currentGain = if (activeFadeInDurationMs > 0L) {
+                        computeFadeInGain(nowElapsed, activeFadeInDurationMs, activeTargetFineGain)
+                    } else {
+                        activeTargetFineGain
+                    }
+                    val restarted = runCatching {
+                        completedPlayer.seekTo(0)
+                        completedPlayer.setVolume(currentGain, currentGain)
+                        completedPlayer.start()
+                        true
+                    }.getOrDefault(false)
+                    if (!restarted) {
+                        stopLocked(EzanStopReason.COMPLETED_NATURALLY)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun startFadeInRampLocked(
+        targetPlayer: MediaPlayer,
+        startedAtElapsedMs: Long,
+        totalDurationMs: Long,
+        targetGain: Float
+    ) {
+        fadeInJob?.cancel()
+        fadeInJob = scope.launch {
+            while (isActive && _isPlaying.value) {
+                val elapsed = (SystemClock.elapsedRealtime() - startedAtElapsedMs).coerceAtLeast(0L)
+                val gain = computeFadeInGain(elapsed, totalDurationMs, targetGain)
+                val stillActive = synchronized(lock) {
+                    val activePlayer = mediaPlayer
+                    if (activePlayer === targetPlayer && _isPlaying.value) {
+                        runCatching { activePlayer.setVolume(gain, gain) }
+                        true
+                    } else {
+                        false
+                    }
+                }
+                if (!stillActive || elapsed >= totalDurationMs) break
+                delay(80L)
+            }
         }
     }
 
@@ -470,7 +638,17 @@ object EzanAudioFocusPlayer {
             override fun onReceive(ctx: Context?, intent: Intent?) {
                 if (intent?.action != ACTION_VOLUME_CHANGED) return
                 if (SystemClock.elapsedRealtime() < volumeMonitorArmedAtElapsedMs) return
-                if (_isPlaying.value && activeSilenceOnVolumeKey) {
+                val changedStream = intent.getIntExtra(EXTRA_VOLUME_STREAM_TYPE, -1)
+                if (changedStream != -1 && changedStream !in initialStreamVolumes) return
+                val newVal = intent.getIntExtra(EXTRA_VOLUME_STREAM_VALUE, -1)
+                val prevVal = intent.getIntExtra(EXTRA_PREV_VOLUME_STREAM_VALUE, -1)
+                val baseline = initialStreamVolumes[changedStream]
+                // Ignore sticky/stale/unchanged broadcasts (e.g., delayed echo of our own setStreamVolume)
+                val trulyChanged = when {
+                    newVal >= 0 && prevVal >= 0 -> newVal != prevVal && (baseline == null || newVal != baseline)
+                    else -> hasAnyWatchedVolumeChanged(am)
+                }
+                if (trulyChanged && _isPlaying.value && activeSilenceOnVolumeKey) {
                     stop(EzanStopReason.VOLUME_KEY)
                 }
             }
@@ -660,6 +838,15 @@ object EzanAudioFocusPlayer {
         val ctx = appContextRef
         val wasPlaying = _isPlaying.value || previousPlayback != null
 
+        fadeInJob?.cancel()
+        fadeInJob = null
+        repeatGapJob?.cancel()
+        repeatGapJob = null
+        playbackStartedElapsedMs = 0L
+        activeMinimumDurationMs = 0L
+        activeFadeInDurationMs = 0L
+        activeTargetFineGain = 1.0f
+        completedRepeatCycles = 0
         unregisterActiveWatchdogLocked()
         unregisterFlipToSilenceSensorLocked()
         unregisterVolumeKeyMonitorLocked()

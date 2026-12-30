@@ -15,9 +15,12 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
@@ -29,15 +32,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.annotation.DrawableRes
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
@@ -82,10 +81,12 @@ import com.example.ui.branding.logo_morph.OnboardingFinaleOverlay
 import com.example.ui.branding.logo_morph.PathMorphEngine
 import com.example.ui.components.ActivePlaybackSilenceOverlay
 import com.example.ui.components.CityPickerSheet
+import com.example.ui.components.FluidNavItem
 import com.example.ui.components.PrayerAlertSheet
 import com.example.ui.components.PrayerAlertSheetTab
 import com.example.ui.components.VakitBrandColors
 import com.example.ui.components.VakitFastSplashOverlay
+import com.example.ui.components.VakitFluidBottomNavBar
 import com.example.ui.components.vakitSuccessGreen
 import com.example.ui.screens.ImsakiyeScreen
 import com.example.ui.screens.OnboardingWizardScreen
@@ -178,10 +179,36 @@ private fun VakitAppRoot(viewModel: VakitViewModel) {
     }
 
     val locationPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val granted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
         if (granted) {
             viewModel.detectLocationAndOpenDistricts()
+        } else {
+            viewModel.reportLocationPermissionDenied()
+        }
+    }
+
+    fun requestCurrentLocation() {
+        val hasFine = androidx.core.content.ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        val hasCoarse = androidx.core.content.ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (hasFine || hasCoarse) {
+            viewModel.detectLocationAndOpenDistricts()
+        } else {
+            suppressNextResumeSplash = true
+            locationPermissionLauncher.launch(
+                arrayOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION
+                )
+            )
         }
     }
 
@@ -256,10 +283,7 @@ private fun VakitAppRoot(viewModel: VakitViewModel) {
                     onBackToProvinces = { viewModel.clearSelectedProvinceInPicker() },
                     onBackToDistricts = { viewModel.clearSelectedDistrictInPicker() },
                     onResetSelectedLocation = { viewModel.resetOnboardingLocationConfirmed() },
-                    onRequestGpsHelp = {
-                        suppressNextResumeSplash = true
-                        locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
-                    },
+                    onRequestGpsHelp = { requestCurrentLocation() },
                     onToggleBuiltInPreview = { viewModel.toggleBuiltInPreview(it) },
                     onApplyBuiltInToAll = { id, title -> viewModel.applyBuiltInSoundToAll(id, title) },
                     onChangeEzanVolumePercent = { viewModel.setEzanVolumePercent(it) },
@@ -297,6 +321,13 @@ private fun VakitAppRoot(viewModel: VakitViewModel) {
                             viewModel.completeOnboardingWizard()
                         }
                     }
+                )
+                androidx.compose.material3.SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .windowInsetsPadding(WindowInsets.safeDrawing)
+                        .padding(horizontal = 16.dp, vertical = 84.dp)
                 )
             } else {
                 val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -341,55 +372,31 @@ private fun VakitAppRoot(viewModel: VakitViewModel) {
                 snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
                 bottomBar = {
                     if (!useNavRail) {
-                        val navAccent = vakitSuccessGreen()
-                        Column(
+                        val fluidItems = VakitDestination.entries.map { dest ->
+                            FluidNavItem(
+                                route = dest.route,
+                                label = stringResource(dest.labelRes),
+                                iconRes = dest.iconRes
+                            )
+                        }
+                        val selectedTabIndex = VakitDestination.entries
+                            .indexOfFirst { it.route == currentRoute }
+                            .coerceAtLeast(0)
+
+                        VakitFluidBottomNavBar(
+                            items = fluidItems,
+                            selectedIndex = selectedTabIndex,
+                            onSelect = { index ->
+                                VakitDestination.entries.getOrNull(index)?.let { dest ->
+                                    navigateTo(dest)
+                                }
+                            },
                             modifier = Modifier.graphicsLayer {
                                 val p = navBarReveal.value.coerceIn(0f, 1f)
                                 alpha = p
                                 translationY = 20.dp.toPx() * (1f - p)
                             }
-                        ) {
-                            HorizontalDivider(
-                                thickness = 0.6.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                            )
-                            NavigationBar(
-                                containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                                tonalElevation = 0.dp
-                            ) {
-                                VakitDestination.entries.forEach { dest ->
-                                    val selected = currentRoute == dest.route
-                                    NavigationBarItem(
-                                        selected = selected,
-                                        onClick = { navigateTo(dest) },
-                                        icon = {
-                                            Icon(
-                                                painter = painterResource(dest.iconRes),
-                                                contentDescription = stringResource(dest.labelRes),
-                                                modifier = Modifier.size(22.dp)
-                                            )
-                                        },
-                                        label = {
-                                            Text(
-                                                text = stringResource(dest.labelRes),
-                                                style = MaterialTheme.typography.labelSmall.copy(
-                                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                                                ),
-                                                maxLines = 1
-                                            )
-                                        },
-                                        colors = NavigationBarItemDefaults.colors(
-                                            selectedIconColor = navAccent,
-                                            selectedTextColor = MaterialTheme.colorScheme.onSurface,
-                                            indicatorColor = navAccent.copy(alpha = 0.14f),
-                                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                        ),
-                                        modifier = Modifier.testTag("nav_${dest.route}")
-                                    )
-                                }
-                            }
-                        }
+                        )
                     }
                 }
             ) { innerPadding ->
@@ -438,6 +445,9 @@ private fun VakitAppRoot(viewModel: VakitViewModel) {
                     }
 
                     val navAnimLevel = state.preferences.animationLevel
+                    fun tabIndexOf(route: String?): Int =
+                        VakitDestination.entries.indexOfFirst { it.route == route }.coerceAtLeast(0)
+
                     Box(
                         modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.TopCenter
@@ -446,20 +456,56 @@ private fun VakitAppRoot(viewModel: VakitViewModel) {
                             navController = navController,
                             startDestination = VakitDestination.VAKITLER.route,
                             enterTransition = {
-                                if (navAnimLevel.allowsMotion) fadeIn(tween(navAnimLevel.duration(180, 90)))
-                                else EnterTransition.None
+                                when {
+                                    !navAnimLevel.allowsMotion -> EnterTransition.None
+                                    !navAnimLevel.allowsRichMotion -> fadeIn(tween(90))
+                                    else -> {
+                                        val dir = if (tabIndexOf(targetState.destination.route) >= tabIndexOf(initialState.destination.route)) 1 else -1
+                                        slideInHorizontally(
+                                            animationSpec = tween(220, easing = FastOutSlowInEasing)
+                                        ) { fullWidth -> (fullWidth * 0.08f * dir).toInt() } +
+                                            fadeIn(tween(190, easing = FastOutSlowInEasing))
+                                    }
+                                }
                             },
                             exitTransition = {
-                                if (navAnimLevel.allowsMotion) fadeOut(tween(navAnimLevel.duration(140, 70)))
-                                else ExitTransition.None
+                                when {
+                                    !navAnimLevel.allowsMotion -> ExitTransition.None
+                                    !navAnimLevel.allowsRichMotion -> fadeOut(tween(70))
+                                    else -> {
+                                        val dir = if (tabIndexOf(targetState.destination.route) >= tabIndexOf(initialState.destination.route)) -1 else 1
+                                        slideOutHorizontally(
+                                            animationSpec = tween(180, easing = FastOutSlowInEasing)
+                                        ) { fullWidth -> (fullWidth * 0.06f * dir).toInt() } +
+                                            fadeOut(tween(150, easing = FastOutSlowInEasing))
+                                    }
+                                }
                             },
                             popEnterTransition = {
-                                if (navAnimLevel.allowsMotion) fadeIn(tween(navAnimLevel.duration(180, 90)))
-                                else EnterTransition.None
+                                when {
+                                    !navAnimLevel.allowsMotion -> EnterTransition.None
+                                    !navAnimLevel.allowsRichMotion -> fadeIn(tween(90))
+                                    else -> {
+                                        val dir = if (tabIndexOf(targetState.destination.route) >= tabIndexOf(initialState.destination.route)) 1 else -1
+                                        slideInHorizontally(
+                                            animationSpec = tween(220, easing = FastOutSlowInEasing)
+                                        ) { fullWidth -> (fullWidth * 0.08f * dir).toInt() } +
+                                            fadeIn(tween(190, easing = FastOutSlowInEasing))
+                                    }
+                                }
                             },
                             popExitTransition = {
-                                if (navAnimLevel.allowsMotion) fadeOut(tween(navAnimLevel.duration(140, 70)))
-                                else ExitTransition.None
+                                when {
+                                    !navAnimLevel.allowsMotion -> ExitTransition.None
+                                    !navAnimLevel.allowsRichMotion -> fadeOut(tween(70))
+                                    else -> {
+                                        val dir = if (tabIndexOf(targetState.destination.route) >= tabIndexOf(initialState.destination.route)) -1 else 1
+                                        slideOutHorizontally(
+                                            animationSpec = tween(180, easing = FastOutSlowInEasing)
+                                        ) { fullWidth -> (fullWidth * 0.06f * dir).toInt() } +
+                                            fadeOut(tween(150, easing = FastOutSlowInEasing))
+                                    }
+                                }
                             },
                             modifier = Modifier
                                 .fillMaxSize()
@@ -512,6 +558,10 @@ private fun VakitAppRoot(viewModel: VakitViewModel) {
                                     onToggleElderlyReadingMode = { viewModel.setElderlyReadingMode(it) },
                                     onChangeEzanVolumePercent = { viewModel.setEzanVolumePercent(it) },
                                     onPreviewCurrentEzanVolume = { viewModel.previewCurrentEzanVolume() },
+                                    onToggleFadeInEzan = { viewModel.setFadeInEzanEnabled(it) },
+                                    onSelectFadeInDurationSeconds = { viewModel.setFadeInDurationSeconds(it) },
+                                    onToggleFadeInImsakOnly = { viewModel.setFadeInImsakOnly(it) },
+                                    onPreviewFadeInEzan = { viewModel.previewFadeInEzan() },
                                     onTogglePreReminder = { viewModel.setPreReminderEnabled(it) },
                                     onSelectPreReminderMinutesAll = { viewModel.applyPreReminderMinutesToAll(it) },
                                     onSelectPreReminderModeAll = { viewModel.applyPreReminderModeToAll(it) },
@@ -657,14 +707,14 @@ private fun VakitAppRoot(viewModel: VakitViewModel) {
                             showCityPicker = false
                         }
                     },
-                    onRequestLocation = {
-                        suppressNextResumeSplash = true
-                        locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
-                    },
+                    onRequestLocation = { requestCurrentLocation() },
                     onDismiss = {
                         viewModel.clearSelectedProvinceInPicker()
                         showCityPicker = false
-                    }
+                    },
+                    pickerMapLat = state.pickerMapLat,
+                    pickerMapLon = state.pickerMapLon,
+                    isResolvingMapCoords = state.isResolvingMapCoords
                 )
             }
 

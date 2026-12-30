@@ -38,6 +38,9 @@ class PreferencesRepository(private val context: Context) {
     private val keyThemeMode = stringPreferencesKey("theme_mode")
     private val keyElderlyReadingMode = booleanPreferencesKey("elderly_reading_mode")
     private val keyEzanVolumePercent = intPreferencesKey("ezan_volume_percent")
+    private val keyFadeInEzanEnabled = booleanPreferencesKey("fade_in_ezan_enabled")
+    private val keyFadeInDurationSeconds = intPreferencesKey("fade_in_duration_seconds")
+    private val keyFadeInImsakOnly = booleanPreferencesKey("fade_in_imsak_only")
     private val keyAlarmAudioStream = booleanPreferencesKey("use_alarm_audio_stream")
     private val keyUseAlarmClock = booleanPreferencesKey("use_alarm_clock_for_prayers")
     private val keyPauseEzanDuringCall = booleanPreferencesKey("pause_ezan_during_call")
@@ -109,6 +112,11 @@ class PreferencesRepository(private val context: Context) {
                 UserPreferences.EZAN_VOLUME_MIN,
                 UserPreferences.EZAN_VOLUME_MAX
             ),
+            fadeInEzanEnabled = prefs[keyFadeInEzanEnabled] ?: false,
+            fadeInDurationSeconds = (prefs[keyFadeInDurationSeconds] ?: 8).let { secs ->
+                if (secs in UserPreferences.FADE_IN_DURATION_OPTIONS) secs else 8
+            },
+            fadeInImsakOnly = prefs[keyFadeInImsakOnly] ?: false,
             useAlarmAudioStream = prefs[keyAlarmAudioStream] ?: false,
             useAlarmClockForPrayers = prefs[keyUseAlarmClock] ?: true,
             pauseEzanDuringCall = prefs[keyPauseEzanDuringCall] ?: true,
@@ -188,6 +196,22 @@ class PreferencesRepository(private val context: Context) {
     suspend fun setEzanVolumePercent(percent: Int) {
         val clamped = percent.coerceIn(UserPreferences.EZAN_VOLUME_MIN, UserPreferences.EZAN_VOLUME_MAX)
         context.vakitDataStore.edit { it[keyEzanVolumePercent] = clamped }
+    }
+
+    suspend fun setFadeInEzanEnabled(enabled: Boolean) {
+        context.vakitDataStore.edit { it[keyFadeInEzanEnabled] = enabled }
+    }
+
+    suspend fun setFadeInDurationSeconds(seconds: Int) {
+        val valid = if (seconds in UserPreferences.FADE_IN_DURATION_OPTIONS) seconds else 8
+        context.vakitDataStore.edit {
+            it[keyFadeInEzanEnabled] = true
+            it[keyFadeInDurationSeconds] = valid
+        }
+    }
+
+    suspend fun setFadeInImsakOnly(imsakOnly: Boolean) {
+        context.vakitDataStore.edit { it[keyFadeInImsakOnly] = imsakOnly }
     }
 
     suspend fun setUseAlarmAudioStream(enabled: Boolean) {

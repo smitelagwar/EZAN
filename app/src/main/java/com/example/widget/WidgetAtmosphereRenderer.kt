@@ -223,7 +223,9 @@ object WidgetAtmosphereRenderer {
             r, r, trackPaint
         )
 
-        val fillRight = (r + (w - 2f * r) * clamped).coerceIn(r * 2f, w - r)
+        val minFillRight = (r * 2f).coerceAtMost(w.toFloat())
+        val maxFillRight = (w - r).coerceAtLeast(minFillRight)
+        val fillRight = (r + (w - 2f * r) * clamped).coerceIn(minFillRight, maxFillRight)
         val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = LinearGradient(
                 0f, 0f, fillRight, 0f,

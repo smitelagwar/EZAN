@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="notif_countdown_primary">#FFF5F5F2</color>
+    <color name="notif_countdown_secondary">#FFA7B0AC</color>
+    <color name="notif_countdown_accent">#FF56E4B0</color>
+</resources>

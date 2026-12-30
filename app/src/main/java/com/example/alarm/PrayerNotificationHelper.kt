@@ -26,18 +26,22 @@ import com.example.model.PrayerType
 
 object PrayerNotificationHelper {
 
-    private const val CHANNEL_SILENT = "vakit_channel_silent_v1"
+    private const val CHANNEL_SILENT = "vakit_channel_silent_v2"
     private const val CHANNEL_VIBRATE = "vakit_channel_vibrate_v1"
     private const val CHANNEL_VISUAL_AUDIOFOCUS = "vakit_channel_visual_af_v1"
 
     fun hasNotificationPermission(context: Context): Boolean {
+        val enabledInSystem = runCatching {
+            NotificationManagerCompat.from(context).areNotificationsEnabled()
+        }.getOrDefault(true)
+        if (!enabledInSystem) return false
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             ContextCompat.checkSelfPermission(
                 context,
                 Manifest.permission.POST_NOTIFICATIONS
             ) == PackageManager.PERMISSION_GRANTED
         } else {
-            NotificationManagerCompat.from(context).areNotificationsEnabled()
+            true
         }
     }
 
@@ -83,7 +87,8 @@ object PrayerNotificationHelper {
         silenceOnFlip: Boolean = true,
         silenceOnVolumeKey: Boolean = true,
         ezanVolumePercent: Int = 85,
-        fullScreenSilenceEnabled: Boolean = true
+        fullScreenSilenceEnabled: Boolean = true,
+        fadeInDurationSeconds: Int = 0
     ): Boolean {
         if (!hasNotificationPermission(context)) return false
         if (config.alertMode == AlertMode.SILENT && !isTest && !isSahurAlarm) return false
@@ -122,20 +127,29 @@ object PrayerNotificationHelper {
             isFridaySpecial = isFridaySpecial,
             isTest = isTest,
             silenceOnFlipEnabled = silenceOnFlip,
-            silenceOnVolumeKeyEnabled = silenceOnVolumeKey
+            silenceOnVolumeKeyEnabled = silenceOnVolumeKey,
+            fadeInDurationSeconds = fadeInDurationSeconds
         )
 
         val callActiveNow = pauseDuringCall && EzanAudioFocusPlayer.isCallInProgress(context)
 
+        val minimumDurationMs = EzanAudioFocusPlayer.resolveMinimumAlarmDurationMs(
+            isPreReminder = isPreReminder,
+            isFridaySpecial = isFridaySpecial,
+            isSahurAlarm = isSahurAlarm,
+            isTest = isTest
+        )
+
         // When SOUND mode is active, drive audio through EzanAudioFocusPlayer so AudioFocus,
-        // independent ezan volume, flip-face-down, volume keys, and the giant Sustur UI stay in sync.
+        // independent ezan volume, repeating minimum duration, flip-face-down, volume keys,
+        // and the giant Sustur UI stay in sync.
         var playbackResult: EzanPlaybackStartResult? = null
         if (effectiveMode == AlertMode.SOUND && soundUri != null) {
             playbackResult = if (callActiveNow) {
                 EzanAudioFocusPlayer.stop(EzanStopReason.PHONE_CALL_OR_FOCUS_LOSS)
                 EzanPlaybackStartResult.SUPPRESSED_FOR_CALL
             } else {
-                EzanAudioFocusPlayer.play(
+                val primaryResult = EzanAudioFocusPlayer.play(
                     context = context,
                     soundUri = soundUri,
                     useAlarmStream = useAlarmStream,
@@ -143,14 +157,37 @@ object PrayerNotificationHelper {
                     silenceOnFlip = silenceOnFlip,
                     silenceOnVolumeKey = silenceOnVolumeKey,
                     volumePercent = ezanVolumePercent,
-                    playbackInfo = playbackInfo
+                    playbackInfo = playbackInfo,
+                    fadeInDurationSeconds = fadeInDurationSeconds,
+                    minimumDurationMs = minimumDurationMs
                 )
+                // If a custom external ringtone URI was deleted or revoked, seamlessly fall back
+                // to the prayer's built-in sound so the user never misses a prayer alert.
+                if (primaryResult == EzanPlaybackStartResult.FAILED && !effectiveConfig.customRingtoneUri.isNullOrBlank()) {
+                    val builtInFallback = BuiltInSounds.findById(effectiveConfig.soundId)
+                    val fallbackUri = Uri.parse("android.resource://${context.packageName}/${builtInFallback.rawResId}")
+                    EzanAudioFocusPlayer.play(
+                        context = context,
+                        soundUri = fallbackUri,
+                        useAlarmStream = useAlarmStream,
+                        pauseDuringCall = pauseDuringCall,
+                        silenceOnFlip = silenceOnFlip,
+                        silenceOnVolumeKey = silenceOnVolumeKey,
+                        volumePercent = ezanVolumePercent,
+                        playbackInfo = playbackInfo.copy(soundLabel = builtInFallback.title),
+                        fadeInDurationSeconds = fadeInDurationSeconds,
+                        minimumDurationMs = minimumDurationMs
+                    )
+                } else {
+                    primaryResult
+                }
             }
         }
 
+        // Only genuinely active phone/VoIP calls suppress sound & mark the notification as call-paused.
+        // Never treat denied background audio focus as a phone call.
         val suppressedForCall = callActiveNow ||
-            playbackResult == EzanPlaybackStartResult.SUPPRESSED_FOR_CALL ||
-            playbackResult == EzanPlaybackStartResult.SUPPRESSED_NO_FOCUS
+            playbackResult == EzanPlaybackStartResult.SUPPRESSED_FOR_CALL
 
         val playbackStarted = playbackResult == EzanPlaybackStartResult.STARTED
 
@@ -201,7 +238,6 @@ object PrayerNotificationHelper {
         )
 
         val title = when {
-            isTest -> "Vakit Test Bildirimi · ${prayerType.turkishName}"
             isSahurAlarm -> context.getString(
                 R.string.notif_sahur_title,
                 reminderMinutes
@@ -212,40 +248,26 @@ object PrayerNotificationHelper {
             )
             isPreReminder -> context.getString(
                 R.string.notif_reminder_title,
-                prayerType.turkishName,
+                prayerType.turkishDative,
                 reminderMinutes
             )
             else -> context.getString(R.string.notif_prayer_arrived_title, prayerType.turkishName)
         }
 
         val baseBody = when {
-            isTest -> "$cityName · Seçili ses: ${effectiveConfig.effectiveSoundLabel}"
-            isSahurAlarm -> context.getString(
-                R.string.notif_sahur_body,
-                cityName,
-                prayerTime
-            )
-            isFridaySpecial -> context.getString(
-                R.string.notif_friday_reminder_body,
-                cityName,
-                prayerTime
-            )
-            isPreReminder -> context.getString(
-                R.string.notif_reminder_body,
-                cityName,
-                prayerType.turkishName,
-                prayerTime
-            )
-            else -> context.getString(
-                R.string.notif_prayer_arrived_body,
-                cityName,
-                prayerType.turkishName,
-                prayerTime
-            )
+            isTest -> if (prayerTime.isNotBlank()) "Saat $prayerTime · Test" else "Test bildirimi"
+            isSahurAlarm -> context.getString(R.string.notif_sahur_body, prayerTime)
+            isFridaySpecial -> context.getString(R.string.notif_friday_reminder_body, prayerTime)
+            isPreReminder -> context.getString(R.string.notif_reminder_body, prayerTime)
+            else -> if (prayerTime.isNotBlank()) {
+                context.getString(R.string.notif_prayer_arrived_body, prayerTime)
+            } else {
+                "Namaz vakti girdi"
+            }
         }
 
         val body = if (suppressedForCall) {
-            "$baseBody\n${context.getString(R.string.notif_call_paused_suffix)}"
+            "$baseBody · ${context.getString(R.string.notif_call_paused_suffix)}"
         } else {
             baseBody
         }
@@ -258,10 +280,9 @@ object PrayerNotificationHelper {
             .setSmallIcon(R.drawable.ic_notification_gun)
             .setContentTitle(title)
             .setContentText(body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setPriority(
-                if (suppressedForCall) NotificationCompat.PRIORITY_LOW
+                if (suppressedForCall) NotificationCompat.PRIORITY_DEFAULT
                 else NotificationCompat.PRIORITY_HIGH
             )
             .setCategory(
@@ -273,7 +294,11 @@ object PrayerNotificationHelper {
             )
             .setAutoCancel(true)
             .setContentIntent(contentIntent)
-            .setDeleteIntent(stopPendingIntent)
+            .apply {
+                if (playbackStarted) {
+                    setDeleteIntent(stopPendingIntent)
+                }
+            }
 
         if (playbackStarted) {
             builder.addAction(
@@ -323,7 +348,9 @@ object PrayerNotificationHelper {
             AlertMode.SILENT -> {
                 channelId = CHANNEL_SILENT
                 channelName = "Sessiz Vakit Bildirimleri"
-                importance = NotificationManager.IMPORTANCE_LOW
+                // IMPORTANCE_DEFAULT with null sound & vibration=false keeps the visual card visible
+                // without ringing or disrupting a phone call (IMPORTANCE_LOW gets hidden on Xiaomi/MIUI).
+                importance = NotificationManager.IMPORTANCE_DEFAULT
                 vibrate = false
             }
             AlertMode.VIBRATE -> {

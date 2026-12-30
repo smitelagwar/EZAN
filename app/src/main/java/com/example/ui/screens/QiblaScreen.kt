@@ -223,8 +223,9 @@ fun QiblaScreen(
             val northColor = MaterialTheme.colorScheme.tertiary
 
             Canvas(modifier = Modifier.fillMaxSize()) {
-                val center = Offset(size.width / 2f, size.height / 2f)
                 val radius = size.minDimension / 2f - 10.dp.toPx()
+                if (radius <= 1f) return@Canvas
+                val center = Offset(size.width / 2f, size.height / 2f)
 
                 // Outer alignment glow
                 if (isAligned) {

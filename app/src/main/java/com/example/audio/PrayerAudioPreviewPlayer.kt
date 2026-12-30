@@ -7,6 +7,7 @@ import android.media.AudioManager
 import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import com.example.model.BuiltInSounds
 import com.example.model.SoundCategory
 import kotlinx.coroutines.CoroutineScope
@@ -17,6 +18,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
@@ -31,6 +33,7 @@ class PrayerAudioPreviewPlayer(private val context: Context) {
     private var mediaPlayer: MediaPlayer? = null
     private var focusRequest: AudioFocusRequest? = null
     private var autoStopJob: Job? = null
+    private var fadeInJob: Job? = null
     private var savedVolumeStreamType: Int? = null
     private var savedStreamVolumeIndex: Int? = null
     private var remainingBuiltInRepeats: Int = 0
@@ -50,7 +53,8 @@ class PrayerAudioPreviewPlayer(private val context: Context) {
     fun toggleBuiltInPreview(
         soundId: String,
         useAlarmStream: Boolean,
-        volumePercent: Int = 85
+        volumePercent: Int = 85,
+        fadeInDurationSeconds: Int = 0
     ) {
         if (_playingSoundId.value == soundId) {
             stop()
@@ -62,20 +66,26 @@ class PrayerAudioPreviewPlayer(private val context: Context) {
         val uri = Uri.parse("android.resource://${context.packageName}/${option.rawResId}")
         // Real human ezan previews play smoothly up to 24s; chimes play cleanly once (~3-5s)
         val isRealEzan = option.category == SoundCategory.EZAN
+        val effectiveMaxMs = maxOf(
+            if (isRealEzan) 24_000L else 8_000L,
+            if (fadeInDurationSeconds > 0) (fadeInDurationSeconds + 4) * 1_000L else 0L
+        )
         startPlayback(
             uri = uri,
             idKey = soundId,
             useAlarmStream = useAlarmStream,
             volumePercent = volumePercent,
             extraRepeats = 0,
-            maxDurationMs = if (isRealEzan) 24_000L else 8_000L
+            maxDurationMs = effectiveMaxMs,
+            fadeInDurationSeconds = fadeInDurationSeconds
         )
     }
 
     fun toggleCustomUriPreview(
         uriString: String,
         useAlarmStream: Boolean,
-        volumePercent: Int = 85
+        volumePercent: Int = 85,
+        fadeInDurationSeconds: Int = 0
     ) {
         if (_playingSoundId.value == uriString) {
             stop()
@@ -90,7 +100,8 @@ class PrayerAudioPreviewPlayer(private val context: Context) {
             useAlarmStream = useAlarmStream,
             volumePercent = volumePercent,
             extraRepeats = 0,
-            maxDurationMs = 30_000L
+            maxDurationMs = 30_000L,
+            fadeInDurationSeconds = fadeInDurationSeconds
         )
     }
 
@@ -100,7 +111,8 @@ class PrayerAudioPreviewPlayer(private val context: Context) {
         useAlarmStream: Boolean,
         volumePercent: Int,
         extraRepeats: Int,
-        maxDurationMs: Long
+        maxDurationMs: Long,
+        fadeInDurationSeconds: Int = 0
     ) {
         runCatching {
             val streamType = if (useAlarmStream) {
@@ -123,12 +135,18 @@ class PrayerAudioPreviewPlayer(private val context: Context) {
             }
 
             val fineGain = applyPreviewVolume(streamType, volumePercent.coerceIn(1, 100))
+            val fadeInDurationMs = fadeInDurationSeconds.coerceIn(0, 20) * 1_000L
+            val initialGain = if (fadeInDurationMs > 0L) {
+                EzanAudioFocusPlayer.computeFadeInGain(0L, fadeInDurationMs, fineGain)
+            } else {
+                fineGain
+            }
             remainingBuiltInRepeats = extraRepeats
 
             val player = MediaPlayer().apply {
                 setAudioAttributes(attrs)
                 setDataSource(context, uri)
-                setVolume(fineGain, fineGain)
+                setVolume(initialGain, initialGain)
                 setOnCompletionListener { mp ->
                     if (remainingBuiltInRepeats > 0) {
                         remainingBuiltInRepeats -= 1
@@ -149,6 +167,20 @@ class PrayerAudioPreviewPlayer(private val context: Context) {
             }
             mediaPlayer = player
             _playingSoundId.value = idKey
+
+            fadeInJob?.cancel()
+            if (fadeInDurationMs > 0L) {
+                val startedAt = SystemClock.elapsedRealtime()
+                fadeInJob = scope.launch {
+                    while (isActive && _playingSoundId.value == idKey && mediaPlayer === player) {
+                        val elapsed = SystemClock.elapsedRealtime() - startedAt
+                        val gain = EzanAudioFocusPlayer.computeFadeInGain(elapsed, fadeInDurationMs, fineGain)
+                        runCatching { player.setVolume(gain, gain) }
+                        if (elapsed >= fadeInDurationMs) break
+                        delay(80L)
+                    }
+                }
+            }
 
             autoStopJob?.cancel()
             autoStopJob = scope.launch {
@@ -229,6 +261,8 @@ class PrayerAudioPreviewPlayer(private val context: Context) {
     }
 
     fun stop() {
+        fadeInJob?.cancel()
+        fadeInJob = null
         autoStopJob?.cancel()
         autoStopJob = null
         remainingBuiltInRepeats = 0

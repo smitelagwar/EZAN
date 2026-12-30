@@ -102,18 +102,18 @@
     <string name="notif_channel_default_desc">Namaz vakitleri geldiğinde çalan sesli ve titreşimli bildirimler.</string>
     <string name="notif_channel_reminder_name">Vakit Öncesi Hatırlatmalar</string>
     <string name="notif_channel_reminder_desc">Namaz vaktine belirlenen dakika kala yapılan uyarılar.</string>
-    <string name="notif_prayer_arrived_title">%1$s Vakti Girdi</string>
-    <string name="notif_prayer_arrived_body">%1$s için %2$s vakti (%3$s). Huzurlu vakitler dileriz.</string>
-    <string name="notif_reminder_title">%1$s Vaktine %2$d Dakika Kaldı</string>
-    <string name="notif_reminder_body">%1$s · %2$s vakti saat %3$s itibarıyla girecek.</string>
-    <string name="notif_friday_reminder_title">Hayırlı Cumalar · Cuma Vaktine %1$d Dk</string>
-    <string name="notif_friday_reminder_body">%1$s · Cuma (Öğle) ezanı saat %2$s. Hazırlık için hatırlatma.</string>
+    <string name="notif_prayer_arrived_title">%1$s Vakti</string>
+    <string name="notif_prayer_arrived_body">Saat %1$s</string>
+    <string name="notif_reminder_title">%1$s %2$d dk kaldı</string>
+    <string name="notif_reminder_body">Saat %1$s</string>
+    <string name="notif_friday_reminder_title">Cumaya %1$d dk kaldı</string>
+    <string name="notif_friday_reminder_body">Cuma vakti %1$s</string>
     <string name="section_pre_reminder">Vakit Öncesi Uyarılar</string>
     <string name="section_friday_special">Cuma Namazı Özel Ayarları</string>
     <string name="compat_pause_during_call">Görüşmede Ezanı Durdur (AudioFocus)</string>
     <string name="compat_pause_during_call_desc">Telefon veya WhatsApp görüşmesi sırasında ezanı otomatik durdurur, görüşmeyi bölmez.</string>
     <string name="notif_stop_ezan_action">Sustur</string>
-    <string name="notif_call_paused_suffix">Görüşme sırasında ezan sesi otomatik durduruldu.</string>
+    <string name="notif_call_paused_suffix">Arama sırasında sessiz</string>
     <string name="widget_name">ezan vakti · saatler</string>
     <string name="widget_description">Tam genişlikli, yüksekliğe göre şekillenen canlı ezan vakti ve geri sayım ana ekran aracı.</string>
     <string name="widget_add_title">Ana Ekran Widget\'ı</string>
@@ -181,8 +181,8 @@
     <!-- Live Countdown Notification, Mute Today, Ramadan & Animations -->
     <string name="notif_channel_live_countdown_name">Canlı Geri Sayım</string>
     <string name="notif_channel_live_countdown_desc">Bildirim çubuğu ve kilit ekranında sıradaki vakte kalan süreyi sessizce gösterir.</string>
-    <string name="notif_sahur_title">Sahur Vakti · İmsaka %1$d Dk</string>
-    <string name="notif_sahur_body">%1$s · İmsak saat %2$s. Bereketli sahurlar dileriz.</string>
+    <string name="notif_sahur_title">Sahur · İmsaka %1$d dk</string>
+    <string name="notif_sahur_body">İmsak %1$s</string>
     <string name="mute_today_cd">Bugünlük sustur</string>
     <string name="unmute_today_cd">Bugünlük susturmayı kapat</string>
     <string name="silence_screen_button">Sustur</string>

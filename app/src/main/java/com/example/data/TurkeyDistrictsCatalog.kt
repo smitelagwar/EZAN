@@ -92,6 +92,147 @@ object TurkeyDistrictsCatalog {
         81 to listOf("Merkez", "Akçakoca", "Cumayeri", "Çilimli", "Gölyaka", "Gümüşova", "Kaynaşlı", "Yığılca")
     )
 
+    /**
+     * Exact set of Turkey's 30 metropolitan provinces (Büyükşehir).
+     * These provinces do NOT have a "Merkez" district and must NEVER display their own
+     * province name (e.g. "İstanbul", "Ankara", "İzmir") as a district row.
+     * The remaining 51 provinces ALWAYS have "Merkez" pinned at index 0.
+     */
+    val metropolitanPlateCodes: Set<Int> = setOf(
+        1, 6, 7, 9, 10, 16, 20, 21, 25, 26,
+        27, 31, 33, 34, 35, 38, 41, 42, 44, 45,
+        46, 47, 48, 52, 54, 55, 59, 61, 63, 65
+    )
+
+    fun isMetropolitanProvince(plateCode: Int): Boolean = plateCode in metropolitanPlateCodes
+
+    /**
+     * Returns true when a raw Diyanet/API district name represents the province itself
+     * (e.g. "YOZGAT" in Yozgat, "İSTANBUL" in İstanbul, "AFYON" in Afyonkarahisar, "İÇEL" in Mersin).
+     */
+    fun isProvinceCenterAlias(rawDistrictNorm: String, province: com.example.model.TurkishCity): Boolean {
+        val provNorm = TurkishSearchMatcher.normalize(province.province)
+        if (rawDistrictNorm == provNorm || rawDistrictNorm == "merkez" || rawDistrictNorm == "$provNorm merkez") {
+            return true
+        }
+        return when (province.plateCode) {
+            3 -> rawDistrictNorm == "afyon"
+            27 -> rawDistrictNorm == "antep"
+            33 -> rawDistrictNorm == "icel"
+            46 -> rawDistrictNorm == "maras"
+            63 -> rawDistrictNorm == "urfa"
+            else -> false
+        }
+    }
+
+    /**
+     * Normalizes a district display name for a given province:
+     * - Non-metropolitan province center alias (e.g. "Yozgat" in Yozgat) -> "Merkez"
+     * - Official district spelling match -> canonical spelling from the 973-district catalog
+     */
+    fun canonicalizeDistrictName(rawDistrict: String, province: com.example.model.TurkishCity): String? {
+        val norm = TurkishSearchMatcher.normalize(rawDistrict)
+            .removeSuffix(" ilcesi")
+            .removeSuffix(" belediyesi")
+            .trim()
+        if (norm.isBlank()) return null
+
+        if (isProvinceCenterAlias(norm, province)) {
+            return if (isMetropolitanProvince(province.plateCode)) null else "Merkez"
+        }
+
+        val officialList = districtsByPlate[province.plateCode].orEmpty()
+        officialList.firstOrNull { TurkishSearchMatcher.normalize(it) == norm }?.let { return it }
+        officialList.firstOrNull { official ->
+            districtAliases(official).any { alias -> alias == norm }
+        }?.let { return it }
+        return TurkeyCitiesData.formatTurkishTitleCase(rawDistrict)
+    }
+
+    /**
+     * Builds the canonical, deduplicated, properly Turkish-sorted district list for any of the 81 provinces:
+     * - Non-metropolitan provinces (51): "Merkez" is ALWAYS pinned at index 0 (never repeats the province name),
+     *   followed by all other official districts in Turkish alphabetical order.
+     * - Metropolitan provinces (30): province-named pseudo-entries from Diyanet (e.g. "İstanbul", "Ankara")
+     *   are NEVER shown in the list; their Diyanet ilceId is retained internally as the fallback ilceId
+     *   for inner districts that share the metropolitan prayer-time schedule.
+     */
+    fun normalizeDistrictsForProvince(
+        province: com.example.model.TurkishCity,
+        diyanetEntries: List<Pair<String, String>>, // Pair(ilceId, rawName)
+        sehirId: String?
+    ): List<com.example.model.DistrictOption> {
+        val isMetro = isMetropolitanProvince(province.plateCode)
+        val officialNames = districtsByPlate[province.plateCode] ?: listOf("Merkez")
+        val enrichedProvince = province.copy(diyanetSehirId = sehirId ?: province.diyanetSehirId)
+
+        var provinceCenterIlceId: String? = null
+        val diyanetByNorm = LinkedHashMap<String, String>()
+
+        for ((ilceId, rawName) in diyanetEntries) {
+            if (ilceId.isBlank()) continue
+            val norm = TurkishSearchMatcher.normalize(rawName)
+            if (norm.isBlank()) continue
+            if (isProvinceCenterAlias(norm, province)) {
+                if (provinceCenterIlceId == null) {
+                    provinceCenterIlceId = ilceId
+                }
+            } else {
+                diyanetByNorm.putIfAbsent(norm, ilceId)
+            }
+        }
+
+        val fallbackIlceId = provinceCenterIlceId ?: province.diyanetIlceId
+
+        val sortedNames = officialNames.sortedWith { a, b ->
+            val aMerkez = !isMetro && a.equals("Merkez", ignoreCase = true)
+            val bMerkez = !isMetro && b.equals("Merkez", ignoreCase = true)
+            when {
+                aMerkez && !bMerkez -> -1
+                !aMerkez && bMerkez -> 1
+                else -> TurkishSearchMatcher.turkishCollator.compare(a, b)
+            }
+        }
+
+        return sortedNames.map { officialName ->
+            val normOfficial = TurkishSearchMatcher.normalize(officialName)
+            val resolvedIlceId = when {
+                !isMetro && normOfficial == "merkez" -> fallbackIlceId
+                else -> {
+                    diyanetByNorm[normOfficial]
+                        ?: districtAliases(officialName).firstNotNullOfOrNull { alias -> diyanetByNorm[alias] }
+                        ?: diyanetByNorm.entries.firstOrNull { (k, _) ->
+                            k.length >= 4 && (k == normOfficial || k.replace(" ", "") == normOfficial.replace(" ", ""))
+                        }?.value
+                        ?: fallbackIlceId
+                }
+            }
+            com.example.model.DistrictOption(
+                ilceId = resolvedIlceId,
+                sehirId = sehirId ?: province.diyanetSehirId,
+                name = officialName,
+                province = enrichedProvince
+            )
+        }
+    }
+
+    private fun districtAliases(officialName: String): List<String> {
+        return when (TurkishSearchMatcher.normalize(officialName)) {
+            "eyupsultan" -> listOf("eyup", "eyup sultan")
+            "kahramankazan" -> listOf("kazan")
+            "19 mayis" -> listOf("ondokuzmayis", "ondokuz mayis", "19mayis")
+            "mustafakemalpasa" -> listOf("m.kemalpasa", "mustafa kemalpasa", "m kemalpasa")
+            "merkezefendi" -> listOf("merkez efendi")
+            "onikisubat" -> listOf("oniki subat")
+            "tillo" -> listOf("aydinlar")
+            "sultanhani" -> listOf("sultan hani")
+            "marmaraereglisi" -> listOf("marmara ereglisi")
+            "kizilcahamam" -> listOf("kizilca hamam")
+            "sereflikochisar" -> listOf("serefli kochisar")
+            else -> emptyList()
+        }
+    }
+
     data class OfflineDistrictMatch(
         val plateCode: Int,
         val provinceName: String,

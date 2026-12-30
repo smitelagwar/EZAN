@@ -340,7 +340,7 @@ private fun MonthlyTimetableView(
                     .testTag("imsakiye_days_list"),
                 contentPadding = PaddingValues(vertical = 4.dp)
             ) {
-                itemsIndexed(days, key = { _, d -> d.dateIso }) { index, day ->
+                itemsIndexed(days, key = { index, d -> "day_${index}_${d.dateIso}" }) { index, day ->
                     val isToday = day.dateIso == todayIso
                     val (dayNumber, weekdayShort, isFriday) = remember(day.dateIso) {
                         parseIsoDayMeta(day.dateIso)

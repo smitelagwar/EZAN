@@ -198,13 +198,15 @@ fun VakitHeroCard(
             Canvas(modifier = Modifier.matchParentSize()) {
                 val w = size.width
                 val h = size.height
+                if (w <= 1f || h <= 1f) return@Canvas
+                val glowRadius = (w * 0.56f).coerceAtLeast(1f)
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(accentGlow.copy(alpha = 0.14f), Color.Transparent),
                         center = Offset(w * 0.5f, h * 0.42f),
-                        radius = w * 0.56f
+                        radius = glowRadius
                     ),
-                    radius = w * 0.56f,
+                    radius = glowRadius,
                     center = Offset(w * 0.5f, h * 0.42f)
                 )
 

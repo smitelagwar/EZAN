@@ -220,6 +220,64 @@ abstract class VakitDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Safe upgrade path for devices previously running schema v1 or v2, ensuring all v4 tables
+         * and indexes exist without throwing an unhandled Room migration crash.
+         */
+        private fun ensureV4Schema(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `diyanet_provinces` (" +
+                    "`sehirId` TEXT NOT NULL, `name` TEXT NOT NULL, `normalizedName` TEXT NOT NULL, " +
+                    "PRIMARY KEY(`sehirId`))"
+            )
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `diyanet_districts` (" +
+                    "`ilceId` TEXT NOT NULL, `sehirId` TEXT NOT NULL, `name` TEXT NOT NULL, `normalizedName` TEXT NOT NULL, " +
+                    "PRIMARY KEY(`ilceId`))"
+            )
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `turkey_localities` (" +
+                    "`plateCode` INTEGER NOT NULL, `districtNorm` TEXT NOT NULL, `districtDisplayName` TEXT NOT NULL, " +
+                    "`name` TEXT NOT NULL, `normalizedName` TEXT NOT NULL, `kind` TEXT NOT NULL, " +
+                    "`latitude` REAL, `longitude` REAL, " +
+                    "PRIMARY KEY(`plateCode`, `districtNorm`, `normalizedName`, `kind`))"
+            )
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `cached_prayer_times` (" +
+                    "`cityId` TEXT NOT NULL, `dateIso` TEXT NOT NULL, `gregorianDisplay` TEXT NOT NULL, " +
+                    "`hijriDisplay` TEXT NOT NULL, `imsak` TEXT NOT NULL, `gunes` TEXT NOT NULL, " +
+                    "`ogle` TEXT NOT NULL, `ikindi` TEXT NOT NULL, `aksam` TEXT NOT NULL, `yatsi` TEXT NOT NULL, " +
+                    "`isOnlineSynced` INTEGER NOT NULL, `source` TEXT NOT NULL, `updatedAtMillis` INTEGER NOT NULL, " +
+                    "PRIMARY KEY(`cityId`, `dateIso`))"
+            )
+            val existingCols = mutableSetOf<String>()
+            db.query("PRAGMA table_info(`cached_prayer_times`)").use { cursor ->
+                val nameIdx = cursor.getColumnIndex("name")
+                while (cursor.moveToNext()) {
+                    if (nameIdx >= 0) existingCols.add(cursor.getString(nameIdx))
+                }
+            }
+            if ("source" !in existingCols) {
+                db.execSQL(
+                    "ALTER TABLE `cached_prayer_times` ADD COLUMN `source` TEXT NOT NULL DEFAULT 'diyanet_official'"
+                )
+            }
+            if ("updatedAtMillis" !in existingCols) {
+                db.execSQL(
+                    "ALTER TABLE `cached_prayer_times` ADD COLUMN `updatedAtMillis` INTEGER NOT NULL DEFAULT 0"
+                )
+            }
+            MIGRATION_3_4.migrate(db)
+        }
+
+        val MIGRATION_1_4 = object : Migration(1, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) = ensureV4Schema(db)
+        }
+
+        val MIGRATION_2_4 = object : Migration(2, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) = ensureV4Schema(db)
+        }
+
         @Volatile
         private var INSTANCE: VakitDatabase? = null
 
@@ -230,7 +288,7 @@ abstract class VakitDatabase : RoomDatabase() {
                     VakitDatabase::class.java,
                     DB_NAME
                 )
-                    .addMigrations(MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_4, MIGRATION_2_4, MIGRATION_3_4)
                     .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }

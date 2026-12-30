@@ -33,6 +33,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.alarm.EzanHealthChecker
+import com.example.alarm.EzanHealthStatus
 import com.example.alarm.LiveCountdownNotificationHelper
 import com.example.audio.EzanAudioFocusPlayer
 import com.example.model.AlertMode
@@ -100,6 +102,10 @@ fun SettingsScreen(
     onToggleElderlyReadingMode: (Boolean) -> Unit,
     onChangeEzanVolumePercent: (Int) -> Unit,
     onPreviewCurrentEzanVolume: () -> Unit,
+    onToggleFadeInEzan: (Boolean) -> Unit = {},
+    onSelectFadeInDurationSeconds: (Int) -> Unit = {},
+    onToggleFadeInImsakOnly: (Boolean) -> Unit = {},
+    onPreviewFadeInEzan: () -> Unit = {},
     onTogglePreReminder: (Boolean) -> Unit,
     onSelectPreReminderMinutesAll: (Int) -> Unit,
     onSelectPreReminderModeAll: (AlertMode) -> Unit = {},
@@ -196,6 +202,10 @@ fun SettingsScreen(
                         state = state,
                         onChangeEzanVolumePercent = onChangeEzanVolumePercent,
                         onPreviewCurrentEzanVolume = onPreviewCurrentEzanVolume,
+                        onToggleFadeInEzan = onToggleFadeInEzan,
+                        onSelectFadeInDurationSeconds = onSelectFadeInDurationSeconds,
+                        onToggleFadeInImsakOnly = onToggleFadeInImsakOnly,
+                        onPreviewFadeInEzan = onPreviewFadeInEzan,
                         onToggleBuiltInPreview = onToggleBuiltInPreview,
                         onApplyBuiltInToAll = onApplyBuiltInToAll,
                         onSetPrayerOnTimeMode = onSetPrayerOnTimeMode,
@@ -269,6 +279,10 @@ fun SettingsScreen(
                         onToggleSilenceEzanOnVolumeKey = onToggleSilenceEzanOnVolumeKey,
                         onReopenOnboardingWizard = onReopenOnboardingWizard,
                         onResetApp = onResetApp,
+                        onToggleMuteToday = onToggleMuteToday,
+                        onSync30Days = onSync30Days,
+                        onOpenSoundSettings = { activeSubPage = SettingsCategory.EZAN_SOUND },
+                        onSendTestNotification = onSendTestNotification,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -306,18 +320,18 @@ private fun SettingsHubContent(
         if (prefs.autoSilentEnabled) add("Sessiz")
     }.takeIf { it.isNotEmpty() }?.joinToString(" · ") ?: "Standart"
 
-    val readyCount = listOf(
-        state.hasNotificationPermission,
-        state.canScheduleExactAlarms,
-        state.canUseFullScreenIntent,
-        state.isIgnoringBatteryOptimizations,
-        true
-    ).count { it }
-    val allPermsReady = readyCount == 5
-    val batteryOrPermNeedsAttention = !state.isIgnoringBatteryOptimizations ||
-        !state.hasNotificationPermission ||
-        !state.canScheduleExactAlarms ||
-        (prefs.fullScreenSilenceEnabled && !state.canUseFullScreenIntent)
+    val healthReport = EzanHealthChecker.evaluate(state)
+    val healthReady = healthReport.status == EzanHealthStatus.READY
+    val healthBadgeText = when (healthReport.status) {
+        EzanHealthStatus.READY -> "Hazır"
+        EzanHealthStatus.ATTENTION -> "${healthReport.issueItems.size} uyarı"
+        EzanHealthStatus.CRITICAL -> "${healthReport.criticalCount} kritik"
+    }
+    val healthBadgeColor = when (healthReport.status) {
+        EzanHealthStatus.READY -> green
+        EzanHealthStatus.ATTENTION -> MaterialTheme.colorScheme.tertiary
+        EzanHealthStatus.CRITICAL -> MaterialTheme.colorScheme.error
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -404,9 +418,9 @@ private fun SettingsHubContent(
                     SettingsNavRow(
                         iconRes = SettingsCategory.BATTERY_DEVICE.iconRes,
                         title = stringResource(SettingsCategory.BATTERY_DEVICE.labelRes),
-                        trailingValue = if (allPermsReady) "Hazır" else "$readyCount / 5",
-                        trailingValueColor = if (allPermsReady) green else MaterialTheme.colorScheme.tertiary,
-                        showAttentionDot = batteryOrPermNeedsAttention,
+                        trailingValue = healthBadgeText,
+                        trailingValueColor = healthBadgeColor,
+                        showAttentionDot = !healthReady,
                         onClick = { onOpenSubPage(SettingsCategory.BATTERY_DEVICE) },
                         testTag = "settings_tab_${SettingsCategory.BATTERY_DEVICE.key}"
                     )

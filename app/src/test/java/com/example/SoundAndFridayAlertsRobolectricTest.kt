@@ -393,10 +393,10 @@ class SoundAndFridayAlertsRobolectricTest {
         composeTestRule.onNodeWithTag("settings_tab_ezan").performClick()
         composeTestRule.waitForIdle()
 
-        // All 3 category cards must be immediately visible
-        composeTestRule.onNodeWithTag("sound_cat_on_time").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("sound_cat_pre_reminder").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("sound_cat_friday").assertIsDisplayed()
+        // No 3-box category tab selector — everything is directly accessible in one scrollable page
+        composeTestRule.onNodeWithTag("sound_cat_on_time").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("sound_cat_pre_reminder").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("sound_cat_friday").assertDoesNotExist()
 
         // Toggle İmsak on-time OFF directly via its switch
         composeTestRule.onNodeWithTag("settings_sound_page")
@@ -412,12 +412,12 @@ class SoundAndFridayAlertsRobolectricTest {
         composeTestRule.waitForIdle()
         assertEquals(PrayerType.OGLE to PrayerAlertSheetTab.ON_TIME, configuredPrayer)
 
-        // Switch to "Öncesinde" category -> toggle ONLY İmsak pre-reminder ON
+        // Scroll straight to Ezan & Notification Sounds -> immediately visible without extra clicks
         composeTestRule.onNodeWithTag("settings_sound_page")
-            .performScrollToNode(hasTestTag("sound_cat_pre_reminder"))
-        composeTestRule.onNodeWithTag("sound_cat_pre_reminder").performClick()
-        composeTestRule.waitForIdle()
+            .performScrollToNode(hasTestTag("settings_sound_tab_ezan"))
+        composeTestRule.onNodeWithTag("settings_sound_tab_ezan").assertIsDisplayed()
 
+        // Scroll straight to Pre-Reminder per-prayer list -> toggle ONLY İmsak pre-reminder ON
         composeTestRule.onNodeWithTag("settings_sound_page")
             .performScrollToNode(hasTestTag("pre_switch_imsak"))
         composeTestRule.onNodeWithTag("pre_switch_imsak").performClick()
@@ -426,12 +426,7 @@ class SoundAndFridayAlertsRobolectricTest {
         assertEquals(15, prefs.alertConfigs[PrayerType.IMSAK]?.preReminderMinutes)
         assertEquals(0, prefs.alertConfigs[PrayerType.OGLE]?.preReminderMinutes)
 
-        // Switch to "Cuma" category -> enable Cuma mode, pick 5 dk, confirm mute Öğle is ON
-        composeTestRule.onNodeWithTag("settings_sound_page")
-            .performScrollToNode(hasTestTag("sound_cat_friday"))
-        composeTestRule.onNodeWithTag("sound_cat_friday").performClick()
-        composeTestRule.waitForIdle()
-
+        // Scroll straight to standalone Cuma toggle card -> enable Cuma mode, pick 5 dk, confirm mute Öğle is ON
         composeTestRule.onNodeWithTag("settings_sound_page")
             .performScrollToNode(hasTestTag("friday_reminder_switch"))
         composeTestRule.onNodeWithTag("friday_reminder_switch").performClick()

@@ -201,7 +201,11 @@ internal fun SettingsLocationAppearancePage(
                     SettingsSwitchRow(
                         iconRes = R.drawable.ic_vakit_text_size,
                         title = "Büyük Yazı",
-                        subtitle = if (elderlyOn) "Yüksek kontrast ve geniş harfler" else "Standart okuma boyutu",
+                        subtitle = if (elderlyOn) {
+                            "Sadeleştirilmiş ana ekran, büyük harfler ve geniş tuşlar"
+                        } else {
+                            "Standart görünüm ve yazı boyutu"
+                        },
                         subtitleAccent = elderlyOn,
                         checked = elderlyOn,
                         onCheckedChange = onToggleElderlyReadingMode,

@@ -340,6 +340,7 @@ private fun SilencePulseEmblem(
         contentAlignment = Alignment.Center
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
+            if (size.minDimension <= 1f) return@Canvas
             val maxRadius = size.minDimension * 0.49f
             val baseRadius = size.minDimension * 0.28f
 

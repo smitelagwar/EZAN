@@ -567,7 +567,7 @@ class ExampleRobolectricTest {
             targetEpochMillis = System.currentTimeMillis() + 4_350_000L
         )
         assertEquals(
-            "Akşama 1 sa 12 dk · 17:42",
+            "Akşama 1 sa 12 dk",
             com.example.alarm.LiveCountdownNotificationHelper.formatLiveTitle(
                 countdown = standardCountdown,
                 fastingCountdown = null,
@@ -589,7 +589,7 @@ class ExampleRobolectricTest {
             targetEpochMillis = System.currentTimeMillis() + 7_500_000L
         )
         assertEquals(
-            "İftara 2 sa 5 dk · 19:18",
+            "İftara 2 sa 5 dk",
             com.example.alarm.LiveCountdownNotificationHelper.formatLiveTitle(
                 countdown = standardCountdown,
                 fastingCountdown = iftarCountdown,
@@ -598,11 +598,11 @@ class ExampleRobolectricTest {
         )
 
         assertEquals(
-            "İstanbul",
+            "",
             com.example.alarm.LiveCountdownNotificationHelper.formatLiveSubtitle("İstanbul", isMutedToday = false)
         )
         assertEquals(
-            "İstanbul · Bugünlük sessizde",
+            "Bugünlük sessizde",
             com.example.alarm.LiveCountdownNotificationHelper.formatLiveSubtitle("İstanbul", isMutedToday = true)
         )
     }

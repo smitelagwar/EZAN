@@ -223,7 +223,7 @@ object PrayerAlarmScheduler {
     ): String {
         val alertSig = PrayerType.entries.joinToString(";") { t ->
             val c = prefs.alertConfigs[t]
-            "${t.key}:${c?.alertMode?.key}:${c?.soundId}:${c?.preReminderMinutes}:${c?.preReminderMode?.key}:${c?.preReminderSoundId}"
+            "${t.key}:${c?.alertMode?.key}:${c?.soundId}:${c?.customRingtoneUri.orEmpty()}:${c?.preReminderMinutes}:${c?.preReminderMode?.key}:${c?.preReminderSoundId}"
         }
         return listOf(
             prefs.selectedCityId,
@@ -244,6 +244,7 @@ object PrayerAlarmScheduler {
             prefs.mutedUntilDateIso.orEmpty(),
             prefs.sahurAlarmEnabled,
             prefs.sahurAlarmMinutesBeforeImsak,
+            prefs.sahurAlarmSoundId,
             canExact,
             today.dateIso,
             today.imsak,
@@ -254,7 +255,11 @@ object PrayerAlarmScheduler {
             today.yatsi,
             tomorrow.dateIso,
             tomorrow.imsak,
+            tomorrow.gunes,
             tomorrow.ogle,
+            tomorrow.ikindi,
+            tomorrow.aksam,
+            tomorrow.yatsi,
             alertSig
         ).joinToString("|")
     }
@@ -369,25 +374,31 @@ object PrayerAlarmScheduler {
             cancelAutoSilentAlarm(context, alarmManager, reqCode)
             if (!prefs.autoSilentEnabled) continue
 
-            // If user has ezan sound active for this prayer, delay silencing by 15s so the chime finishes playing first
+            // If user has ezan sound active for this prayer, delay silencing by 15s so chimes finish first
             val alertMode = prefs.alertConfigs[type]?.alertMode ?: AlertMode.SOUND
             val soundDelayMs = if (alertMode == AlertMode.SOUND) 15_000L else 0L
 
-            val todayTrigger = triggerMillisFor(nowCal, today.timeFor(type)) + soundDelayMs
-            val isToday = todayTrigger > nowMillis + 5_000L
-            val targetCal = if (isToday) nowCal else tomorrowCal
-            val triggerAt = if (isToday) {
-                todayTrigger
+            val avoidFridayForDailySilent = type == PrayerType.OGLE && prefs.fridayAutoSilentEnabled
+            val triggerAt = if (avoidFridayForDailySilent) {
+                // Skip Friday (handled by REQUEST_CODE_FRIDAY_SILENT) and arm the next non-Friday Öğle right away
+                resolveNextTriggerAvoidingFriday(
+                    city = city,
+                    type = type,
+                    today = today,
+                    tomorrow = tomorrow,
+                    nowCal = nowCal,
+                    nowMillis = nowMillis,
+                    temkinOffsetMinutes = prefs.temkinOffsetMinutes,
+                    deltaMillis = soundDelayMs,
+                    skipToday = false
+                ).first
             } else {
-                triggerMillisFor(tomorrowCal, tomorrow.timeFor(type)) + soundDelayMs
-            }
-
-            // If Friday special auto-silent is enabled, let REQUEST_CODE_FRIDAY_SILENT handle Friday Öğle with Friday duration
-            if (type == PrayerType.OGLE &&
-                prefs.fridayAutoSilentEnabled &&
-                targetCal.get(Calendar.DAY_OF_WEEK) == Calendar.FRIDAY
-            ) {
-                continue
+                val todayTrigger = triggerMillisFor(nowCal, today.timeFor(type)) + soundDelayMs
+                if (todayTrigger > nowMillis + 5_000L) {
+                    todayTrigger
+                } else {
+                    triggerMillisFor(tomorrowCal, tomorrow.timeFor(type)) + soundDelayMs
+                }
             }
 
             scheduleAutoSilentSingle(

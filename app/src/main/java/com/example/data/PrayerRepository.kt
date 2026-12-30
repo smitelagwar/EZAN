@@ -178,26 +178,13 @@ class PrayerRepository(
                 emptyList()
             }
 
-            if (diyanetEntities.isNotEmpty()) {
-                return@withContext diyanetEntities.map { entity ->
-                    DistrictOption(
-                        ilceId = entity.ilceId,
-                        sehirId = resolvedSehirId,
-                        name = entity.name,
-                        province = province.copy(diyanetSehirId = resolvedSehirId)
-                    )
-                }
-            }
-
-            // Complete offline 973-district catalog fallback
-            TurkeyCitiesData.offlineFallbackDistrictsFor(province).map { districtName ->
-                DistrictOption(
-                    ilceId = province.diyanetIlceId,
-                    sehirId = resolvedSehirId ?: province.diyanetSehirId,
-                    name = districtName,
-                    province = province.copy(diyanetSehirId = resolvedSehirId ?: province.diyanetSehirId)
-                )
-            }
+            val effectiveSehirId = resolvedSehirId ?: province.diyanetSehirId
+            val diyanetPairs = diyanetEntities.map { it.ilceId to it.name }
+            TurkeyDistrictsCatalog.normalizeDistrictsForProvince(
+                province = province,
+                diyanetEntries = diyanetPairs,
+                sehirId = effectiveSehirId
+            )
         }
 
     /**

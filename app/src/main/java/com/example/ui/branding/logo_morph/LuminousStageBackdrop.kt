@@ -145,6 +145,7 @@ fun LuminousStageBackdrop(
     ) {
         val w = size.width
         val h = size.height
+        if (w <= 1f || h <= 1f) return@Canvas
         val minDim = minOf(w, h)
         val focal = Offset(w * 0.5f, h * focalCenterYFraction)
 
@@ -181,7 +182,7 @@ fun LuminousStageBackdrop(
         )
 
         // 3. Outer breathing emerald sanctuary bloom
-        val outerRadius = minDim * (0.72f + 0.06f * breathPhase)
+        val outerRadius = (minDim * (0.72f + 0.06f * breathPhase)).coerceAtLeast(1f)
         val driftOffset = Offset(
             x = focal.x + cos(orbitAngle * PI / 180.0).toFloat() * 10.dp.toPx(),
             y = focal.y + sin(orbitAngle * PI / 180.0).toFloat() * 8.dp.toPx()
@@ -201,7 +202,7 @@ fun LuminousStageBackdrop(
         )
 
         // 4. Inner warm golden-sand backlight halo directly behind the emblem
-        val innerRadius = minDim * (0.42f + 0.045f * breathPhase)
+        val innerRadius = (minDim * (0.42f + 0.045f * breathPhase)).coerceAtLeast(1f)
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
@@ -272,7 +273,7 @@ fun LuminousStageBackdrop(
             val baseColor = if (mote.isWarmGold) warmGoldLight else Color(0xFFD7FFF3)
 
             if (mote.hasSoftHalo) {
-                val haloR = r * 4.8f
+                val haloR = (r * 4.8f).coerceAtLeast(1f)
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
@@ -309,7 +310,7 @@ fun LuminousStageBackdrop(
         }
 
         // 7. Soft subtle bottom warm rim reflection behind the primary button
-        val bottomGlowRadius = minDim * 0.55f
+        val bottomGlowRadius = (minDim * 0.55f).coerceAtLeast(1f)
         val bottomCenter = Offset(w * 0.5f, h * 0.96f)
         drawCircle(
             brush = Brush.radialGradient(

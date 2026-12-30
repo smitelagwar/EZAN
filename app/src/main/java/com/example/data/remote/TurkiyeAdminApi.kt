@@ -24,7 +24,7 @@ data class TurkiyeProvinceDetailResponse(
 data class TurkiyeProvinceDetailDto(
     @Json(name = "id") val id: Int = 0,
     @Json(name = "name") val name: String = "",
-    @Json(name = "districts") val districts: List<TurkiyeDistrictItemDto> = emptyList()
+    @Json(name = "districts") val districts: List<TurkiyeDistrictItemDto>? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -36,7 +36,7 @@ data class TurkiyeDistrictItemDto(
 @JsonClass(generateAdapter = true)
 data class TurkiyeSettlementListResponse(
     @Json(name = "status") val status: String? = null,
-    @Json(name = "data") val data: List<TurkiyeSettlementItemDto> = emptyList()
+    @Json(name = "data") val data: List<TurkiyeSettlementItemDto>? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -118,7 +118,7 @@ interface TurkiyeAdminApi {
 
 @JsonClass(generateAdapter = true)
 data class PhotonResponseDto(
-    @Json(name = "features") val features: List<PhotonFeatureDto> = emptyList()
+    @Json(name = "features") val features: List<PhotonFeatureDto>? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -129,7 +129,7 @@ data class PhotonFeatureDto(
 
 @JsonClass(generateAdapter = true)
 data class PhotonGeometryDto(
-    @Json(name = "coordinates") val coordinates: List<Double> = emptyList() // [lon, lat]
+    @Json(name = "coordinates") val coordinates: List<Double>? = null // [lon, lat]
 )
 
 @JsonClass(generateAdapter = true)
@@ -190,7 +190,7 @@ interface PhotonSearchApi {
 
 @JsonClass(generateAdapter = true)
 data class OverpassResponseDto(
-    @Json(name = "elements") val elements: List<OverpassElementDto> = emptyList()
+    @Json(name = "elements") val elements: List<OverpassElementDto>? = null
 )
 
 @JsonClass(generateAdapter = true)

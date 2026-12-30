@@ -7,11 +7,13 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.SystemClock
+import android.view.View
+import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.example.MainActivity
 import com.example.R
-import com.example.data.TurkeyCitiesData
 import com.example.domain.DiyanetPrayerCalculator
 import com.example.model.DailyPrayerTimes
 import com.example.model.FastingCountdown
@@ -22,9 +24,9 @@ import java.util.Calendar
 /**
  * Battery-free, Google Play compliant Live Countdown Notification for the status bar & lock screen.
  *
- * Uses Android's native chronometer countdown (API 24+: setUsesChronometer + setChronometerCountDown)
- * so SystemUI ticks down every second natively with zero foreground service and zero CPU wakeups.
- * Automatically updates on every prayer boundary via a single lightweight AlarmManager trigger.
+ * Uses a clean DecoratedCustomViewStyle RemoteViews containing a large, tabular Android Chronometer
+ * (API 24+: setChronometerCountDown) so SystemUI ticks down every second natively with zero
+ * foreground service, zero CPU wakeups, zero location clutter, and large legible typography.
  */
 object LiveCountdownNotificationHelper {
 
@@ -33,6 +35,16 @@ object LiveCountdownNotificationHelper {
     private const val REQUEST_CODE_LIVE_REFRESH = 3601
     private const val REQUEST_CODE_OPEN_APP = 3602
     const val ACTION_REFRESH_LIVE_COUNTDOWN = "com.example.alarm.ACTION_REFRESH_LIVE_COUNTDOWN"
+
+    fun formatLiveTargetLabel(
+        countdown: NextPrayerCountdown,
+        fastingCountdown: FastingCountdown?,
+        isFastingModeActive: Boolean
+    ): String = if (isFastingModeActive && fastingCountdown != null) {
+        fastingCountdown.targetDative
+    } else {
+        countdown.nextPrayer.turkishDative
+    }
 
     fun formatLiveTitle(
         countdown: NextPrayerCountdown,
@@ -44,23 +56,32 @@ object LiveCountdownNotificationHelper {
                 fastingCountdown.remainingHours,
                 fastingCountdown.remainingMinutes
             )
-            "${fastingCountdown.targetDative} $shortRem · ${fastingCountdown.targetTime}"
+            "${fastingCountdown.targetDative} $shortRem"
         } else {
             val shortRem = DiyanetPrayerCalculator.formatTurkishShortRemaining(
                 countdown.remainingHours,
                 countdown.remainingMinutes
             )
-            "${countdown.nextPrayer.turkishDative} $shortRem · ${countdown.nextPrayerTime}"
+            "${countdown.nextPrayer.turkishDative} $shortRem"
         }
     }
 
     fun formatLiveSubtitle(
-        cityDisplayName: String,
+        cityDisplayName: String = "",
         isMutedToday: Boolean
     ): String = if (isMutedToday) {
-        "$cityDisplayName · Bugünlük sessizde"
+        "Bugünlük sessizde"
     } else {
-        cityDisplayName
+        ""
+    }
+
+    fun computeChronometerBaseElapsed(
+        targetEpochMillis: Long,
+        nowWallMillis: Long = System.currentTimeMillis(),
+        nowElapsedRealtime: Long = SystemClock.elapsedRealtime()
+    ): Long {
+        val remainingMs = (targetEpochMillis - nowWallMillis).coerceAtLeast(1_000L)
+        return nowElapsedRealtime + remainingMs
     }
 
     fun syncNotification(
@@ -75,7 +96,6 @@ object LiveCountdownNotificationHelper {
             return false
         }
 
-        val city = prefs.resolveSelectedCity(TurkeyCitiesData.findById(prefs.selectedCityId))
         val countdown = DiyanetPrayerCalculator.computeCountdown(today, tomorrow, now)
         val isRamadan = DiyanetPrayerCalculator.isRamadanDate(now, today.hijriDisplay)
         val isFastingActive = prefs.isFastingViewActive(isRamadan)
@@ -86,13 +106,15 @@ object LiveCountdownNotificationHelper {
         }
         val isMutedToday = prefs.isMutedToday(today.dateIso)
 
+        val targetLabel = formatLiveTargetLabel(countdown, fastingCountdown, isFastingActive)
         val title = formatLiveTitle(countdown, fastingCountdown, isFastingActive)
-        val subtitle = formatLiveSubtitle(city.displayName, isMutedToday)
+        val subtitle = formatLiveSubtitle(isMutedToday = isMutedToday)
         val targetEpochMillis = if (isFastingActive && fastingCountdown != null) {
             fastingCountdown.targetEpochMillis
         } else {
             countdown.targetEpochMillis
         }.coerceAtLeast(System.currentTimeMillis() + 5_000L)
+        val chronometerBase = computeChronometerBaseElapsed(targetEpochMillis)
 
         ensureChannel(context)
 
@@ -106,17 +128,34 @@ object LiveCountdownNotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val remoteViews = RemoteViews(context.packageName, R.layout.notification_live_countdown).apply {
+            setTextViewText(R.id.live_target_label, targetLabel)
+            setChronometer(R.id.live_countdown_chronometer, chronometerBase, null, true)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                setChronometerCountDown(R.id.live_countdown_chronometer, true)
+            }
+            setViewVisibility(
+                R.id.live_muted_badge,
+                if (isMutedToday) View.VISIBLE else View.GONE
+            )
+        }
+
         val notification = NotificationCompat.Builder(context, CHANNEL_LIVE_COUNTDOWN)
             .setSmallIcon(R.drawable.ic_notification_gun)
             .setContentTitle(title)
-            .setContentText(subtitle)
+            .apply {
+                if (subtitle.isNotBlank()) {
+                    setContentText(subtitle)
+                }
+            }
+            .setStyle(NotificationCompat.DecoratedCustomViewStyle())
+            .setCustomContentView(remoteViews)
+            .setCustomBigContentView(remoteViews)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
-            .setShowWhen(true)
-            .setUsesChronometer(true)
-            .setChronometerCountDown(true)
-            .setWhen(targetEpochMillis)
+            .setShowWhen(false)
+            .setUsesChronometer(false)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_STATUS)
@@ -129,9 +168,9 @@ object LiveCountdownNotificationHelper {
         }.getOrDefault(false)
 
         if (posted) {
-            // Refresh at exact prayer boundary (or every 15 min so the static title text stays fresh alongside SystemUI chronometer)
+            // Refresh right at the prayer boundary (and every 15 min so fallback text stays fresh)
             val nowMs = System.currentTimeMillis()
-            val boundaryMs = (countdown.targetEpochMillis + 2_000L).coerceAtLeast(nowMs + 60_000L)
+            val boundaryMs = (targetEpochMillis + 2_000L).coerceAtLeast(nowMs + 60_000L)
             val fifteenMinMs = nowMs + 15 * 60_000L
             val nextRefreshAt = minOf(boundaryMs, fifteenMinMs)
             scheduleNextRefresh(context, nextRefreshAt)

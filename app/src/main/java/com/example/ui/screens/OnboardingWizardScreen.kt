@@ -1,9 +1,9 @@
 package com.example.ui.screens
 
+import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
@@ -49,7 +49,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -60,7 +59,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -80,12 +79,8 @@ import com.example.ui.branding.logo_morph.LuminousStageBackdrop
 import com.example.ui.branding.logo_morph.OfficialMinaretDomeMark
 import com.example.ui.branding.logo_morph.WelcomeLogoMorphLoop
 import com.example.ui.branding.logo_morph.computeResponsiveLogoSize
-import com.example.ui.branding.logo_morph.isSystemReduceMotionEnabled
 import com.example.ui.components.VakitBrandColors
-import com.example.ui.theme.LocalAnimationLevel
 import com.example.ui.theme.PlusJakartaSansFontFamily
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.launch
 
 private val WizardQuintOut = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 
@@ -148,23 +143,34 @@ fun OnboardingWizardScreen(
         } else {
             VakitBrandColors.ObsidianDeep
         },
-        animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
         label = "oobe_stage_bg"
     )
 
-    BackHandler(enabled = !isExitingToFinale && (currentStep != OnboardingStep.WELCOME || isReplayMode)) {
+    fun handleBackAction() {
+        if (isExitingToFinale) return
         when {
-            currentStep == OnboardingStep.LOCATION && !state.onboardingLocationConfirmed && state.pickerDistrict != null -> {
+            currentStep == OnboardingStep.LOCATION && state.placeSearchQuery.isNotBlank() -> {
+                onSearchQueryChange("")
+            }
+            currentStep == OnboardingStep.LOCATION && state.onboardingLocationConfirmed -> {
+                onResetSelectedLocation()
+            }
+            currentStep == OnboardingStep.LOCATION && state.pickerDistrict != null -> {
                 onBackToDistricts()
             }
-            currentStep == OnboardingStep.LOCATION && !state.onboardingLocationConfirmed && state.pickerProvince != null -> {
+            currentStep == OnboardingStep.LOCATION && state.pickerProvince != null -> {
                 onBackToProvinces()
             }
             currentStep.previous() != null -> {
-                currentStep = currentStep.previous()!!
+                currentStep.previous()?.let { currentStep = it }
             }
             isReplayMode -> onDismissReplay()
         }
+    }
+
+    BackHandler(enabled = !isExitingToFinale && (currentStep != OnboardingStep.WELCOME || isReplayMode)) {
+        handleBackAction()
     }
 
     Box(
@@ -172,7 +178,8 @@ fun OnboardingWizardScreen(
             .fillMaxSize()
             .background(stageBackground)
             .drawBehind {
-                if (currentStep != OnboardingStep.WELCOME) {
+                if (currentStep != OnboardingStep.WELCOME && size.width > 1f && size.height > 1f) {
+                    val auraRadius = (size.maxDimension * 0.58f).coerceAtLeast(1f)
                     drawCircle(
                         brush = Brush.radialGradient(
                             colors = listOf(
@@ -180,9 +187,9 @@ fun OnboardingWizardScreen(
                                 Color.Transparent
                             ),
                             center = Offset(size.width * 0.5f, size.height * 0.12f),
-                            radius = size.maxDimension * 0.58f
+                            radius = auraRadius
                         ),
-                        radius = size.maxDimension * 0.58f,
+                        radius = auraRadius,
                         center = Offset(size.width * 0.5f, size.height * 0.12f)
                     )
                 }
@@ -210,20 +217,7 @@ fun OnboardingWizardScreen(
             OnboardingTopStepperBar(
                 currentStep = currentStep,
                 isReplayMode = isReplayMode,
-                onBack = {
-                    if (isExitingToFinale) return@OnboardingTopStepperBar
-                    when {
-                        currentStep == OnboardingStep.LOCATION && !state.onboardingLocationConfirmed && state.pickerDistrict != null -> {
-                            onBackToDistricts()
-                        }
-                        currentStep == OnboardingStep.LOCATION && !state.onboardingLocationConfirmed && state.pickerProvince != null -> {
-                            onBackToProvinces()
-                        }
-                        currentStep.previous() != null -> {
-                            currentStep = currentStep.previous()!!
-                        }
-                    }
-                },
+                onBack = { handleBackAction() },
                 onDismissReplay = onDismissReplay
             )
 
@@ -232,18 +226,18 @@ fun OnboardingWizardScreen(
                 transitionSpec = {
                     val forward = targetState.stepIndex >= initialState.stepIndex
                     val slideIn = slideInHorizontally(
-                        animationSpec = tween(360, easing = WizardQuintOut)
-                    ) { width -> if (forward) (width * 0.30f).toInt() else -(width * 0.30f).toInt() }
+                        animationSpec = tween(250, easing = WizardQuintOut)
+                    ) { width -> if (forward) (width * 0.22f).toInt() else -(width * 0.22f).toInt() }
                     val slideOut = slideOutHorizontally(
-                        animationSpec = tween(250, easing = FastOutSlowInEasing)
-                    ) { width -> if (forward) -(width * 0.20f).toInt() else (width * 0.20f).toInt() }
+                        animationSpec = tween(170, easing = FastOutSlowInEasing)
+                    ) { width -> if (forward) -(width * 0.14f).toInt() else (width * 0.14f).toInt() }
                     (slideIn + scaleIn(
-                        initialScale = 0.965f,
-                        animationSpec = tween(360, easing = WizardQuintOut)
-                    ) + fadeIn(tween(300))) togetherWith (slideOut + scaleOut(
-                        targetScale = 0.975f,
-                        animationSpec = tween(240, easing = FastOutSlowInEasing)
-                    ) + fadeOut(tween(200)))
+                        initialScale = 0.975f,
+                        animationSpec = tween(240, easing = WizardQuintOut)
+                    ) + fadeIn(tween(210))) togetherWith (slideOut + scaleOut(
+                        targetScale = 0.96f,
+                        animationSpec = tween(160, easing = FastOutSlowInEasing)
+                    ) + fadeOut(tween(140)))
                 },
                 modifier = Modifier
                     .fillMaxWidth()
@@ -428,38 +422,8 @@ private fun OnboardingTopStepperBar(
 private fun WelcomeStepContent(
     onStart: () -> Unit
 ) {
-    val context = LocalContext.current
-    val animLevel = LocalAnimationLevel.current
-    val scope = rememberCoroutineScope()
     val stageTheme = LogoStageTheme.BrandEmerald
-
-    val systemReduceMotion = remember(context) { isSystemReduceMotionEnabled(context) }
-    val skipExitAnim = systemReduceMotion || !animLevel.allowsMotion
-
-    var isExiting by remember { mutableStateOf(false) }
-    val exitLogoScale = remember { Animatable(1f) }
-    val exitLogoAlpha = remember { Animatable(1f) }
-
-    fun triggerStart() {
-        if (isExiting) return
-        isExiting = true
-        if (skipExitAnim) {
-            onStart()
-            return
-        }
-        scope.launch {
-            // Section 5.1: Smooth non-abrupt exit (scale 1.0 -> 0.85, opacity 1 -> 0, 250ms)
-            coroutineScope {
-                launch {
-                    exitLogoScale.animateTo(0.85f, tween(250, easing = FastOutSlowInEasing))
-                }
-                launch {
-                    exitLogoAlpha.animateTo(0f, tween(250, easing = FastOutSlowInEasing))
-                }
-            }
-            onStart()
-        }
-    }
+    var hasTriggeredStart by remember { mutableStateOf(false) }
 
     BoxWithConstraints(
         modifier = Modifier
@@ -482,23 +446,14 @@ private fun WelcomeStepContent(
                     .weight(0.58f),
                 contentAlignment = Alignment.Center
             ) {
-                Box(
-                    modifier = Modifier.graphicsLayer {
-                        scaleX = exitLogoScale.value
-                        scaleY = exitLogoScale.value
-                        alpha = exitLogoAlpha.value
-                    },
-                    contentAlignment = Alignment.Center
-                ) {
-                    WelcomeLogoMorphLoop(
-                        logoSize = logoSize,
-                        iconFillColor = stageTheme.iconFill,
-                        isHighResDisplay = isHighRes
-                    )
-                }
+                WelcomeLogoMorphLoop(
+                    logoSize = logoSize,
+                    iconFillColor = stageTheme.iconFill,
+                    isHighResDisplay = isHighRes
+                )
             }
 
-            // Lower 42%: Brand Title, Subtitle & Immediately Active Primary CTA
+            // Lower 42%: Brand Title, Subtitle & Immediately Active Primary CTA (0ms tap response)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -539,13 +494,18 @@ private fun WelcomeStepContent(
                     )
                 }
 
-                // Always active from frame 0 — never forces user to wait for loop completion
+                // Instant 0ms navigation on click; AnimatedContent smoothly transitions out Welcome stage
                 OnboardingPrimaryButton(
                     label = stringResource(R.string.oobe_start_button),
                     accentColor = stageTheme.primaryButtonContainer,
                     contentColor = stageTheme.primaryButtonContent,
-                    enabled = !isExiting,
-                    onClick = { triggerStart() },
+                    enabled = !hasTriggeredStart,
+                    onClick = {
+                        if (!hasTriggeredStart) {
+                            hasTriggeredStart = true
+                            onStart()
+                        }
+                    },
                     testTag = "oobe_start_btn"
                 )
             }
@@ -562,19 +522,23 @@ internal fun OnboardingPrimaryButton(
     contentColor: Color = VakitBrandColors.ObsidianDeep,
     enabled: Boolean = true
 ) {
+    val view = LocalView.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (isPressed && enabled) 0.965f else 1f,
+        targetValue = if (isPressed && enabled) 0.97f else 1f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMedium
+            stiffness = Spring.StiffnessHigh
         ),
         label = "primary_btn_scale"
     )
 
     Button(
-        onClick = onClick,
+        onClick = {
+            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            onClick()
+        },
         enabled = enabled,
         interactionSource = interactionSource,
         shape = RoundedCornerShape(18.dp),

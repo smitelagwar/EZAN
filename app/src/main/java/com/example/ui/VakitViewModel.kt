@@ -4,6 +4,7 @@ import android.app.Application
 import android.media.RingtoneManager
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -47,6 +48,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
@@ -97,6 +99,9 @@ data class VakitUiState(
     val pickerDistrict: DistrictOption? = null,
     val pickerLocalities: List<LocalityOption> = emptyList(),
     val isLoadingLocalities: Boolean = false,
+    val pickerMapLat: Double? = null,
+    val pickerMapLon: Double? = null,
+    val isResolvingMapCoords: Boolean = false,
     val placeSearchQuery: String = "",
     val placeSearchResults: List<PlaceSearchResult> = emptyList(),
     val isSearchingPlaces: Boolean = false,
@@ -107,6 +112,8 @@ data class VakitUiState(
     val canUseFullScreenIntent: Boolean = true,
     val hasDndPolicyAccess: Boolean = false,
     val isIgnoringBatteryOptimizations: Boolean = true,
+    val deviceRingerMode: Int = android.media.AudioManager.RINGER_MODE_NORMAL,
+    val isDeviceDndActive: Boolean = false,
     val oemBatteryProfile: OemBatteryProfile = BatteryHealthHelper.detectCurrentOemProfile(),
     val autoSilentRuntime: AutoSilentRuntimeState = AutoSilentRuntimeState(),
     val isReplayingOnboarding: Boolean = false,
@@ -139,6 +146,9 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
     private var lastAutoSyncedCacheKey: String? = null
     private var lastWidgetFingerprint: String? = null
     private var liveSearchJob: Job? = null
+    private var loadDistrictsJob: Job? = null
+    private var loadLocalitiesJob: Job? = null
+    private var saveLocationJob: Job? = null
     private var annualSyncJob: Job? = null
     private var countdownTickerJob: Job? = null
 
@@ -243,6 +253,11 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
                 }
+                .catch { t ->
+                    if (t is CancellationException) throw t
+                    Log.e("VakitViewModel", "Timetable observation failed", t)
+                    _uiState.update { it.copy(isPreferencesLoaded = true) }
+                }
                 .collect { data ->
                     val now = DiyanetPrayerCalculator.nowInTurkey()
                     val tomorrowCal = (now.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 1) }
@@ -299,26 +314,34 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
 
-                    PrayerAlarmScheduler.scheduleUpcomingAlarms(
-                        context = app,
-                        prefs = data.prefs,
-                        today = todayTimes,
-                        tomorrow = tomorrowTimes
-                    )
-                    LiveCountdownNotificationHelper.syncNotification(
-                        context = app,
-                        prefs = data.prefs,
-                        today = todayTimes,
-                        tomorrow = tomorrowTimes,
-                        now = now
-                    )
+                    runCatching {
+                        PrayerAlarmScheduler.scheduleUpcomingAlarms(
+                            context = app,
+                            prefs = data.prefs,
+                            today = todayTimes,
+                            tomorrow = tomorrowTimes
+                        )
+                    }.onFailure { Log.w("VakitViewModel", "Alarm scheduling skipped", it) }
+
+                    runCatching {
+                        LiveCountdownNotificationHelper.syncNotification(
+                            context = app,
+                            prefs = data.prefs,
+                            today = todayTimes,
+                            tomorrow = tomorrowTimes,
+                            now = now
+                        )
+                    }.onFailure { Log.w("VakitViewModel", "Live notification sync skipped", it) }
+
                     val widgetSig = "${data.city.cacheKey}|${data.city.displayName}|$todayIso|" +
                         "${todayTimes.imsak}|${todayTimes.ogle}|${todayTimes.aksam}|" +
                         "${data.cacheDiagnostics.totalUpcomingDays}|${data.prefs.preReminderEnabled}|" +
                         "${data.prefs.fridayAutoSilentEnabled}|${data.prefs.fridayAutoSilentDurationMinutes}"
                     if (widgetSig != lastWidgetFingerprint) {
                         lastWidgetFingerprint = widgetSig
-                        com.example.widget.VakitWidgetProvider.requestUpdateAll(app)
+                        runCatching {
+                            com.example.widget.VakitWidgetProvider.requestUpdateAll(app)
+                        }.onFailure { Log.w("VakitViewModel", "Widget update skipped", it) }
                     }
 
                     // Hybrid auto-upgrade: refresh official 30-day Diyanet window whenever
@@ -331,7 +354,12 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                     ) {
                         lastAutoSyncedCacheKey = data.city.cacheKey
                         launch {
-                            container.prayerRepository.syncAtLeast30DaysForLocation(data.city)
+                            runCatching {
+                                container.prayerRepository.syncAtLeast30DaysForLocation(data.city)
+                            }.onFailure { t ->
+                                if (t is CancellationException) throw t
+                                Log.w("VakitViewModel", "Auto 30-day refresh failed", t)
+                            }
                         }
                     }
                 }
@@ -442,6 +470,17 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshDeviceCompatibility() {
         PrayerAutoSilentManager.reconcileOnBootOrResume(app)
         val hasNotif = PrayerNotificationHelper.hasNotificationPermission(app)
+        val audioManager = app.getSystemService(android.media.AudioManager::class.java)
+        val ringerMode = runCatching {
+            audioManager?.ringerMode ?: android.media.AudioManager.RINGER_MODE_NORMAL
+        }.getOrDefault(android.media.AudioManager.RINGER_MODE_NORMAL)
+        val notifManager = app.getSystemService(android.app.NotificationManager::class.java)
+        val dndActive = runCatching {
+            val filter = notifManager?.currentInterruptionFilter
+                ?: android.app.NotificationManager.INTERRUPTION_FILTER_ALL
+            filter != android.app.NotificationManager.INTERRUPTION_FILTER_ALL &&
+                filter != android.app.NotificationManager.INTERRUPTION_FILTER_UNKNOWN
+        }.getOrDefault(false)
         _uiState.update {
             it.copy(
                 hasNotificationPermission = hasNotif,
@@ -449,6 +488,8 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                 canUseFullScreenIntent = com.example.alarm.AlertPresentationPolicy.canUseFullScreenIntent(app),
                 hasDndPolicyAccess = PrayerAutoSilentManager.hasNotificationPolicyAccess(app),
                 isIgnoringBatteryOptimizations = BatteryHealthHelper.isIgnoringBatteryOptimizations(app),
+                deviceRingerMode = ringerMode,
+                isDeviceDndActive = dndActive,
                 oemBatteryProfile = BatteryHealthHelper.detectCurrentOemProfile(),
                 autoSilentRuntime = PrayerAutoSilentManager.getRuntimeState(app),
                 volumeMaxSteps = EzanAudioFocusPlayer.getHardwareVolumeStepCount(
@@ -495,127 +536,195 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         liveSearchJob = viewModelScope.launch {
-            // 1) Instant 0ms offline search (81 provinces, 973 districts, Room-cached localities, active district villages)
-            val offlineMatches = container.settlementRepository.searchOfflinePlaces(
-                query = query,
-                provinceFilter = provinceFilter,
-                districtFilter = districtFilter,
-                activeDistrictLocalities = activeLocalities
-            )
-            if (_uiState.value.placeSearchQuery != query) return@launch
-
-            val hasCompleteLocalDistrictList = districtFilter != null && activeLocalities.size > 1
-            _uiState.update {
-                it.copy(
-                    placeSearchResults = offlineMatches,
-                    isSearchingPlaces = !hasCompleteLocalDistrictList || offlineMatches.isEmpty()
+            try {
+                // 1) Instant 0ms offline search (81 provinces, 973 districts, Room-cached localities, active district villages)
+                val offlineMatches = container.settlementRepository.searchOfflinePlaces(
+                    query = query,
+                    provinceFilter = provinceFilter,
+                    districtFilter = districtFilter,
+                    activeDistrictLocalities = activeLocalities
                 )
-            }
+                if (_uiState.value.placeSearchQuery != query) return@launch
 
-            // If we already have the full loaded villages/beldeler/mahalleler of this district AND found matches, no network needed!
-            if (hasCompleteLocalDistrictList && offlineMatches.isNotEmpty()) {
-                return@launch
-            }
-
-            // 2) Parallel live multi-engine search (Photon ASCII-folding + Nominatim + TurkiyeAPI)
-            delay(260L)
-            val liveMatches = container.settlementRepository.searchLiveTurkishSettlements(
-                query = query,
-                provinceFilter = provinceFilter,
-                districtFilter = districtFilter
-            )
-            if (_uiState.value.placeSearchQuery != query) return@launch
-
-            // Merge & rank offline + live matches without duplicates
-            val seenKeys = HashSet<String>()
-            val merged = mutableListOf<Pair<PlaceSearchResult, Int>>()
-
-            fun addIfUnique(item: PlaceSearchResult, sourceBoost: Int) {
-                val key = TurkishSearchMatcher.normalize(
-                    "${item.title}|${item.districtName.orEmpty()}|${item.province.plateCode}"
-                )
-                if (seenKeys.add(key)) {
-                    val relevance = TurkishSearchMatcher.matchScore(
-                        query = query,
-                        primaryName = item.title,
-                        secondaryContext = "${item.districtName.orEmpty()} ${item.province.province}"
+                val hasCompleteLocalDistrictList = districtFilter != null && activeLocalities.size > 1
+                _uiState.update {
+                    it.copy(
+                        placeSearchResults = offlineMatches,
+                        isSearchingPlaces = !hasCompleteLocalDistrictList || offlineMatches.isEmpty()
                     )
-                    merged.add(item to (maxOf(relevance, 200) + sourceBoost))
                 }
-            }
 
-            offlineMatches.forEach { addIfUnique(it, 30) }
-            liveMatches.forEach { addIfUnique(it, 0) }
+                // If we already have the full loaded villages/beldeler/mahalleler of this district AND found matches, no network needed!
+                if (hasCompleteLocalDistrictList && offlineMatches.isNotEmpty()) {
+                    return@launch
+                }
 
-            val ranked = merged
-                .sortedByDescending { it.second }
-                .map { it.first }
-
-            _uiState.update {
-                it.copy(
-                    placeSearchResults = ranked,
-                    isSearchingPlaces = false
+                // 2) Parallel live multi-engine search (Photon ASCII-folding + Nominatim + TurkiyeAPI)
+                delay(260L)
+                val liveMatches = container.settlementRepository.searchLiveTurkishSettlements(
+                    query = query,
+                    provinceFilter = provinceFilter,
+                    districtFilter = districtFilter
                 )
+                if (_uiState.value.placeSearchQuery != query) return@launch
+
+                // Merge & rank offline + live matches without duplicates (both normalized name AND id)
+                val seenKeys = HashSet<String>()
+                val seenIds = HashSet<String>()
+                val merged = mutableListOf<Pair<PlaceSearchResult, Int>>()
+
+                fun addIfUnique(item: PlaceSearchResult, sourceBoost: Int) {
+                    val key = TurkishSearchMatcher.normalize(
+                        "${item.title}|${item.districtName.orEmpty()}|${item.province.plateCode}"
+                    )
+                    if (seenKeys.add(key) && seenIds.add(item.id)) {
+                        val relevance = TurkishSearchMatcher.matchScore(
+                            query = query,
+                            primaryName = item.title,
+                            secondaryContext = "${item.districtName.orEmpty()} ${item.province.province}"
+                        )
+                        merged.add(item to (maxOf(relevance, 200) + sourceBoost))
+                    }
+                }
+
+                offlineMatches.forEach { addIfUnique(it, 30) }
+                liveMatches.forEach { addIfUnique(it, 0) }
+
+                val ranked = merged
+                    .sortedByDescending { it.second }
+                    .map { it.first }
+
+                _uiState.update {
+                    it.copy(
+                        placeSearchResults = ranked,
+                        isSearchingPlaces = false
+                    )
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                Log.w("VakitViewModel", "Place search failed gracefully", t)
+                _uiState.update { it.copy(isSearchingPlaces = false) }
             }
         }
     }
 
+    private var mapCoordResolveJob: Job? = null
+
     fun selectProvinceForDistricts(province: TurkishCity) {
         liveSearchJob?.cancel()
-        viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    pickerProvince = province,
-                    pickerDistricts = emptyList(),
-                    pickerDistrict = null,
-                    pickerLocalities = emptyList(),
-                    isLoadingLocalities = false,
-                    placeSearchQuery = "",
-                    placeSearchResults = emptyList(),
-                    isSearchingPlaces = false,
-                    isLoadingDistricts = true
-                )
-            }
-            val districts = container.prayerRepository.loadDistrictsForProvince(province)
-            _uiState.update {
-                it.copy(
-                    pickerDistricts = districts,
-                    isLoadingDistricts = false
-                )
+        loadDistrictsJob?.cancel()
+        loadLocalitiesJob?.cancel()
+        mapCoordResolveJob?.cancel()
+        // Instant 0ms canonical district seeding from bundled 973-district catalog (zero spinner flicker!)
+        val instantDistricts = com.example.data.TurkeyDistrictsCatalog.normalizeDistrictsForProvince(
+            province = province,
+            diyanetEntries = emptyList(),
+            sehirId = province.diyanetSehirId
+        )
+        _uiState.update {
+            it.copy(
+                pickerProvince = province,
+                pickerDistricts = instantDistricts,
+                pickerDistrict = null,
+                pickerLocalities = emptyList(),
+                pickerMapLat = province.latitude,
+                pickerMapLon = province.longitude,
+                isResolvingMapCoords = false,
+                isLoadingLocalities = false,
+                placeSearchQuery = "",
+                placeSearchResults = emptyList(),
+                isSearchingPlaces = false,
+                isLoadingDistricts = false
+            )
+        }
+        loadDistrictsJob = viewModelScope.launch {
+            try {
+                val enrichedDistricts = container.prayerRepository.loadDistrictsForProvince(province)
+                if (_uiState.value.pickerProvince?.plateCode == province.plateCode) {
+                    _uiState.update {
+                        it.copy(
+                            pickerDistricts = enrichedDistricts,
+                            isLoadingDistricts = false
+                        )
+                    }
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                Log.w("VakitViewModel", "District enrichment failed, keeping canonical catalog", t)
+                if (_uiState.value.pickerProvince?.plateCode == province.plateCode) {
+                    _uiState.update { it.copy(isLoadingDistricts = false) }
+                }
             }
         }
     }
 
     fun selectDistrictForLocalities(district: DistrictOption) {
         liveSearchJob?.cancel()
-        viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    pickerProvince = district.province,
-                    pickerDistrict = district,
-                    pickerLocalities = listOf(
-                        LocalityOption(
-                            id = "center_loading_${district.province.plateCode}_${district.name}",
-                            name = "${district.name} (İlçe Merkezi)",
-                            kind = LocalityKind.CENTER,
-                            district = district,
-                            latitude = district.province.latitude,
-                            longitude = district.province.longitude
-                        )
-                    ),
-                    placeSearchQuery = "",
-                    placeSearchResults = emptyList(),
-                    isSearchingPlaces = false,
-                    isLoadingLocalities = true
-                )
-            }
-            val localities = container.settlementRepository.loadLocalitiesForDistrict(district)
-            if (_uiState.value.pickerDistrict?.name == district.name) {
-                _uiState.update {
-                    it.copy(
-                        pickerLocalities = localities,
-                        isLoadingLocalities = false
+        loadLocalitiesJob?.cancel()
+        mapCoordResolveJob?.cancel()
+        val centerItem = com.example.data.TurkeySettlementRepository.createCenterLocality(district)
+        val cachedCoord = container.settlementRepository.peekCachedCoordinates(
+            province = district.province,
+            districtName = district.name,
+            localityName = null
+        )
+        _uiState.update {
+            it.copy(
+                pickerProvince = district.province,
+                pickerDistrict = district,
+                pickerLocalities = listOf(centerItem),
+                pickerMapLat = cachedCoord?.first ?: district.province.latitude,
+                pickerMapLon = cachedCoord?.second ?: district.province.longitude,
+                isResolvingMapCoords = cachedCoord == null,
+                placeSearchQuery = "",
+                placeSearchResults = emptyList(),
+                isSearchingPlaces = false,
+                isLoadingLocalities = true
+            )
+        }
+        if (cachedCoord == null) {
+            mapCoordResolveJob = viewModelScope.launch {
+                val resolved = runCatching {
+                    container.settlementRepository.resolveCoordinatesForPlace(
+                        province = district.province,
+                        districtName = district.name,
+                        localityName = null
                     )
+                }.getOrNull()
+                if (_uiState.value.pickerDistrict?.name == district.name &&
+                    _uiState.value.pickerProvince?.plateCode == district.province.plateCode
+                ) {
+                    _uiState.update {
+                        it.copy(
+                            pickerMapLat = resolved?.first ?: it.pickerMapLat,
+                            pickerMapLon = resolved?.second ?: it.pickerMapLon,
+                            isResolvingMapCoords = false
+                        )
+                    }
+                }
+            }
+        }
+        loadLocalitiesJob = viewModelScope.launch {
+            try {
+                val localities = container.settlementRepository.loadLocalitiesForDistrict(district)
+                if (_uiState.value.pickerDistrict?.name == district.name &&
+                    _uiState.value.pickerProvince?.plateCode == district.province.plateCode
+                ) {
+                    _uiState.update {
+                        it.copy(
+                            pickerLocalities = localities.ifEmpty { listOf(centerItem) },
+                            isLoadingLocalities = false
+                        )
+                    }
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                Log.w("VakitViewModel", "Locality load failed, keeping district center", t)
+                if (_uiState.value.pickerDistrict?.name == district.name) {
+                    _uiState.update { it.copy(isLoadingLocalities = false) }
                 }
             }
         }
@@ -623,11 +732,16 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearSelectedDistrictInPicker() {
         liveSearchJob?.cancel()
+        loadLocalitiesJob?.cancel()
+        mapCoordResolveJob?.cancel()
         val province = _uiState.value.pickerProvince
         _uiState.update {
             it.copy(
                 pickerDistrict = null,
                 pickerLocalities = emptyList(),
+                pickerMapLat = province?.latitude,
+                pickerMapLon = province?.longitude,
+                isResolvingMapCoords = false,
                 isLoadingLocalities = false,
                 placeSearchQuery = "",
                 placeSearchResults = emptyList(),
@@ -642,12 +756,18 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearSelectedProvinceInPicker() {
         liveSearchJob?.cancel()
+        loadDistrictsJob?.cancel()
+        loadLocalitiesJob?.cancel()
+        mapCoordResolveJob?.cancel()
         _uiState.update {
             it.copy(
                 pickerProvince = null,
                 pickerDistricts = emptyList(),
                 pickerDistrict = null,
                 pickerLocalities = emptyList(),
+                pickerMapLat = null,
+                pickerMapLon = null,
+                isResolvingMapCoords = false,
                 placeSearchQuery = "",
                 placeSearchResults = emptyList(),
                 isSearchingPlaces = false,
@@ -703,11 +823,13 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
         onComplete: () -> Unit = {}
     ) {
         val district = locality.district
+        val currentMapLat = _uiState.value.pickerMapLat
+        val currentMapLon = _uiState.value.pickerMapLon
         val candidateCity = district.province.copy(
             district = district.name,
             locality = if (locality.kind == LocalityKind.CENTER) null else locality.name,
-            latitude = locality.latitude ?: district.province.latitude,
-            longitude = locality.longitude ?: district.province.longitude,
+            latitude = locality.latitude ?: currentMapLat ?: district.province.latitude,
+            longitude = locality.longitude ?: currentMapLon ?: district.province.longitude,
             diyanetSehirId = district.sehirId ?: district.province.diyanetSehirId,
             diyanetIlceId = district.ilceId ?: district.province.diyanetIlceId
         )
@@ -718,9 +840,13 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
         candidateCity: TurkishCity,
         onComplete: () -> Unit
     ) {
+        if (_uiState.value.isSavingLocation) return
         liveSearchJob?.cancel()
+        loadDistrictsJob?.cancel()
+        loadLocalitiesJob?.cancel()
         annualSyncJob?.cancel()
-        viewModelScope.launch {
+        saveLocationJob?.cancel()
+        saveLocationJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     isSavingLocation = true,
@@ -728,21 +854,34 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                     annualSyncProgress = AnnualSyncProgress()
                 )
             }
-            val (enrichedCity, syncResult) = container.prayerRepository.resolveAndSyncAtLeast30Days(
-                city = candidateCity,
-                pruneOtherCities = true
-            )
-            // Single-city policy: ensure previous city's rows are immediately deleted
-            container.prayerRepository.retainOnlyCity(enrichedCity.cacheKey)
-            container.prayerRepository.pruneExpiredDays()
-            container.preferencesRepository.saveSelectedLocation(enrichedCity, markSetupComplete = true)
-            lastAutoSyncedCacheKey = enrichedCity.cacheKey
+            var finalCity = candidateCity
+            var daysSaved = 0
+            try {
+                val (enrichedCity, syncResult) = container.prayerRepository.resolveAndSyncAtLeast30Days(
+                    city = candidateCity,
+                    pruneOtherCities = true
+                )
+                finalCity = enrichedCity
+                daysSaved = syncResult.getOrDefault(0)
+                // Single-city policy: ensure previous city's rows are immediately deleted
+                runCatching { container.prayerRepository.retainOnlyCity(enrichedCity.cacheKey) }
+                runCatching { container.prayerRepository.pruneExpiredDays() }
+                container.preferencesRepository.saveSelectedLocation(enrichedCity, markSetupComplete = true)
+                lastAutoSyncedCacheKey = enrichedCity.cacheKey
+            } catch (ce: CancellationException) {
+                _uiState.update { it.copy(isSavingLocation = false) }
+                throw ce
+            } catch (t: Throwable) {
+                Log.e("VakitViewModel", "Location sync failed; falling back to local save", t)
+                runCatching {
+                    container.preferencesRepository.saveSelectedLocation(candidateCity, markSetupComplete = true)
+                }
+            }
 
-            val daysSaved = syncResult.getOrDefault(0)
             val msg = if (daysSaved >= 28) {
-                "${enrichedCity.displayName} için $daysSaved günlük Diyanet vakitleri kaydedildi"
+                "${finalCity.displayName} için $daysSaved günlük Diyanet vakitleri kaydedildi"
             } else {
-                "${enrichedCity.displayName} ayarlandı (internet gelince 30 günlük Diyanet vakti yenilenecek)"
+                "${finalCity.displayName} ayarlandı (internet gelince 30 günlük Diyanet vakti yenilenecek)"
             }
 
             _uiState.update {
@@ -792,55 +931,123 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectLocalityDuringOnboarding(locality: LocalityOption) {
         val district = locality.district
+        val currentMapLat = _uiState.value.pickerMapLat
+        val currentMapLon = _uiState.value.pickerMapLon
+        val localityName = if (locality.kind == LocalityKind.CENTER) null else locality.name
+        val cachedCoord = container.settlementRepository.peekCachedCoordinates(
+            province = district.province,
+            districtName = district.name,
+            localityName = localityName
+        )
+        val initialLat = locality.latitude ?: cachedCoord?.first ?: currentMapLat ?: district.province.latitude
+        val initialLon = locality.longitude ?: cachedCoord?.second ?: currentMapLon ?: district.province.longitude
         val candidateCity = district.province.copy(
             district = district.name,
-            locality = if (locality.kind == LocalityKind.CENTER) null else locality.name,
-            latitude = locality.latitude ?: district.province.latitude,
-            longitude = locality.longitude ?: district.province.longitude,
+            locality = localityName,
+            latitude = initialLat,
+            longitude = initialLon,
             diyanetSehirId = district.sehirId ?: district.province.diyanetSehirId,
             diyanetIlceId = district.ilceId ?: district.province.diyanetIlceId
         )
-        saveLocationDuringOnboardingAsync(candidateCity)
+        saveLocationDuringOnboardingAsync(
+            candidateCity = candidateCity,
+            needsPreciseCoordLookup = locality.latitude == null && cachedCoord == null
+        )
     }
 
-    private fun saveLocationDuringOnboardingAsync(candidateCity: TurkishCity) {
+    private fun saveLocationDuringOnboardingAsync(
+        candidateCity: TurkishCity,
+        needsPreciseCoordLookup: Boolean = false
+    ) {
         liveSearchJob?.cancel()
-        viewModelScope.launch {
-            // Save immediately so UI updates instantly and wizard stays open
-            container.preferencesRepository.saveSelectedLocation(
-                city = candidateCity,
-                markSetupComplete = false
-            )
-            _uiState.update {
-                it.copy(
-                    onboardingLocationConfirmed = true,
-                    isOnboardingBackgroundSyncing = true,
-                    pickerProvince = null,
-                    pickerDistricts = emptyList(),
-                    pickerDistrict = null,
-                    pickerLocalities = emptyList(),
-                    isLoadingLocalities = false,
-                    placeSearchQuery = "",
-                    placeSearchResults = emptyList(),
-                    isSearchingPlaces = false
-                )
-            }
-            // Silently resolve Diyanet ID, prune any previous city, & prefetch 30 days in background
-            val (enrichedCity, _) = container.prayerRepository.resolveAndSyncAtLeast30Days(
-                city = candidateCity,
-                pruneOtherCities = true
-            )
-            container.prayerRepository.retainOnlyCity(enrichedCity.cacheKey)
-            if (enrichedCity.diyanetIlceId != candidateCity.diyanetIlceId ||
-                enrichedCity.diyanetSehirId != candidateCity.diyanetSehirId
-            ) {
+        loadDistrictsJob?.cancel()
+        loadLocalitiesJob?.cancel()
+        mapCoordResolveJob?.cancel()
+        saveLocationJob?.cancel()
+        saveLocationJob = viewModelScope.launch {
+            try {
+                // Save immediately so UI updates instantly and wizard stays open
                 container.preferencesRepository.saveSelectedLocation(
-                    city = enrichedCity,
-                    markSetupComplete = _uiState.value.preferences.hasCompletedSetup
+                    city = candidateCity,
+                    markSetupComplete = false
                 )
+                _uiState.update {
+                    it.copy(
+                        selectedCity = candidateCity,
+                        onboardingLocationConfirmed = true,
+                        isOnboardingBackgroundSyncing = true,
+                        pickerProvince = null,
+                        pickerDistricts = emptyList(),
+                        pickerDistrict = null,
+                        pickerLocalities = emptyList(),
+                        pickerMapLat = candidateCity.latitude,
+                        pickerMapLon = candidateCity.longitude,
+                        isResolvingMapCoords = needsPreciseCoordLookup,
+                        isLoadingLocalities = false,
+                        placeSearchQuery = "",
+                        placeSearchResults = emptyList(),
+                        isSearchingPlaces = false
+                    )
+                }
+                var workingCity = candidateCity
+                if (needsPreciseCoordLookup) {
+                    val precise = runCatching {
+                        container.settlementRepository.resolveCoordinatesForPlace(
+                            province = candidateCity,
+                            districtName = candidateCity.district,
+                            localityName = candidateCity.locality
+                        )
+                    }.getOrNull()
+                    if (precise != null) {
+                        workingCity = candidateCity.copy(
+                            latitude = precise.first,
+                            longitude = precise.second
+                        )
+                        _uiState.update {
+                            it.copy(
+                                selectedCity = workingCity,
+                                pickerMapLat = precise.first,
+                                pickerMapLon = precise.second,
+                                isResolvingMapCoords = false
+                            )
+                        }
+                        runCatching {
+                            container.preferencesRepository.saveSelectedLocation(
+                                city = workingCity,
+                                markSetupComplete = _uiState.value.preferences.hasCompletedSetup
+                            )
+                        }
+                    } else {
+                        _uiState.update { it.copy(isResolvingMapCoords = false) }
+                    }
+                }
+                // Silently resolve Diyanet ID, prune any previous city, & prefetch 30 days in background
+                val (enrichedCity, _) = container.prayerRepository.resolveAndSyncAtLeast30Days(
+                    city = workingCity,
+                    pruneOtherCities = true
+                )
+                runCatching { container.prayerRepository.retainOnlyCity(enrichedCity.cacheKey) }
+                if (enrichedCity.diyanetIlceId != workingCity.diyanetIlceId ||
+                    enrichedCity.diyanetSehirId != workingCity.diyanetSehirId
+                ) {
+                    container.preferencesRepository.saveSelectedLocation(
+                        city = enrichedCity,
+                        markSetupComplete = _uiState.value.preferences.hasCompletedSetup
+                    )
+                }
+                lastAutoSyncedCacheKey = enrichedCity.cacheKey
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                Log.w("VakitViewModel", "Onboarding background location sync failed", t)
+            } finally {
+                _uiState.update {
+                    it.copy(
+                        isOnboardingBackgroundSyncing = false,
+                        isResolvingMapCoords = false
+                    )
+                }
             }
-            lastAutoSyncedCacheKey = enrichedCity.cacheKey
-            _uiState.update { it.copy(isOnboardingBackgroundSyncing = false) }
         }
     }
 
@@ -908,6 +1115,9 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                     pickerDistrict = null,
                     pickerDistricts = emptyList(),
                     pickerLocalities = emptyList(),
+                    pickerMapLat = null,
+                    pickerMapLon = null,
+                    isResolvingMapCoords = false,
                     placeSearchQuery = "",
                     placeSearchResults = emptyList(),
                     isSearchingPlaces = false,
@@ -919,17 +1129,93 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun detectLocationAndOpenDistricts() {
+        if (_uiState.value.isDetectingLocation) return
         viewModelScope.launch {
             _uiState.update { it.copy(isDetectingLocation = true) }
-            val nearestProvince = container.cityLocationResolver.detectNearestTurkishCity()
-            _uiState.update { it.copy(isDetectingLocation = false) }
-            if (nearestProvince != null) {
-                selectProvinceForDistricts(nearestProvince)
-            } else {
+            try {
+                val result = container.cityLocationResolver.detectCurrentTurkishLocation()
+                _uiState.update { it.copy(isDetectingLocation = false) }
+                when (result) {
+                    is com.example.location.LocationDetectionResult.Success -> {
+                        val districts = runCatching {
+                            container.prayerRepository.loadDistrictsForProvince(result.province)
+                        }.getOrElse {
+                            com.example.data.TurkeyDistrictsCatalog.normalizeDistrictsForProvince(
+                                province = result.province,
+                                diyanetEntries = emptyList(),
+                                sehirId = result.province.diyanetSehirId
+                            )
+                        }
+                        val matchedDistrict = result.districtName?.let { detectedDist ->
+                            districts.firstOrNull { d ->
+                                com.example.data.TurkishSearchMatcher.normalize(d.name) ==
+                                    com.example.data.TurkishSearchMatcher.normalize(detectedDist)
+                            }
+                        }
+                        if (matchedDistrict != null) {
+                            _uiState.update {
+                                it.copy(
+                                    pickerProvince = result.province,
+                                    pickerDistricts = districts,
+                                    statusMessage = "Konum bulundu: ${result.province.province} · ${matchedDistrict.name}"
+                                )
+                            }
+                            selectDistrictForLocalities(matchedDistrict)
+                        } else {
+                            selectProvinceForDistricts(result.province)
+                            _uiState.update {
+                                it.copy(
+                                    statusMessage = "Konum bulundu: ${result.province.province}"
+                                )
+                            }
+                        }
+                    }
+
+                    com.example.location.LocationDetectionResult.LocationServicesDisabled -> {
+                        _uiState.update {
+                            it.copy(
+                                statusMessage = "Konum servisi (GPS) kapalı. Lütfen cihaz ayarlarından konumu açın."
+                            )
+                        }
+                    }
+
+                    com.example.location.LocationDetectionResult.PermissionRequired -> {
+                        _uiState.update {
+                            it.copy(
+                                statusMessage = "Konum izni gerekli. Aşağıdan il veya ilçe arayabilirsiniz."
+                            )
+                        }
+                    }
+
+                    com.example.location.LocationDetectionResult.Unavailable -> {
+                        _uiState.update {
+                            it.copy(
+                                statusMessage = "Konum sinyali alınamadı. Aşağıdan il veya ilçe arayabilirsiniz."
+                            )
+                        }
+                    }
+                }
+            } catch (ce: CancellationException) {
+                _uiState.update { it.copy(isDetectingLocation = false) }
+                throw ce
+            } catch (t: Throwable) {
+                Log.w("VakitViewModel", "GPS location detection error", t)
                 _uiState.update {
-                    it.copy(statusMessage = "Konum alınamadı, yaşadığınız yeri yazarak seçebilirsiniz")
+                    it.copy(
+                        isDetectingLocation = false,
+                        statusMessage = "Konum alınamadı. Aşağıdan il veya ilçe seçebilirsiniz."
+                    )
                 }
             }
+        }
+    }
+
+    fun reportLocationPermissionDenied() {
+        _uiState.update {
+            it.copy(
+                isDetectingLocation = false,
+                statusMessage = "Konum izni verilmedi. Aşağıdan il, ilçe veya köy arayabilirsiniz."
+            )
         }
     }
 
@@ -952,30 +1238,47 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
         if (state.isSyncing || state.isSyncingAnnual) return
         viewModelScope.launch {
             _uiState.update { it.copy(isSyncing = true) }
-            val (enrichedCity, result) = container.prayerRepository.resolveAndSyncAtLeast30Days(
-                city = state.selectedCity,
-                pruneOtherCities = true
-            )
-            if (enrichedCity.diyanetIlceId != state.selectedCity.diyanetIlceId) {
-                container.preferencesRepository.saveSelectedLocation(enrichedCity, markSetupComplete = true)
-            }
-            val days = result.getOrDefault(0)
-            if (result.isSuccess && days > 0) {
-                container.preferencesRepository.recordBackgroundSyncTimestamp(System.currentTimeMillis())
-            }
-            _uiState.update {
-                it.copy(
-                    isSyncing = false,
-                    statusMessage = if (userInitiated) {
-                        if (result.isSuccess && days > 0) {
-                            "${enrichedCity.displayName} · $days günlük resmi Diyanet vakti kaydedildi"
-                        } else {
-                            "İnternet bağlantısı yok · Cihazdaki önbellek kullanılıyor"
-                        }
-                    } else {
-                        it.statusMessage
-                    }
+            try {
+                val (enrichedCity, result) = container.prayerRepository.resolveAndSyncAtLeast30Days(
+                    city = state.selectedCity,
+                    pruneOtherCities = true
                 )
+                if (enrichedCity.diyanetIlceId != state.selectedCity.diyanetIlceId) {
+                    container.preferencesRepository.saveSelectedLocation(enrichedCity, markSetupComplete = true)
+                }
+                val days = result.getOrDefault(0)
+                if (result.isSuccess && days > 0) {
+                    container.preferencesRepository.recordBackgroundSyncTimestamp(System.currentTimeMillis())
+                }
+                _uiState.update {
+                    it.copy(
+                        isSyncing = false,
+                        statusMessage = if (userInitiated) {
+                            if (result.isSuccess && days > 0) {
+                                "${enrichedCity.displayName} · $days günlük resmi Diyanet vakti kaydedildi"
+                            } else {
+                                "İnternet bağlantısı yok · Cihazdaki önbellek kullanılıyor"
+                            }
+                        } else {
+                            it.statusMessage
+                        }
+                    )
+                }
+            } catch (ce: CancellationException) {
+                _uiState.update { it.copy(isSyncing = false) }
+                throw ce
+            } catch (t: Throwable) {
+                Log.w("VakitViewModel", "30-day sync failed", t)
+                _uiState.update {
+                    it.copy(
+                        isSyncing = false,
+                        statusMessage = if (userInitiated) {
+                            "Vakit güncellemesi tamamlanamadı · Kayıtlı önbellek kullanılıyor"
+                        } else {
+                            it.statusMessage
+                        }
+                    )
+                }
             }
         }
     }
@@ -1035,6 +1338,15 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     )
                 }
+            } catch (t: Throwable) {
+                Log.w("VakitViewModel", "Annual cache sync failed", t)
+                _uiState.update {
+                    it.copy(
+                        isSyncingAnnual = false,
+                        annualSyncProgress = AnnualSyncProgress(),
+                        statusMessage = "Yıllık indirme tamamlanamadı · Mevcut önbellek korunuyor"
+                    )
+                }
             } finally {
                 annualSyncJob = null
             }
@@ -1057,7 +1369,7 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
     fun clearOfflinePrayerCache() {
         annualSyncJob?.cancel()
         viewModelScope.launch {
-            container.prayerRepository.clearAllPrayerCache()
+            runCatching { container.prayerRepository.clearAllPrayerCache() }
             lastAutoSyncedCacheKey = _uiState.value.selectedCity.cacheKey
             _uiState.update {
                 it.copy(
@@ -1074,21 +1386,34 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
         val state = _uiState.value
         viewModelScope.launch {
             _uiState.update { it.copy(isSyncing = true) }
-            val result = container.prayerRepository.syncSpecificMonth(
-                city = state.selectedCity,
-                year = state.imsakiyeYear,
-                month1Based = state.imsakiyeMonth
-            )
-            val days = result.getOrDefault(0)
-            _uiState.update {
-                it.copy(
-                    isSyncing = false,
-                    statusMessage = if (result.isSuccess && days > 0) {
-                        "${state.selectedCity.displayName} Diyanet takvimi güncellendi ($days gün)"
-                    } else {
-                        "İnternet bağlantısı yok · Kayıtlı vakitler gösteriliyor"
-                    }
+            try {
+                val result = container.prayerRepository.syncSpecificMonth(
+                    city = state.selectedCity,
+                    year = state.imsakiyeYear,
+                    month1Based = state.imsakiyeMonth
                 )
+                val days = result.getOrDefault(0)
+                _uiState.update {
+                    it.copy(
+                        isSyncing = false,
+                        statusMessage = if (result.isSuccess && days > 0) {
+                            "${state.selectedCity.displayName} Diyanet takvimi güncellendi ($days gün)"
+                        } else {
+                            "İnternet bağlantısı yok · Kayıtlı vakitler gösteriliyor"
+                        }
+                    )
+                }
+            } catch (ce: CancellationException) {
+                _uiState.update { it.copy(isSyncing = false) }
+                throw ce
+            } catch (t: Throwable) {
+                Log.w("VakitViewModel", "Imsakiye month sync failed", t)
+                _uiState.update {
+                    it.copy(
+                        isSyncing = false,
+                        statusMessage = "İmsakiye güncellenemedi · Kayıtlı vakitler gösteriliyor"
+                    )
+                }
             }
         }
     }
@@ -1238,15 +1563,52 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
 
     fun previewCurrentEzanVolume() {
         val state = _uiState.value
+        val prefs = state.preferences
         val next = state.countdown.nextPrayer
-        val cfg = state.preferences.alertConfigs[next]
-            ?: state.preferences.alertConfigs[PrayerType.OGLE]
+        val cfg = prefs.alertConfigs[next]
+            ?: prefs.alertConfigs[PrayerType.OGLE]
             ?: PrayerAlertConfig(PrayerType.OGLE)
+        val fadeSecs = if (prefs.fadeInEzanEnabled) prefs.fadeInDurationSeconds else 0
         val customUri = cfg.customRingtoneUri?.takeIf { it.isNotBlank() }
         if (customUri != null) {
-            toggleCustomAudioPreview(customUri)
+            container.audioPreviewPlayer.toggleCustomUriPreview(
+                uriString = customUri,
+                useAlarmStream = prefs.useAlarmAudioStream,
+                volumePercent = prefs.ezanVolumePercent,
+                fadeInDurationSeconds = fadeSecs
+            )
         } else {
-            toggleBuiltInPreview(cfg.soundId)
+            container.audioPreviewPlayer.toggleBuiltInPreview(
+                soundId = cfg.soundId,
+                useAlarmStream = prefs.useAlarmAudioStream,
+                volumePercent = prefs.ezanVolumePercent,
+                fadeInDurationSeconds = fadeSecs
+            )
+        }
+    }
+
+    fun previewFadeInEzan() {
+        val state = _uiState.value
+        val prefs = state.preferences
+        val cfg = prefs.alertConfigs[PrayerType.IMSAK]
+            ?: prefs.alertConfigs[PrayerType.OGLE]
+            ?: PrayerAlertConfig(PrayerType.IMSAK)
+        val fadeSecs = prefs.fadeInDurationSeconds.coerceIn(5, 15)
+        val customUri = cfg.customRingtoneUri?.takeIf { it.isNotBlank() }
+        if (customUri != null) {
+            container.audioPreviewPlayer.toggleCustomUriPreview(
+                uriString = customUri,
+                useAlarmStream = prefs.useAlarmAudioStream,
+                volumePercent = prefs.ezanVolumePercent,
+                fadeInDurationSeconds = fadeSecs
+            )
+        } else {
+            container.audioPreviewPlayer.toggleBuiltInPreview(
+                soundId = cfg.soundId,
+                useAlarmStream = prefs.useAlarmAudioStream,
+                volumePercent = prefs.ezanVolumePercent,
+                fadeInDurationSeconds = fadeSecs
+            )
         }
     }
 
@@ -1282,6 +1644,46 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
         )
         viewModelScope.launch {
             container.preferencesRepository.setEzanVolumePercent(clamped)
+        }
+    }
+
+    fun setFadeInEzanEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            container.preferencesRepository.setFadeInEzanEnabled(enabled)
+            val secs = _uiState.value.preferences.fadeInDurationSeconds
+            _uiState.update {
+                it.copy(
+                    statusMessage = if (enabled) {
+                        "Yumuşak yükselen ezan açıldı ($secs sn içinde kademeli yükselir)"
+                    } else {
+                        "Yumuşak yükselen ezan kapatıldı"
+                    }
+                )
+            }
+        }
+    }
+
+    fun setFadeInDurationSeconds(seconds: Int) {
+        viewModelScope.launch {
+            container.preferencesRepository.setFadeInDurationSeconds(seconds)
+            _uiState.update {
+                it.copy(statusMessage = "Ezan yükselme süresi $seconds saniye olarak ayarlandı")
+            }
+        }
+    }
+
+    fun setFadeInImsakOnly(imsakOnly: Boolean) {
+        viewModelScope.launch {
+            container.preferencesRepository.setFadeInImsakOnly(imsakOnly)
+            _uiState.update {
+                it.copy(
+                    statusMessage = if (imsakOnly) {
+                        "Yumuşak yükselme yalnızca İmsak ve Sahur için geçerli"
+                    } else {
+                        "Yumuşak yükselme tüm vakitlerde uygulanacak"
+                    }
+                )
+            }
         }
     }
 
@@ -1639,6 +2041,7 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun sendTestNotification(): Boolean {
+        stopAudioPreview()
         val state = _uiState.value
         val next = state.countdown.nextPrayer
         val config = state.preferences.alertConfigs[next] ?: PrayerAlertConfig(next)
@@ -1655,14 +2058,26 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
             silenceOnFlip = state.preferences.silenceEzanOnFlip,
             silenceOnVolumeKey = state.preferences.silenceEzanOnVolumeKey,
             ezanVolumePercent = state.preferences.ezanVolumePercent,
-            fullScreenSilenceEnabled = state.preferences.fullScreenSilenceEnabled
+            fullScreenSilenceEnabled = state.preferences.fullScreenSilenceEnabled,
+            fadeInDurationSeconds = if (state.preferences.fadeInEzanEnabled) {
+                state.preferences.fadeInDurationSeconds
+            } else {
+                0
+            }
         )
+        val am = app.getSystemService(android.media.AudioManager::class.java)
+        val callActive = state.preferences.pauseEzanDuringCall && EzanAudioFocusPlayer.isCallInProgress(app)
+        val ringerMutedWithoutAlarmStream = !state.preferences.useAlarmAudioStream &&
+            am != null &&
+            am.ringerMode != android.media.AudioManager.RINGER_MODE_NORMAL
         _uiState.update {
             it.copy(
-                statusMessage = if (sent) {
-                    "Test bildirimi gönderildi (${config.effectiveSoundLabel})"
-                } else {
-                    "Önce bildirim izni vermeniz gerekiyor"
+                statusMessage = when {
+                    !sent -> "Önce bildirim izni vermeniz gerekiyor"
+                    callActive -> "Test bildirimi sessiz gönderildi (Aktif arama algılandı)"
+                    ringerMutedWithoutAlarmStream ->
+                        "Test bildirimi gönderildi (Telefon sessiz/titreşimde · Ses için Alarm Ses Kanalını açın)"
+                    else -> "Test bildirimi gönderildi (${config.effectiveSoundLabel})"
                 }
             )
         }
@@ -1676,6 +2091,7 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
         val baseConfig = state.preferences.alertConfigs[next] ?: PrayerAlertConfig(next)
         val effectiveConfig = baseConfig.copy(alertMode = AlertMode.SOUND)
         val soundUri = PrayerNotificationHelper.resolveSoundUri(app, effectiveConfig) ?: return
+        val fadeSecs = if (state.preferences.fadeInEzanEnabled) state.preferences.fadeInDurationSeconds else 0
         val playbackInfo = com.example.audio.ActiveEzanPlayback(
             prayerType = next,
             title = "${next.turkishName} Vakti",
@@ -1685,9 +2101,10 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
             notificationId = -1,
             isTest = true,
             silenceOnFlipEnabled = state.preferences.silenceEzanOnFlip,
-            silenceOnVolumeKeyEnabled = state.preferences.silenceEzanOnVolumeKey
+            silenceOnVolumeKeyEnabled = state.preferences.silenceEzanOnVolumeKey,
+            fadeInDurationSeconds = fadeSecs
         )
-        EzanAudioFocusPlayer.play(
+        val result = EzanAudioFocusPlayer.play(
             context = app,
             soundUri = soundUri,
             useAlarmStream = state.preferences.useAlarmAudioStream,
@@ -1695,8 +2112,16 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
             silenceOnFlip = state.preferences.silenceEzanOnFlip,
             silenceOnVolumeKey = state.preferences.silenceEzanOnVolumeKey,
             volumePercent = state.preferences.ezanVolumePercent,
-            playbackInfo = playbackInfo
+            playbackInfo = playbackInfo,
+            bypassRingerSilent = true,
+            fadeInDurationSeconds = fadeSecs,
+            minimumDurationMs = EzanAudioFocusPlayer.resolveMinimumAlarmDurationMs(isTest = true)
         )
+        if (result == com.example.audio.EzanPlaybackStartResult.SUPPRESSED_FOR_CALL) {
+            _uiState.update {
+                it.copy(statusMessage = "Aktif telefon görüşmesi nedeniyle Sustur önizlemesi duraklatıldı")
+            }
+        }
     }
 
     fun silenceActivePlayback() {
@@ -1825,6 +2250,9 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
         super.onCleared()
         countdownTickerJob?.cancel()
         liveSearchJob?.cancel()
+        loadDistrictsJob?.cancel()
+        loadLocalitiesJob?.cancel()
+        saveLocationJob?.cancel()
         annualSyncJob?.cancel()
         container.audioPreviewPlayer.stop()
     }
