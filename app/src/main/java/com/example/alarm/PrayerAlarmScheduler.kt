@@ -58,18 +58,19 @@ object PrayerAlarmScheduler {
         prefs: UserPreferences,
         today: DailyPrayerTimes,
         tomorrow: DailyPrayerTimes,
-        forceReschedule: Boolean = false
+        forceReschedule: Boolean = false,
+        nowCalOverride: Calendar? = null
     ): Boolean {
         val alarmManager = context.getSystemService(AlarmManager::class.java) ?: return false
         val canExact = canScheduleExactAlarms(context)
         val fingerprint = buildScheduleFingerprint(prefs, today, tomorrow, canExact)
-        if (!forceReschedule && fingerprint == lastScheduleFingerprint) {
+        if (!forceReschedule && nowCalOverride == null && fingerprint == lastScheduleFingerprint) {
             return false
         }
 
         val city = prefs.resolveSelectedCity(TurkeyCitiesData.findById(prefs.selectedCityId))
-        val nowMillis = System.currentTimeMillis()
-        val nowCal = DiyanetPrayerCalculator.nowInTurkey()
+        val nowCal = (nowCalOverride?.clone() as? Calendar) ?: DiyanetPrayerCalculator.nowInTurkey()
+        val nowMillis = nowCal.timeInMillis
 
         val tomorrowCal = (nowCal.clone() as Calendar).apply {
             add(Calendar.DAY_OF_YEAR, 1)
@@ -88,7 +89,20 @@ object PrayerAlarmScheduler {
 
             // 1. Main on-time prayer alarm (scheduled when on-time alert is SOUND or VIBRATE)
             if (config.alertMode != AlertMode.SILENT) {
-                val (mainTrigger, mainTimeStr) = if (!mutedToday && todayTrigger > nowMillis + 5_000L) {
+                val avoidFridayForMain = type == PrayerType.OGLE && prefs.shouldSuppressFridayOgleAlert
+                val (mainTrigger, mainTimeStr) = if (avoidFridayForMain) {
+                    resolveNextTriggerAvoidingFriday(
+                        city = city,
+                        type = type,
+                        today = today,
+                        tomorrow = tomorrow,
+                        nowCal = nowCal,
+                        nowMillis = nowMillis,
+                        temkinOffsetMinutes = prefs.temkinOffsetMinutes,
+                        deltaMillis = 0L,
+                        skipToday = mutedToday
+                    )
+                } else if (!mutedToday && todayTrigger > nowMillis + 5_000L) {
                     todayTrigger to today.timeFor(type)
                 } else {
                     triggerMillisFor(tomorrowCal, tomorrow.timeFor(type)) to tomorrow.timeFor(type)
@@ -112,13 +126,28 @@ object PrayerAlarmScheduler {
             }
 
             // 2. Pre-prayer reminder alarm (independent of on-time alert; works even if on-time is off)
-            if (prefs.preReminderEnabled && config.preReminderMinutes > 0) {
+            if (config.isPreReminderActive(prefs.preReminderEnabled)) {
                 val offsetMs = config.preReminderMinutes * 60_000L
-                val todayRemTrigger = todayTrigger - offsetMs
-                val (remTrigger, remTimeStr) = if (!mutedToday && todayRemTrigger > nowMillis + 5_000L) {
-                    todayRemTrigger to today.timeFor(type)
+                val avoidFridayForPre = type == PrayerType.OGLE && prefs.fridayReminderEnabled
+                val (remTrigger, remTimeStr) = if (avoidFridayForPre) {
+                    resolveNextTriggerAvoidingFriday(
+                        city = city,
+                        type = type,
+                        today = today,
+                        tomorrow = tomorrow,
+                        nowCal = nowCal,
+                        nowMillis = nowMillis,
+                        temkinOffsetMinutes = prefs.temkinOffsetMinutes,
+                        deltaMillis = -offsetMs,
+                        skipToday = mutedToday
+                    )
                 } else {
-                    (triggerMillisFor(tomorrowCal, tomorrow.timeFor(type)) - offsetMs) to tomorrow.timeFor(type)
+                    val todayRemTrigger = todayTrigger - offsetMs
+                    if (!mutedToday && todayRemTrigger > nowMillis + 5_000L) {
+                        todayRemTrigger to today.timeFor(type)
+                    } else {
+                        (triggerMillisFor(tomorrowCal, tomorrow.timeFor(type)) - offsetMs) to tomorrow.timeFor(type)
+                    }
                 }
 
                 scheduleSingle(
@@ -194,7 +223,7 @@ object PrayerAlarmScheduler {
     ): String {
         val alertSig = PrayerType.entries.joinToString(";") { t ->
             val c = prefs.alertConfigs[t]
-            "${t.key}:${c?.alertMode?.key}:${c?.preReminderMinutes}"
+            "${t.key}:${c?.alertMode?.key}:${c?.soundId}:${c?.preReminderMinutes}:${c?.preReminderMode?.key}:${c?.preReminderSoundId}"
         }
         return listOf(
             prefs.selectedCityId,
@@ -205,6 +234,9 @@ object PrayerAlarmScheduler {
             prefs.preReminderEnabled,
             prefs.fridayReminderEnabled,
             prefs.fridayReminderMinutes,
+            prefs.fridayMuteOgleOnTime,
+            prefs.fridayReminderMode.key,
+            prefs.fridayReminderSoundId,
             prefs.autoSilentEnabled,
             prefs.autoSilentDurationMinutes,
             prefs.fridayAutoSilentEnabled,
@@ -374,7 +406,7 @@ object PrayerAlarmScheduler {
         cancelAutoSilentAlarm(context, alarmManager, REQUEST_CODE_FRIDAY_SILENT)
         if (prefs.fridayAutoSilentEnabled) {
             val ogleMode = prefs.alertConfigs[PrayerType.OGLE]?.alertMode ?: AlertMode.SOUND
-            val soundDelayMs = if (ogleMode == AlertMode.SOUND) 15_000L else 0L
+            val soundDelayMs = if (!prefs.shouldSuppressFridayOgleAlert && ogleMode == AlertMode.SOUND) 15_000L else 0L
             val (fridayTriggerAt, _) = resolveNextFridayTrigger(
                 city = city,
                 today = today,
@@ -396,6 +428,50 @@ object PrayerAlarmScheduler {
                 isFridaySilent = true
             )
         }
+    }
+
+    private fun resolveNextTriggerAvoidingFriday(
+        city: com.example.model.TurkishCity,
+        type: PrayerType,
+        today: DailyPrayerTimes,
+        tomorrow: DailyPrayerTimes,
+        nowCal: Calendar,
+        nowMillis: Long,
+        temkinOffsetMinutes: Int,
+        deltaMillis: Long,
+        skipToday: Boolean
+    ): Pair<Long, String> {
+        for (dayOffset in 0..7) {
+            if (skipToday && dayOffset == 0) continue
+            val targetCal = (nowCal.clone() as Calendar).apply {
+                add(Calendar.DAY_OF_YEAR, dayOffset)
+            }
+            if (targetCal.get(Calendar.DAY_OF_WEEK) == Calendar.FRIDAY) continue
+            val timeStr = when (dayOffset) {
+                0 -> today.timeFor(type)
+                1 -> tomorrow.timeFor(type)
+                else -> DiyanetPrayerCalculator.calculateDay(
+                    city,
+                    targetCal.get(Calendar.YEAR),
+                    targetCal.get(Calendar.MONTH) + 1,
+                    targetCal.get(Calendar.DAY_OF_MONTH),
+                    temkinOffsetMinutes
+                ).timeFor(type)
+            }
+            val triggerMillis = triggerMillisFor(targetCal, timeStr) + deltaMillis
+            if (triggerMillis > nowMillis + 5_000L) {
+                return triggerMillis to timeStr
+            }
+        }
+        val fallbackCal = (nowCal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 2) }
+        val fallbackTime = DiyanetPrayerCalculator.calculateDay(
+            city,
+            fallbackCal.get(Calendar.YEAR),
+            fallbackCal.get(Calendar.MONTH) + 1,
+            fallbackCal.get(Calendar.DAY_OF_MONTH),
+            temkinOffsetMinutes
+        ).timeFor(type)
+        return (triggerMillisFor(fallbackCal, fallbackTime) + deltaMillis) to fallbackTime
     }
 
     private fun resolveNextFridayTrigger(

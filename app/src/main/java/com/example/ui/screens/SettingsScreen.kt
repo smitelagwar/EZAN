@@ -35,12 +35,14 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.alarm.LiveCountdownNotificationHelper
 import com.example.audio.EzanAudioFocusPlayer
+import com.example.model.AlertMode
 import com.example.model.AnimationLevel
 import com.example.model.BuiltInSounds
 import com.example.model.FastingViewMode
 import com.example.model.PrayerType
 import com.example.model.ThemeMode
 import com.example.ui.VakitUiState
+import com.example.ui.components.PrayerAlertSheetTab
 import com.example.ui.components.VakitMotionEase
 import com.example.ui.components.vakitSuccessGreen
 import com.example.ui.screens.settings.SettingsActionRow
@@ -91,6 +93,8 @@ fun SettingsScreen(
     onOpenCityPicker: () -> Unit,
     onSync30Days: () -> Unit,
     onSyncAnnualCache: () -> Unit,
+    onCancelAnnualCache: () -> Unit = {},
+    onClearPrayerCache: () -> Unit = {},
     onToggleBackgroundAutoRefresh: (Boolean) -> Unit,
     onPinHomeWidget: () -> Unit,
     onToggleElderlyReadingMode: (Boolean) -> Unit,
@@ -98,8 +102,15 @@ fun SettingsScreen(
     onPreviewCurrentEzanVolume: () -> Unit,
     onTogglePreReminder: (Boolean) -> Unit,
     onSelectPreReminderMinutesAll: (Int) -> Unit,
+    onSelectPreReminderModeAll: (AlertMode) -> Unit = {},
+    onSelectPreReminderSoundAll: (String, String) -> Unit = { _, _ -> },
+    onToggleSinglePrayerPreReminder: (PrayerType, Boolean) -> Unit = { _, _ -> },
+    onSetPrayerOnTimeMode: (PrayerType, AlertMode) -> Unit = { _, _ -> },
     onToggleFridayReminder: (Boolean) -> Unit,
     onSelectFridayReminderMinutes: (Int) -> Unit,
+    onToggleFridayMuteOgleOnTime: (Boolean) -> Unit = {},
+    onSelectFridayReminderMode: (AlertMode) -> Unit = {},
+    onSelectFridayReminderSoundId: (String, String) -> Unit = { _, _ -> },
     onToggleFridayAutoSilent: (Boolean) -> Unit,
     onSelectFridayAutoSilentDuration: (Int) -> Unit,
     onToggleAutoSilent: (Boolean) -> Unit,
@@ -110,6 +121,7 @@ fun SettingsScreen(
     onToggleBuiltInPreview: (String) -> Unit,
     onApplyBuiltInToAll: (String, String) -> Unit,
     onConfigurePrayer: (PrayerType) -> Unit,
+    onConfigurePrayerWithTab: ((PrayerType, PrayerAlertSheetTab) -> Unit)? = null,
     onRequestNotificationPermission: () -> Unit,
     onRequestExactAlarmPermission: () -> Unit,
     onRequestFullScreenIntentPermission: () -> Unit,
@@ -186,9 +198,23 @@ fun SettingsScreen(
                         onPreviewCurrentEzanVolume = onPreviewCurrentEzanVolume,
                         onToggleBuiltInPreview = onToggleBuiltInPreview,
                         onApplyBuiltInToAll = onApplyBuiltInToAll,
+                        onSetPrayerOnTimeMode = onSetPrayerOnTimeMode,
                         onTogglePreReminder = onTogglePreReminder,
                         onSelectPreReminderMinutesAll = onSelectPreReminderMinutesAll,
-                        onConfigurePrayer = onConfigurePrayer,
+                        onSelectPreReminderModeAll = onSelectPreReminderModeAll,
+                        onSelectPreReminderSoundAll = onSelectPreReminderSoundAll,
+                        onToggleSinglePrayerPreReminder = onToggleSinglePrayerPreReminder,
+                        onToggleFridayReminder = onToggleFridayReminder,
+                        onSelectFridayReminderMinutes = onSelectFridayReminderMinutes,
+                        onToggleFridayMuteOgleOnTime = onToggleFridayMuteOgleOnTime,
+                        onSelectFridayReminderMode = onSelectFridayReminderMode,
+                        onSelectFridayReminderSoundId = onSelectFridayReminderSoundId,
+                        onToggleFridayAutoSilent = onToggleFridayAutoSilent,
+                        onSelectFridayAutoSilentDuration = onSelectFridayAutoSilentDuration,
+                        onConfigurePrayer = { prayer, tab ->
+                            val handler = onConfigurePrayerWithTab
+                            if (handler != null) handler(prayer, tab) else onConfigurePrayer(prayer)
+                        },
                         modifier = Modifier.weight(1f)
                     )
 
@@ -201,6 +227,7 @@ fun SettingsScreen(
                         onToggleBuiltInPreview = onToggleBuiltInPreview,
                         onToggleFridayReminder = onToggleFridayReminder,
                         onSelectFridayReminderMinutes = onSelectFridayReminderMinutes,
+                        onToggleFridayMuteOgleOnTime = onToggleFridayMuteOgleOnTime,
                         onToggleFridayAutoSilent = onToggleFridayAutoSilent,
                         onSelectFridayAutoSilentDuration = onSelectFridayAutoSilentDuration,
                         onToggleAutoSilent = onToggleAutoSilent,
@@ -216,6 +243,8 @@ fun SettingsScreen(
                         onOpenCityPicker = onOpenCityPicker,
                         onSync30Days = onSync30Days,
                         onSyncAnnualCache = onSyncAnnualCache,
+                        onCancelAnnualCache = onCancelAnnualCache,
+                        onClearPrayerCache = onClearPrayerCache,
                         onToggleBackgroundAutoRefresh = onToggleBackgroundAutoRefresh,
                         onToggleElderlyReadingMode = onToggleElderlyReadingMode,
                         onSelectThemeMode = onSelectThemeMode,
@@ -270,11 +299,7 @@ private fun SettingsHubContent(
     val currentStep = EzanAudioFocusPlayer.percentToHardwareStep(prefs.ezanVolumePercent, maxSteps)
     val activeSoundTitle = BuiltInSounds.findById(prefs.alertConfigs[PrayerType.OGLE]?.soundId).title
         .substringBefore(" ")
-    val themeSummary = when (prefs.themeMode) {
-        ThemeMode.DYNAMIC -> "Sistem"
-        ThemeMode.LIGHT -> "Açık"
-        ThemeMode.DARK -> "Koyu"
-    }
+    val themeSummary = prefs.themeMode.label
     val specialSummary = buildList {
         if (prefs.sahurAlarmEnabled) add("Sahur")
         if (prefs.fridayReminderEnabled || prefs.fridayAutoSilentEnabled) add("Cuma")

@@ -36,16 +36,21 @@ class ExampleRobolectricTest {
     fun `pre-prayer options and friday independent silent alarm scheduling work`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         assertEquals(listOf(30, 20, 15, 10, 5, 3), UserPreferences.PRE_REMINDER_OPTIONS)
-        assertEquals(listOf(60, 45, 30, 20, 15), UserPreferences.FRIDAY_REMINDER_OPTIONS)
+        assertEquals(listOf(60, 45, 30, 20, 15, 10, 5), UserPreferences.FRIDAY_REMINDER_OPTIONS)
         assertEquals(listOf(30, 45, 60, 75), UserPreferences.FRIDAY_SILENT_DURATIONS)
 
         val defaultPrefs = UserPreferences()
-        assertTrue(defaultPrefs.preReminderEnabled)
-        assertTrue(defaultPrefs.fridayReminderEnabled)
-        assertTrue(PrayerType.entries.all { it.defaultReminderMinutes == 15 })
+        assertFalse("Pre-reminders must be OFF by default", defaultPrefs.preReminderEnabled)
+        assertFalse("Friday special mode must be OFF by default until enabled", defaultPrefs.fridayReminderEnabled)
+        assertTrue("Friday Mosque Mode mutes Öğle on-time when enabled", defaultPrefs.fridayMuteOgleOnTime)
+        assertTrue(PrayerType.entries.all { it.defaultReminderMinutes == 0 })
 
-        // Schedule with daily autoSilent OFF but Friday autoSilent ON
+        // Schedule with pre-reminders enabled and daily autoSilent OFF, Friday reminder + Friday autoSilent ON
         val fridayPrefs = defaultPrefs.copy(
+            preReminderEnabled = true,
+            alertConfigs = PrayerType.entries.associateWith {
+                com.example.model.PrayerAlertConfig(prayerType = it, preReminderMinutes = 15)
+            },
             autoSilentEnabled = false,
             fridayReminderEnabled = true,
             fridayReminderMinutes = 30,
@@ -56,7 +61,8 @@ class ExampleRobolectricTest {
         val today = DiyanetPrayerCalculator.calculateDay(city, 2026, 12, 29, 0)
         val tomorrow = DiyanetPrayerCalculator.calculateDay(city, 2026, 12, 30, 0)
 
-        PrayerAlarmScheduler.scheduleUpcomingAlarms(context, fridayPrefs, today, tomorrow)
+        PrayerAlarmScheduler.invalidateScheduleCache()
+        PrayerAlarmScheduler.scheduleUpcomingAlarms(context, fridayPrefs, today, tomorrow, forceReschedule = true)
 
         val alarmManager = context.getSystemService(AlarmManager::class.java)!!
         val scheduledAlarms = Shadows.shadowOf(alarmManager).scheduledAlarms

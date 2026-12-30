@@ -89,7 +89,7 @@
     <string name="compat_status_ok">Hazır</string>
     <string name="compat_status_action">İzin Ver</string>
     <string name="compat_status_active">Etkin</string>
-    <string name="theme_dynamic">Dinamik</string>
+    <string name="theme_dynamic">Otomatik</string>
     <string name="theme_light">Açık</string>
     <string name="theme_dark">Koyu</string>
     <string name="temkin_offset_label">Genel Vakit İnce Ayarı (dk)</string>
@@ -163,6 +163,7 @@
     <string name="reset_to_default_makam">Dahili Makamlara Dön</string>
 
     <!-- 5-Step OOBE Onboarding Wizard -->
+    <string name="welcome_subtitle">Sade, dingin ve tam vaktinde.</string>
     <string name="oobe_start_button">Kuruluma Başla</string>
     <string name="oobe_continue_button">Devam Et</string>
     <string name="oobe_finish_button">ezan vakti\'ni başlat</string>

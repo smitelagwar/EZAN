@@ -52,6 +52,9 @@ class PreferencesRepository(private val context: Context) {
     private val keyDefaultPreReminderMinutes = intPreferencesKey("default_pre_reminder_minutes")
     private val keyFridayReminderEnabled = booleanPreferencesKey("friday_reminder_enabled")
     private val keyFridayReminderMinutes = intPreferencesKey("friday_reminder_minutes")
+    private val keyFridayMuteOgleOnTime = booleanPreferencesKey("friday_mute_ogle_on_time")
+    private val keyFridayReminderMode = stringPreferencesKey("friday_reminder_mode")
+    private val keyFridayReminderSoundId = stringPreferencesKey("friday_reminder_sound_id")
     private val keyFridayAutoSilentEnabled = booleanPreferencesKey("friday_auto_silent_enabled")
     private val keyFridayAutoSilentDuration = intPreferencesKey("friday_auto_silent_duration_minutes")
     private val keyLiveCountdownNotification = booleanPreferencesKey("live_countdown_notification_enabled")
@@ -68,19 +71,25 @@ class PreferencesRepository(private val context: Context) {
     private fun customUriKey(type: PrayerType) = stringPreferencesKey("alert_custom_uri_${type.key}")
     private fun customNameKey(type: PrayerType) = stringPreferencesKey("alert_custom_name_${type.key}")
     private fun reminderKey(type: PrayerType) = intPreferencesKey("alert_reminder_${type.key}")
+    private fun preModeKey(type: PrayerType) = stringPreferencesKey("alert_pre_mode_${type.key}")
+    private fun preSoundKey(type: PrayerType) = stringPreferencesKey("alert_pre_sound_${type.key}")
 
     val preferencesFlow: Flow<UserPreferences> = context.vakitDataStore.data.map { prefs ->
         val defaultPreReminder = (prefs[keyDefaultPreReminderMinutes] ?: 15).let { mins ->
             if (mins in UserPreferences.PRE_REMINDER_OPTIONS) mins else 15
         }
         val configs = PrayerType.entries.associateWith { type ->
+            val rawPreMode = AlertMode.fromKey(prefs[preModeKey(type)] ?: AlertMode.SOUND.key)
+            val resolvedPreMode = if (rawPreMode == AlertMode.SILENT) AlertMode.SOUND else rawPreMode
             PrayerAlertConfig(
                 prayerType = type,
                 alertMode = AlertMode.fromKey(prefs[modeKey(type)] ?: type.defaultAlertMode.key),
                 soundId = prefs[soundKey(type)] ?: type.defaultSoundId,
                 customRingtoneUri = prefs[customUriKey(type)]?.takeIf { it.isNotBlank() },
                 customRingtoneName = prefs[customNameKey(type)]?.takeIf { it.isNotBlank() },
-                preReminderMinutes = prefs[reminderKey(type)] ?: type.defaultReminderMinutes
+                preReminderMinutes = prefs[reminderKey(type)] ?: type.defaultReminderMinutes,
+                preReminderMode = resolvedPreMode,
+                preReminderSoundId = prefs[preSoundKey(type)]?.takeIf { it.isNotBlank() } ?: "zil_huzur"
             )
         }
         val baseCity = TurkeyCitiesData.findById(prefs[keySelectedCity])
@@ -112,12 +121,17 @@ class PreferencesRepository(private val context: Context) {
             autoSilentDurationMinutes = (prefs[keyAutoSilentDuration] ?: 15).let { dur ->
                 if (dur in UserPreferences.AUTO_SILENT_DURATIONS) dur else 15
             },
-            preReminderEnabled = prefs[keyPreReminderEnabled] ?: true,
+            preReminderEnabled = prefs[keyPreReminderEnabled] ?: false,
             defaultPreReminderMinutes = defaultPreReminder,
-            fridayReminderEnabled = prefs[keyFridayReminderEnabled] ?: true,
-            fridayReminderMinutes = (prefs[keyFridayReminderMinutes] ?: 30).let { mins ->
-                if (mins in UserPreferences.FRIDAY_REMINDER_OPTIONS) mins else 30
+            fridayReminderEnabled = prefs[keyFridayReminderEnabled] ?: false,
+            fridayReminderMinutes = (prefs[keyFridayReminderMinutes] ?: 15).let { mins ->
+                if (mins in UserPreferences.FRIDAY_REMINDER_OPTIONS) mins else 15
             },
+            fridayMuteOgleOnTime = prefs[keyFridayMuteOgleOnTime] ?: true,
+            fridayReminderMode = AlertMode.fromKey(prefs[keyFridayReminderMode] ?: AlertMode.SOUND.key).let {
+                if (it == AlertMode.SILENT) AlertMode.SOUND else it
+            },
+            fridayReminderSoundId = prefs[keyFridayReminderSoundId]?.takeIf { it.isNotBlank() } ?: "zil_huzur",
             fridayAutoSilentEnabled = prefs[keyFridayAutoSilentEnabled] ?: false,
             fridayAutoSilentDurationMinutes = (prefs[keyFridayAutoSilentDuration] ?: 45).let { dur ->
                 if (dur in UserPreferences.FRIDAY_SILENT_DURATIONS) dur else 45
@@ -247,15 +261,77 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun applyPreReminderModeToAllPrayers(mode: AlertMode) {
+        val safeMode = if (mode == AlertMode.SILENT) AlertMode.VIBRATE else mode
+        context.vakitDataStore.edit { prefs ->
+            for (type in PrayerType.entries) {
+                prefs[preModeKey(type)] = safeMode.key
+            }
+        }
+    }
+
+    suspend fun applyPreReminderSoundToAllPrayers(soundId: String) {
+        context.vakitDataStore.edit { prefs ->
+            for (type in PrayerType.entries) {
+                prefs[preModeKey(type)] = AlertMode.SOUND.key
+                prefs[preSoundKey(type)] = soundId
+            }
+        }
+    }
+
+    suspend fun toggleSinglePrayerPreReminder(type: PrayerType, enabled: Boolean) {
+        context.vakitDataStore.edit { prefs ->
+            if (enabled) {
+                val fallback = (prefs[keyDefaultPreReminderMinutes] ?: 15).let { mins ->
+                    if (mins in UserPreferences.PRE_REMINDER_OPTIONS) mins else 15
+                }
+                val current = prefs[reminderKey(type)] ?: 0
+                prefs[reminderKey(type)] = if (current > 0) current else fallback
+                prefs[keyPreReminderEnabled] = true
+            } else {
+                prefs[reminderKey(type)] = 0
+                val anyLeft = PrayerType.entries.any { t ->
+                    val mins = if (t == type) 0 else (prefs[reminderKey(t)] ?: t.defaultReminderMinutes)
+                    mins > 0
+                }
+                if (!anyLeft) {
+                    prefs[keyPreReminderEnabled] = false
+                }
+            }
+        }
+    }
+
+    suspend fun setPrayerOnTimeMode(type: PrayerType, mode: AlertMode) {
+        context.vakitDataStore.edit { prefs ->
+            prefs[modeKey(type)] = mode.key
+        }
+    }
+
     suspend fun setFridayReminderEnabled(enabled: Boolean) {
         context.vakitDataStore.edit { it[keyFridayReminderEnabled] = enabled }
     }
 
     suspend fun setFridayReminderMinutes(minutes: Int) {
-        val valid = if (minutes in UserPreferences.FRIDAY_REMINDER_OPTIONS) minutes else 30
+        val valid = if (minutes in UserPreferences.FRIDAY_REMINDER_OPTIONS) minutes else 15
         context.vakitDataStore.edit { prefs ->
             prefs[keyFridayReminderEnabled] = true
             prefs[keyFridayReminderMinutes] = valid
+        }
+    }
+
+    suspend fun setFridayMuteOgleOnTime(enabled: Boolean) {
+        context.vakitDataStore.edit { it[keyFridayMuteOgleOnTime] = enabled }
+    }
+
+    suspend fun setFridayReminderMode(mode: AlertMode) {
+        val safeMode = if (mode == AlertMode.SILENT) AlertMode.VIBRATE else mode
+        context.vakitDataStore.edit { it[keyFridayReminderMode] = safeMode.key }
+    }
+
+    suspend fun setFridayReminderSoundId(soundId: String) {
+        context.vakitDataStore.edit { prefs ->
+            prefs[keyFridayReminderMode] = AlertMode.SOUND.key
+            prefs[keyFridayReminderSoundId] = soundId
         }
     }
 
@@ -308,14 +384,25 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun updatePrayerAlert(config: PrayerAlertConfig) {
         val type = config.prayerType
+        val safePreMode = if (config.preReminderMode == AlertMode.SILENT) AlertMode.SOUND else config.preReminderMode
         context.vakitDataStore.edit { prefs ->
             prefs[modeKey(type)] = config.alertMode.key
             prefs[soundKey(type)] = config.soundId
             prefs[customUriKey(type)] = config.customRingtoneUri.orEmpty()
             prefs[customNameKey(type)] = config.customRingtoneName.orEmpty()
             prefs[reminderKey(type)] = config.preReminderMinutes
+            prefs[preModeKey(type)] = safePreMode.key
+            prefs[preSoundKey(type)] = config.preReminderSoundId
             if (config.preReminderMinutes > 0) {
                 prefs[keyPreReminderEnabled] = true
+            } else {
+                val anyLeft = PrayerType.entries.any { t ->
+                    val mins = if (t == type) 0 else (prefs[reminderKey(t)] ?: t.defaultReminderMinutes)
+                    mins > 0
+                }
+                if (!anyLeft) {
+                    prefs[keyPreReminderEnabled] = false
+                }
             }
         }
     }

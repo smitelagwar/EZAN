@@ -208,27 +208,28 @@ fun VakitHeroCard(
                     center = Offset(w * 0.5f, h * 0.42f)
                 )
 
-                // Subtle architectural Gün meridian semicircles in top-right background
-                val markSize = minOf(w, h) * 0.85f
-                val ox = w - markSize * 0.62f
-                val oy = -markSize * 0.14f
+                // Subtle architectural #26 Minare & Çeyrek Kubbe watermark in top-right background
+                val markSize = minOf(w, h) * 0.82f
+                val ox = w - markSize * 0.68f
+                val oy = -markSize * 0.10f
                 val u = markSize / 100f
-                val watermarkColor = VakitBrandColors.GunPaper.copy(alpha = 0.035f)
+                val watermarkColor = VakitBrandColors.WarmSand.copy(alpha = 0.04f)
 
-                val pieceA = Path().apply {
-                    moveTo(ox + 48f * u, oy + 14f * u)
-                    cubicTo(ox + 33.6f * u, oy + 14f * u, ox + 22f * u, oy + 25.6f * u, ox + 22f * u, oy + 40f * u)
-                    cubicTo(ox + 22f * u, oy + 54.4f * u, ox + 33.6f * u, oy + 66f * u, ox + 48f * u, oy + 66f * u)
+                val minaretPath = Path().apply {
+                    moveTo(ox + 19f * u, oy + 16f * u)
+                    lineTo(ox + 33f * u, oy + 16f * u)
+                    lineTo(ox + 33f * u, oy + 84f * u)
+                    lineTo(ox + 19f * u, oy + 84f * u)
                     close()
                 }
-                val pieceB = Path().apply {
-                    moveTo(ox + 52f * u, oy + 86f * u)
-                    cubicTo(ox + 66.4f * u, oy + 86f * u, ox + 78f * u, oy + 74.4f * u, ox + 78f * u, oy + 60f * u)
-                    cubicTo(ox + 78f * u, oy + 45.6f * u, ox + 66.4f * u, oy + 34f * u, ox + 52f * u, oy + 34f * u)
+                val domePath = Path().apply {
+                    moveTo(ox + 39f * u, oy + 36f * u)
+                    cubicTo(ox + 64f * u, oy + 36f * u, ox + 81f * u, oy + 54f * u, ox + 81f * u, oy + 84f * u)
+                    lineTo(ox + 39f * u, oy + 84f * u)
                     close()
                 }
-                drawPath(pieceA, color = watermarkColor)
-                drawPath(pieceB, color = watermarkColor)
+                drawPath(minaretPath, color = watermarkColor)
+                drawPath(domePath, color = watermarkColor)
             }
 
             Column(

@@ -1,20 +1,13 @@
 package com.example.ui.screens
 
-import android.provider.Settings
 import androidx.activity.compose.BackHandler
-import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -24,12 +17,12 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -51,19 +44,17 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -84,22 +75,26 @@ import com.example.model.PlaceSearchResult
 import com.example.model.ThemeMode
 import com.example.model.TurkishCity
 import com.example.ui.VakitUiState
-import com.example.ui.components.GunWordmarkFontFamily
-import com.example.ui.components.VakitAnimatedEmblem
+import com.example.ui.branding.logo_morph.LogoStageTheme
+import com.example.ui.branding.logo_morph.LuminousStageBackdrop
+import com.example.ui.branding.logo_morph.OfficialMinaretDomeMark
+import com.example.ui.branding.logo_morph.WelcomeLogoMorphLoop
+import com.example.ui.branding.logo_morph.computeResponsiveLogoSize
+import com.example.ui.branding.logo_morph.isSystemReduceMotionEnabled
 import com.example.ui.components.VakitBrandColors
+import com.example.ui.theme.LocalAnimationLevel
+import com.example.ui.theme.PlusJakartaSansFontFamily
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private val WizardQuintOut = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
-private val WizardEditorialEase = CubicBezierEasing(0.16f, 1f, 0.30f, 1f)
 
 enum class OnboardingStep(
     val stepIndex: Int,
     val key: String,
     val accentColor: Color
 ) {
-    WELCOME(0, "welcome", VakitBrandColors.GunPaper),
+    WELCOME(0, "welcome", VakitBrandColors.WarmSand),
     LOCATION(1, "location", VakitBrandColors.EmeraldStart),
     AUDIO(2, "audio", VakitBrandColors.GoldStart),
     PERMISSIONS(3, "permissions", VakitBrandColors.SapphireStart),
@@ -113,6 +108,7 @@ enum class OnboardingStep(
 fun OnboardingWizardScreen(
     state: VakitUiState,
     isReplayMode: Boolean,
+    isExitingToFinale: Boolean = false,
     onDismissReplay: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onSelectProvince: (TurkishCity) -> Unit,
@@ -144,8 +140,19 @@ fun OnboardingWizardScreen(
         animationSpec = tween(durationMillis = 540, easing = FastOutSlowInEasing),
         label = "oobe_aura_color"
     )
+    // Seamless Brand Emerald (#0F3D34) on Step 1 (matches Native Splash with zero flash),
+    // smoothly transitioning into dark obsidian surface on Steps 2-5
+    val stageBackground by animateColorAsState(
+        targetValue = if (currentStep == OnboardingStep.WELCOME) {
+            VakitBrandColors.BrandEmerald
+        } else {
+            VakitBrandColors.ObsidianDeep
+        },
+        animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+        label = "oobe_stage_bg"
+    )
 
-    BackHandler(enabled = currentStep != OnboardingStep.WELCOME || isReplayMode) {
+    BackHandler(enabled = !isExitingToFinale && (currentStep != OnboardingStep.WELCOME || isReplayMode)) {
         when {
             currentStep == OnboardingStep.LOCATION && !state.onboardingLocationConfirmed && state.pickerDistrict != null -> {
                 onBackToDistricts()
@@ -163,39 +170,48 @@ fun OnboardingWizardScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(VakitBrandColors.ObsidianDeep)
+            .background(stageBackground)
             .drawBehind {
                 if (currentStep != OnboardingStep.WELCOME) {
                     drawCircle(
                         brush = Brush.radialGradient(
                             colors = listOf(
-                                auraColor.copy(alpha = 0.11f),
+                                auraColor.copy(alpha = 0.14f),
                                 Color.Transparent
                             ),
                             center = Offset(size.width * 0.5f, size.height * 0.12f),
-                            radius = size.maxDimension * 0.55f
+                            radius = size.maxDimension * 0.58f
                         ),
-                        radius = size.maxDimension * 0.55f,
+                        radius = size.maxDimension * 0.58f,
                         center = Offset(size.width * 0.5f, size.height * 0.12f)
                     )
                 }
-            }
-            .windowInsetsPadding(WindowInsets.safeDrawing),
+            },
         contentAlignment = Alignment.TopCenter
     ) {
+        if (currentStep == OnboardingStep.WELCOME) {
+            LuminousStageBackdrop(
+                stageTheme = LogoStageTheme.BrandEmerald,
+                focalCenterYFraction = 0.35f,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing)
                 .widthIn(max = 620.dp)
                 .padding(horizontal = 20.dp)
         ) {
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Keep Step 1 pure & uncluttered; smoothly reveal sleek progress bar on Steps 2-5
+            // Step 1 stays pure & uncluttered; Steps 2-5 reveal back arrow, progress bar, and static #26 mark
             OnboardingTopStepperBar(
                 currentStep = currentStep,
                 isReplayMode = isReplayMode,
                 onBack = {
+                    if (isExitingToFinale) return@OnboardingTopStepperBar
                     when {
                         currentStep == OnboardingStep.LOCATION && !state.onboardingLocationConfirmed && state.pickerDistrict != null -> {
                             onBackToDistricts()
@@ -211,7 +227,6 @@ fun OnboardingWizardScreen(
                 onDismissReplay = onDismissReplay
             )
 
-            // Silky 60 FPS GPU-Accelerated Directional Step Transitions
             AnimatedContent(
                 targetState = currentStep,
                 transitionSpec = {
@@ -287,7 +302,8 @@ fun OnboardingWizardScreen(
                             state = state,
                             onSelectThemeMode = onSelectThemeMode,
                             onToggleElderlyReadingMode = onToggleElderlyReadingMode,
-                            onFinish = onCompleteSetup
+                            onFinish = onCompleteSetup,
+                            isExitingToFinale = isExitingToFinale
                         )
                     }
                 }
@@ -345,13 +361,12 @@ private fun OnboardingTopStepperBar(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // 4 setup steps after Welcome
                 OnboardingStep.entries.drop(1).forEach { step ->
                     val isPassedOrCurrent = step.stepIndex <= currentStep.stepIndex
                     val pillColor by animateColorAsState(
                         targetValue = when {
-                            step == currentStep -> VakitBrandColors.GunPaper
-                            isPassedOrCurrent -> VakitBrandColors.GunPaper.copy(alpha = 0.45f)
+                            step == currentStep -> VakitBrandColors.WarmSand
+                            isPassedOrCurrent -> VakitBrandColors.WarmSand.copy(alpha = 0.45f)
                             else -> VakitBrandColors.ObsidianBorder
                         },
                         animationSpec = tween(280),
@@ -376,8 +391,19 @@ private fun OnboardingTopStepperBar(
                 Icon(
                     painter = painterResource(R.drawable.ic_vakit_clear),
                     contentDescription = stringResource(R.string.close_cd),
-                    tint = VakitBrandColors.TextSecondary,
+                    tint = if (showStepper) VakitBrandColors.TextSecondary else VakitBrandColors.WarmSand.copy(alpha = 0.8f),
                     modifier = Modifier.size(20.dp)
+                )
+            }
+        } else if (showStepper) {
+            // Section 5.1: Small static #26 official icon anchors brand continuity on Steps 2-5
+            Box(
+                modifier = Modifier.size(48.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                OfficialMinaretDomeMark(
+                    logoSize = 32.dp,
+                    iconFillColor = VakitBrandColors.WarmSand.copy(alpha = 0.92f)
                 )
             }
         } else {
@@ -387,210 +413,142 @@ private fun OnboardingTopStepperBar(
 }
 
 /**
- * Step 1: Ultra-minimal, pure architectural Welcome Hero matching the Gün splash aesthetic.
- * Zero filler paragraphs or verbose cards — only the animated logo, wordmark, 3 clean SVG badges,
- * and a tactile spring-pressable start button.
+ * Mode A — Ambient Welcome Screen (Section 5.1).
+ *
+ * - Upper/Center (~55%): Clamped dynamic-size 8-icon morph loop in Warm Sand (#E8DFC8)
+ *   over Brand Emerald (#0F3D34). Pure flat fill, zero shadows/blur/glows.
+ * - Lower (~45%):
+ *   - Title: "Ezan Vakti" (Plus Jakarta Sans SemiBold)
+ *   - Subtitle: "Sade, dingin ve tam vaktinde."
+ *   - Primary CTA Button: "Kuruluma Başla" (Always immediately clickable, never makes user wait!)
+ * - Graceful exit: On CTA tap, logo smoothly shrinks (1.0 -> 0.85) & fades out in 250ms before
+ *   entering Step 2 (Location), disposing the background loop immediately (Problem 11).
  */
 @Composable
 private fun WelcomeStepContent(
     onStart: () -> Unit
 ) {
     val context = LocalContext.current
-    val animationsDisabled = remember(context) {
-        runCatching {
-            Settings.Global.getFloat(
-                context.contentResolver,
-                Settings.Global.ANIMATOR_DURATION_SCALE,
-                1f
-            ) == 0f
-        }.getOrDefault(false)
-    }
+    val animLevel = LocalAnimationLevel.current
+    val scope = rememberCoroutineScope()
+    val stageTheme = LogoStageTheme.BrandEmerald
 
-    val wordmarkProgress = remember { Animatable(if (animationsDisabled) 1f else 0f) }
-    val chip0 = remember { Animatable(if (animationsDisabled) 1f else 0f) }
-    val chip1 = remember { Animatable(if (animationsDisabled) 1f else 0f) }
-    val chip2 = remember { Animatable(if (animationsDisabled) 1f else 0f) }
-    val buttonAlpha = remember { Animatable(if (animationsDisabled) 1f else 0f) }
-    val buttonOffsetY = remember { Animatable(if (animationsDisabled) 0f else 28f) }
+    val systemReduceMotion = remember(context) { isSystemReduceMotionEnabled(context) }
+    val skipExitAnim = systemReduceMotion || !animLevel.allowsMotion
 
-    // Subtle whisper-quiet ambient breathing halo (pure draw-phase, zero recomposition)
-    val infiniteTransition = rememberInfiniteTransition(label = "welcome_ambient")
-    val haloBreath by infiniteTransition.animateFloat(
-        initialValue = 0.035f,
-        targetValue = 0.08f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 3200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "welcome_halo_alpha"
-    )
+    var isExiting by remember { mutableStateOf(false) }
+    val exitLogoScale = remember { Animatable(1f) }
+    val exitLogoAlpha = remember { Animatable(1f) }
 
-    LaunchedEffect(animationsDisabled) {
-        if (animationsDisabled) return@LaunchedEffect
-        delay(620L)
-        coroutineScope {
-            launch {
-                wordmarkProgress.animateTo(1f, tween(480, easing = WizardEditorialEase))
+    fun triggerStart() {
+        if (isExiting) return
+        isExiting = true
+        if (skipExitAnim) {
+            onStart()
+            return
+        }
+        scope.launch {
+            // Section 5.1: Smooth non-abrupt exit (scale 1.0 -> 0.85, opacity 1 -> 0, 250ms)
+            coroutineScope {
+                launch {
+                    exitLogoScale.animateTo(0.85f, tween(250, easing = FastOutSlowInEasing))
+                }
+                launch {
+                    exitLogoAlpha.animateTo(0f, tween(250, easing = FastOutSlowInEasing))
+                }
             }
-            launch {
-                delay(180L)
-                chip0.animateTo(1f, spring(dampingRatio = 0.80f, stiffness = 260f))
-            }
-            launch {
-                delay(250L)
-                chip1.animateTo(1f, spring(dampingRatio = 0.80f, stiffness = 260f))
-            }
-            launch {
-                delay(320L)
-                chip2.animateTo(1f, spring(dampingRatio = 0.80f, stiffness = 260f))
-            }
-            launch {
-                delay(360L)
-                launch { buttonAlpha.animateTo(1f, tween(380, easing = FastOutSlowInEasing)) }
-                launch { buttonOffsetY.animateTo(0f, tween(440, easing = WizardQuintOut)) }
-            }
+            onStart()
         }
     }
 
-    Column(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .padding(bottom = 24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+            .padding(bottom = 24.dp)
+            .testTag("welcome_mode_a_screen")
     ) {
-        Spacer(modifier = Modifier.weight(1f))
+        val baseLogoSize = computeResponsiveLogoSize(maxWidth, maxHeight)
+        val logoSize = minOf(baseLogoSize, (maxHeight * 0.48f).coerceAtLeast(156.dp))
+        val isHighRes = minOf(maxWidth, maxHeight) >= 600.dp
 
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier.drawBehind {
-                if (!animationsDisabled) {
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                VakitBrandColors.GunPaper.copy(alpha = haloBreath),
-                                Color.Transparent
-                            ),
-                            center = center,
-                            radius = size.maxDimension * 0.92f
-                        ),
-                        radius = size.maxDimension * 0.92f,
-                        center = center
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            // Upper/Middle 58%: Centered Bold 8-Icon Architectural Morph Stage
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(0.58f),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier.graphicsLayer {
+                        scaleX = exitLogoScale.value
+                        scaleY = exitLogoScale.value
+                        alpha = exitLogoAlpha.value
+                    },
+                    contentAlignment = Alignment.Center
+                ) {
+                    WelcomeLogoMorphLoop(
+                        logoSize = logoSize,
+                        iconFillColor = stageTheme.iconFill,
+                        isHighResDisplay = isHighRes
                     )
                 }
             }
-        ) {
-            VakitAnimatedEmblem(
-                size = 156.dp,
-                logoColor = VakitBrandColors.GunPaper,
-                playIntroAnimation = true,
-                fastMode = false
-            )
-        }
 
-        Spacer(modifier = Modifier.height(10.dp))
+            // Lower 42%: Brand Title, Subtitle & Immediately Active Primary CTA
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(0.42f),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                ) {
+                    Text(
+                        text = "Ezan Vakti",
+                        style = MaterialTheme.typography.headlineMedium.copy(
+                            fontFamily = PlusJakartaSansFontFamily,
+                            fontSize = 34.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = (-0.4).sp
+                        ),
+                        color = stageTheme.iconFill,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.testTag("welcome_brand_title")
+                    )
 
-        // Editorial masked wordmark reveal
-        Box(
-            modifier = Modifier
-                .clipToBounds()
-                .padding(horizontal = 12.dp, vertical = 2.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            val wp = wordmarkProgress.value.coerceIn(0f, 1f)
-            Text(
-                text = stringResource(R.string.app_name),
-                style = MaterialTheme.typography.headlineMedium.copy(
-                    fontFamily = GunWordmarkFontFamily,
-                    fontSize = 28.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = (1.4f * (1f - wp) + 0.15f).sp
-                ),
-                color = VakitBrandColors.GunPaper.copy(alpha = wp),
-                textAlign = TextAlign.Center,
-                modifier = Modifier.graphicsLayer {
-                    translationY = 28f * (1f - wp)
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Text(
+                        text = stringResource(R.string.welcome_subtitle),
+                        style = MaterialTheme.typography.bodyLarge.copy(
+                            fontFamily = PlusJakartaSansFontFamily,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Normal,
+                            letterSpacing = 0.1.sp
+                        ),
+                        color = stageTheme.statusText,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.testTag("welcome_subtitle")
+                    )
                 }
-            )
-        }
 
-        Spacer(modifier = Modifier.height(34.dp))
-
-        // 3 Ultra-Clean Minimalist SVG Badges (Zero verbose descriptions)
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            MinimalSvgBadge(
-                iconRes = R.drawable.ic_vakit_clock,
-                label = "Vakitler",
-                progress = chip0.value
-            )
-            MinimalSvgBadge(
-                iconRes = R.drawable.ic_vakit_pin,
-                label = "Konum",
-                progress = chip1.value
-            )
-            MinimalSvgBadge(
-                iconRes = R.drawable.ic_vakit_bell,
-                label = "Bildirim",
-                progress = chip2.value
-            )
-        }
-
-        Spacer(modifier = Modifier.weight(1.2f))
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .graphicsLayer {
-                    alpha = buttonAlpha.value
-                    translationY = buttonOffsetY.value
-                }
-        ) {
-            OnboardingPrimaryButton(
-                label = stringResource(R.string.oobe_start_button),
-                accentColor = VakitBrandColors.GunPaper,
-                onClick = onStart,
-                testTag = "oobe_start_btn"
-            )
-        }
-    }
-}
-
-@Composable
-private fun MinimalSvgBadge(
-    @DrawableRes iconRes: Int,
-    label: String,
-    progress: Float
-) {
-    val p = progress.coerceIn(0f, 1f)
-    Surface(
-        shape = CircleShape,
-        color = VakitBrandColors.ObsidianCard.copy(alpha = 0.72f),
-        border = BorderStroke(1.dp, VakitBrandColors.ObsidianBorder.copy(alpha = 0.65f)),
-        modifier = Modifier.graphicsLayer {
-            alpha = p
-            translationY = 18f * (1f - p)
-            scaleX = 0.92f + 0.08f * p
-            scaleY = 0.92f + 0.08f * p
-        }
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                painter = painterResource(iconRes),
-                contentDescription = null,
-                tint = VakitBrandColors.GunPaper.copy(alpha = 0.88f),
-                modifier = Modifier.size(16.dp)
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                color = VakitBrandColors.GunPaper.copy(alpha = 0.86f)
-            )
+                // Always active from frame 0 — never forces user to wait for loop completion
+                OnboardingPrimaryButton(
+                    label = stringResource(R.string.oobe_start_button),
+                    accentColor = stageTheme.primaryButtonContainer,
+                    contentColor = stageTheme.primaryButtonContent,
+                    enabled = !isExiting,
+                    onClick = { triggerStart() },
+                    testTag = "oobe_start_btn"
+                )
+            }
         }
     }
 }
@@ -600,12 +558,14 @@ internal fun OnboardingPrimaryButton(
     label: String,
     accentColor: Color,
     onClick: () -> Unit,
-    testTag: String
+    testTag: String,
+    contentColor: Color = VakitBrandColors.ObsidianDeep,
+    enabled: Boolean = true
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (isPressed) 0.965f else 1f,
+        targetValue = if (isPressed && enabled) 0.965f else 1f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioNoBouncy,
             stiffness = Spring.StiffnessMedium
@@ -615,11 +575,14 @@ internal fun OnboardingPrimaryButton(
 
     Button(
         onClick = onClick,
+        enabled = enabled,
         interactionSource = interactionSource,
         shape = RoundedCornerShape(18.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = accentColor,
-            contentColor = VakitBrandColors.ObsidianDeep
+            contentColor = contentColor,
+            disabledContainerColor = accentColor.copy(alpha = 0.6f),
+            disabledContentColor = contentColor.copy(alpha = 0.6f)
         ),
         modifier = Modifier
             .fillMaxWidth()

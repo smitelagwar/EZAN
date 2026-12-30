@@ -64,6 +64,7 @@ internal fun SettingsSpecialDaysPage(
     onToggleBuiltInPreview: (String) -> Unit,
     onToggleFridayReminder: (Boolean) -> Unit,
     onSelectFridayReminderMinutes: (Int) -> Unit,
+    onToggleFridayMuteOgleOnTime: (Boolean) -> Unit = {},
     onToggleFridayAutoSilent: (Boolean) -> Unit,
     onSelectFridayAutoSilentDuration: (Int) -> Unit,
     onToggleAutoSilent: (Boolean) -> Unit,
@@ -266,6 +267,14 @@ internal fun SettingsSpecialDaysPage(
                     SettingsSwitchRow(
                         iconRes = R.drawable.ic_vakit_bell,
                         title = "Cuma Öncesi Uyarı",
+                        subtitle = if (prefs.fridayReminderEnabled) {
+                            if (prefs.fridayMuteOgleOnTime) {
+                                "${prefs.fridayReminderMinutes} dk önce uyarır · Cuma ezanı susturulur"
+                            } else {
+                                "Cuma'dan ${prefs.fridayReminderMinutes} dk önce uyarır"
+                            }
+                        } else null,
+                        subtitleAccent = prefs.fridayReminderEnabled,
                         checked = prefs.fridayReminderEnabled,
                         onCheckedChange = onToggleFridayReminder,
                         switchTag = "friday_reminder_switch"
@@ -280,17 +289,49 @@ internal fun SettingsSpecialDaysPage(
                         } else ExitTransition.None
                     ) {
                         val opts = UserPreferences.FRIDAY_REMINDER_OPTIONS.reversed()
-                        SettingsChipRow(
-                            labels = opts.map { "$it dk" },
-                            selectedIndex = opts.indexOf(prefs.fridayReminderMinutes),
-                            onSelect = { idx -> onSelectFridayReminderMinutes(opts[idx]) },
-                            testTags = opts.map { "friday_reminder_$it" },
-                            modifier = Modifier.padding(
-                                start = SettingsGrid.CardHorizontal,
-                                end = SettingsGrid.CardHorizontal,
-                                bottom = 12.dp
+                        val firstRow = opts.take(4)
+                        val secondRow = opts.drop(4)
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(
+                                        start = SettingsGrid.CardHorizontal,
+                                        end = SettingsGrid.CardHorizontal,
+                                        bottom = 12.dp
+                                    ),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                SettingsChipRow(
+                                    labels = firstRow.map { "$it dk" },
+                                    selectedIndex = firstRow.indexOf(prefs.fridayReminderMinutes),
+                                    onSelect = { idx -> onSelectFridayReminderMinutes(firstRow[idx]) },
+                                    testTags = firstRow.map { "friday_reminder_$it" }
+                                )
+                                if (secondRow.isNotEmpty()) {
+                                    SettingsChipRow(
+                                        labels = secondRow.map { "$it dk" },
+                                        selectedIndex = secondRow.indexOf(prefs.fridayReminderMinutes),
+                                        onSelect = { idx -> onSelectFridayReminderMinutes(secondRow[idx]) },
+                                        testTags = secondRow.map { "friday_reminder_$it" }
+                                    )
+                                }
+                            }
+                            SettingsDivider(insetToText = true)
+                            SettingsSwitchRow(
+                                iconRes = R.drawable.ic_vakit_bell_off,
+                                title = "Cuma vaktinde ezan çalmasın",
+                                subtitle = if (prefs.fridayMuteOgleOnTime) {
+                                    "Cuma Öğle ezanı ve bildirimi susturulur"
+                                } else {
+                                    "Cuma günü normal Öğle ezanı da çalar"
+                                },
+                                subtitleAccent = prefs.fridayMuteOgleOnTime,
+                                checked = prefs.fridayMuteOgleOnTime,
+                                onCheckedChange = onToggleFridayMuteOgleOnTime,
+                                switchTag = "special_friday_mute_ogle_switch"
                             )
-                        )
+                        }
                     }
 
                     SettingsDivider(insetToText = true)

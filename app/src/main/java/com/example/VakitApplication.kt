@@ -2,6 +2,8 @@ package com.example
 
 import android.app.Application
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import com.example.audio.PrayerAudioPreviewPlayer
 import com.example.data.PrayerRepository
 import com.example.data.PreferencesRepository
@@ -48,7 +50,16 @@ class AppContainer(context: Context) {
         PrayerRepository(
             dao = database.prayerTimeDao(),
             diyanetApi = diyanetApi,
-            alAdhanApi = alAdhanApi
+            alAdhanApi = alAdhanApi,
+            dbSizeProvider = { VakitDatabase.measureDatabaseSizeBytes(appContext) },
+            isNetworkAvailable = {
+                runCatching {
+                    val cm = appContext.getSystemService(ConnectivityManager::class.java)
+                    val active = cm?.activeNetwork ?: return@runCatching false
+                    val caps = cm.getNetworkCapabilities(active) ?: return@runCatching false
+                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                }.getOrDefault(true)
+            }
         )
     }
     val preferencesRepository: PreferencesRepository by lazy {

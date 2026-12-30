@@ -5,14 +5,21 @@ import com.example.data.local.DiyanetDistrictEntity
 import com.example.data.local.DiyanetProvinceEntity
 import com.example.data.local.PrayerTimeDao
 import com.example.data.remote.AlAdhanApiService
+import com.example.data.remote.ApiRetryPolicy
 import com.example.data.remote.DiyanetEzanVaktiApi
 import com.example.domain.DiyanetPrayerCalculator
+import com.example.model.AnnualSyncProgress
+import com.example.model.CacheDiagnostics
 import com.example.model.DailyPrayerTimes
 import com.example.model.DistrictOption
 import com.example.model.PrayerDataSource
 import com.example.model.TurkishCity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.util.Calendar
@@ -21,7 +28,11 @@ import java.util.Locale
 class PrayerRepository(
     private val dao: PrayerTimeDao,
     private val diyanetApi: DiyanetEzanVaktiApi,
-    private val alAdhanApi: AlAdhanApiService
+    private val alAdhanApi: AlAdhanApiService,
+    private val dbSizeProvider: () -> Long = { 0L },
+    private val isNetworkAvailable: () -> Boolean = { true },
+    private val retryDelayFn: suspend (Long) -> Unit = { kotlinx.coroutines.delay(it) },
+    private val monthlyPaceDelayMs: Long = 350L
 ) {
 
     fun observeMonth(
@@ -57,6 +68,30 @@ class PrayerRepository(
     fun observeUpcomingCachedDaysCount(city: TurkishCity, fromDateIso: String): Flow<Int> =
         dao.observeUpcomingSyncedDaysCount(city.cacheKey, fromDateIso)
 
+    fun observeCacheDiagnostics(
+        city: TurkishCity,
+        fromDateIso: String,
+        lastBackgroundSyncMillis: Long = 0L
+    ): Flow<CacheDiagnostics> = combine(
+        dao.observeCacheSourceStats(city.cacheKey, fromDateIso),
+        dao.observeDistinctCachedCitiesCount(),
+        dao.observeTotalCachedRowCount()
+    ) { stats, distinctCities, totalRows ->
+        val rawSize = if (totalRows <= 0) {
+            0L
+        } else {
+            dbSizeProvider().takeIf { it > 0L } ?: (totalRows * ESTIMATED_BYTES_PER_ROW)
+        }
+        CacheDiagnostics(
+            totalUpcomingDays = stats.totalUpcoming,
+            officialDiyanetDays = stats.officialDays,
+            annualEstimateDays = stats.estimateDays,
+            distinctCachedCitiesCount = distinctCities,
+            estimatedStorageBytes = rawSize,
+            lastSyncedAtMillis = maxOf(stats.lastUpdatedAt, lastBackgroundSyncMillis)
+        )
+    }
+
     suspend fun getDayImmediate(
         city: TurkishCity,
         year: Int,
@@ -74,6 +109,38 @@ class PrayerRepository(
     }
 
     /**
+     * Deletes cached prayer times strictly older than [keepRecentDays] days ago (default 7 days).
+     */
+    suspend fun pruneExpiredDays(
+        keepRecentDays: Int = DEFAULT_KEEP_RECENT_DAYS,
+        nowCal: Calendar = DiyanetPrayerCalculator.nowInTurkey()
+    ): Int = withContext(Dispatchers.IO) {
+        val cutoffCal = (nowCal.clone() as Calendar).apply {
+            add(Calendar.DAY_OF_YEAR, -keepRecentDays.coerceAtLeast(0))
+        }
+        val cutoffIso = DiyanetPrayerCalculator.formatIsoDate(
+            cutoffCal.get(Calendar.YEAR),
+            cutoffCal.get(Calendar.MONTH) + 1,
+            cutoffCal.get(Calendar.DAY_OF_MONTH)
+        )
+        dao.deleteOlderThan(cutoffIso)
+    }
+
+    /**
+     * Immediately removes cached prayer times for all cities other than [activeCacheKey].
+     */
+    suspend fun retainOnlyCity(activeCacheKey: String): Int = withContext(Dispatchers.IO) {
+        dao.deleteOtherCities(activeCacheKey)
+    }
+
+    /**
+     * Clears all locally cached prayer times (manual user clear or app reset).
+     */
+    suspend fun clearAllPrayerCache(): Int = withContext(Dispatchers.IO) {
+        dao.clearAllPrayerTimes()
+    }
+
+    /**
      * Loads ALL official districts for any of the 81 Turkish provinces.
      * Merges Diyanet API districts (cached in Room) with the complete bundled 973-district catalog
      * so every single district (including Akdağmadeni, Istanbul's 39 districts, etc.) is always available.
@@ -86,7 +153,11 @@ class PrayerRepository(
                 if (cached.isNotEmpty()) {
                     cached
                 } else {
-                    val remote = runCatching { diyanetApi.getDistricts(resolvedSehirId) }.getOrNull()
+                    val remote = runCatchingCancellable {
+                        ApiRetryPolicy.executeWithRetry(delayFn = retryDelayFn) {
+                            diyanetApi.getDistricts(resolvedSehirId)
+                        }
+                    }.getOrNull()
                     if (!remote.isNullOrEmpty()) {
                         val entities = remote.map { dto ->
                             val pretty = TurkeyCitiesData.formatTurkishTitleCase(dto.ilceAdi)
@@ -108,8 +179,6 @@ class PrayerRepository(
             }
 
             if (diyanetEntities.isNotEmpty()) {
-                // Return Diyanet's exact official district list (automatically includes Istanbul's varying districts
-                // and omits redundant ones if Diyanet consolidates them)
                 return@withContext diyanetEntities.map { entity ->
                     DistrictOption(
                         ilceId = entity.ilceId,
@@ -132,10 +201,13 @@ class PrayerRepository(
         }
 
     /**
-     * Resolves exact official Diyanet IlceID (e.g. Yeniyapan Köyü -> Akdağmadeni IlceID)
-     * and fetches/saves AT LEAST 30 DAYS of official Diyanet prayer times into Room SQLite.
+     * Resolves exact official Diyanet IlceID, fetches/saves AT LEAST 30 DAYS of official Diyanet
+     * prayer times into Room SQLite, prunes >7-day-old history, and optionally removes other cities.
      */
-    suspend fun resolveAndSyncAtLeast30Days(city: TurkishCity): Pair<TurkishCity, Result<Int>> =
+    suspend fun resolveAndSyncAtLeast30Days(
+        city: TurkishCity,
+        pruneOtherCities: Boolean = false
+    ): Pair<TurkishCity, Result<Int>> =
         withContext(Dispatchers.IO) {
             val resolvedSehirId = resolveDiyanetSehirId(city) ?: city.diyanetSehirId
             val resolvedIlceId = resolveDiyanetIlceId(city.copy(diyanetSehirId = resolvedSehirId))
@@ -144,13 +216,21 @@ class PrayerRepository(
                 diyanetIlceId = resolvedIlceId ?: city.diyanetIlceId
             )
 
+            if (pruneOtherCities) {
+                dao.deleteOtherCities(enrichedCity.cacheKey)
+            }
+
             val result = syncAtLeast30DaysForLocation(enrichedCity)
             enrichedCity to result
         }
 
     suspend fun syncAtLeast30DaysForLocation(city: TurkishCity): Result<Int> =
         withContext(Dispatchers.IO) {
-            runCatching {
+            pruneExpiredDays()
+            if (!isNetworkAvailable()) {
+                return@withContext Result.failure(IllegalStateException("İnternet bağlantısı yok"))
+            }
+            runCatchingCancellable {
                 var savedCount = 0
                 val resolvedIlceId = resolveDiyanetIlceId(city)
                 val targetCity = if (!resolvedIlceId.isNullOrBlank()) {
@@ -159,10 +239,16 @@ class PrayerRepository(
                     city
                 }
 
-                // 1) Primary Source: Official T.C. Diyanet İşleri Başkanlığı API (30-day batch, exact temkin)
+                // 1) Primary Source: Official T.C. Diyanet API (30-day batch, exact temkin).
+                //    Always upgrades any existing AlAdhan days entering the 30-day window!
                 if (!resolvedIlceId.isNullOrBlank()) {
-                    val diyanetList = runCatching { diyanetApi.getPrayerTimes(resolvedIlceId) }.getOrNull()
+                    val diyanetList = runCatchingCancellable {
+                        ApiRetryPolicy.executeWithRetry(delayFn = retryDelayFn) {
+                            diyanetApi.getPrayerTimes(resolvedIlceId)
+                        }
+                    }.getOrNull()
                     if (!diyanetList.isNullOrEmpty()) {
+                        val nowMillis = System.currentTimeMillis()
                         val entities = diyanetList.mapNotNull { dto ->
                             val parts = dto.miladiTarihKisa.trim().split(".")
                             if (parts.size != 3) return@mapNotNull null
@@ -186,7 +272,8 @@ class PrayerRepository(
                                 aksam = sanitizeTime(dto.aksam),
                                 yatsi = sanitizeTime(dto.yatsi),
                                 isOnlineSynced = true,
-                                source = PrayerDataSource.DIYANET_OFFICIAL.key
+                                source = PrayerDataSource.DIYANET_OFFICIAL.key,
+                                updatedAtMillis = nowMillis
                             )
                         }
                         if (entities.isNotEmpty()) {
@@ -231,13 +318,16 @@ class PrayerRepository(
         year: Int,
         month1Based: Int
     ): Result<Int> = withContext(Dispatchers.IO) {
+        if (!isNetworkAvailable()) {
+            return@withContext Result.failure(IllegalStateException("İnternet bağlantısı yok"))
+        }
         val now = DiyanetPrayerCalculator.nowInTurkey()
         val isCurrentMonth = year == now.get(Calendar.YEAR) && month1Based == (now.get(Calendar.MONTH) + 1)
         if (isCurrentMonth) {
             val official = syncAtLeast30DaysForLocation(city)
             if (official.isSuccess) return@withContext official
         }
-        runCatching {
+        runCatchingCancellable {
             val count = syncMonthViaAlAdhan(city, year, month1Based)
             if (count == 0) throw IllegalStateException("Aylık veri alınamadı")
             count
@@ -245,17 +335,36 @@ class PrayerRepository(
     }
 
     /**
-     * Builds or tops up a full rolling 12-month (~365 days) Diyanet offline cache in Room SQLite:
-     * 1) Always refreshes the immediate 30 days from the official T.C. Diyanet API (exact temkin).
-     * 2) Tops up any remaining uncached months across the next 12 months via Diyanet Method 13,
-     *    never overwriting official Diyanet days and skipping months already cached (>= 28 days).
+     * Builds or tops up a full rolling 12-month (~365 days) hybrid Diyanet offline cache in Room SQLite:
+     * 1) Always refreshes/upgrades the immediate 30 days from official T.C. Diyanet API (exact temkin).
+     * 2) Tops up remaining uncached months across the next 12 months via AlAdhan Method 13 with
+     *    rate-limit pacing, HTTP 429/5xx retries, live per-month progress, and instant cancel support.
+     * 3) Prunes >7-day-old history and ensures only the active city remains cached.
      */
     suspend fun syncAnnualDiyanetCache(
         city: TurkishCity,
-        monthsAhead: Int = 12
+        monthsAhead: Int = 12,
+        onProgress: (AnnualSyncProgress) -> Unit = {}
     ): Pair<TurkishCity, Result<Int>> = withContext(Dispatchers.IO) {
-        val (enrichedCity, primaryResult) = resolveAndSyncAtLeast30Days(city)
-        val result = runCatching {
+        val safeMonths = monthsAhead.coerceIn(2, 12)
+        val totalSteps = safeMonths + 1
+
+        if (!isNetworkAvailable()) {
+            return@withContext city to Result.failure(IllegalStateException("İnternet bağlantısı yok"))
+        }
+
+        currentCoroutineContext().ensureActive()
+        onProgress(
+            AnnualSyncProgress(
+                isRunning = true,
+                completedSteps = 0,
+                totalSteps = totalSteps,
+                currentLabel = "Resmi 30 günlük Diyanet alınıyor..."
+            )
+        )
+
+        val (enrichedCity, primaryResult) = resolveAndSyncAtLeast30Days(city, pruneOtherCities = true)
+        val result = runCatchingCancellable {
             val now = DiyanetPrayerCalculator.nowInTurkey()
             val todayIso = DiyanetPrayerCalculator.formatIsoDate(
                 now.get(Calendar.YEAR),
@@ -263,15 +372,26 @@ class PrayerRepository(
                 now.get(Calendar.DAY_OF_MONTH)
             )
             var newlySaved = primaryResult.getOrDefault(0)
-            val safeMonths = monthsAhead.coerceIn(2, 12)
 
             for (offset in 0 until safeMonths) {
+                currentCoroutineContext().ensureActive()
                 val cal = (now.clone() as Calendar).apply {
                     set(Calendar.DAY_OF_MONTH, 1)
                     add(Calendar.MONTH, offset)
                 }
                 val targetYear = cal.get(Calendar.YEAR)
                 val targetMonth = cal.get(Calendar.MONTH) + 1
+                val monthLabel = "${TURKISH_MONTH_NAMES[targetMonth - 1]} $targetYear"
+
+                onProgress(
+                    AnnualSyncProgress(
+                        isRunning = true,
+                        completedSteps = offset + 1,
+                        totalSteps = totalSteps,
+                        currentLabel = "${offset + 1} / $safeMonths ay · $monthLabel"
+                    )
+                )
+
                 val prefix = String.format(Locale.US, "%04d-%02d", targetYear, targetMonth)
                 val existingSynced = dao.countSyncedDaysForMonth(enrichedCity.cacheKey, prefix)
                 if (existingSynced >= 28) {
@@ -279,10 +399,22 @@ class PrayerRepository(
                 }
                 val fetched = syncMonthViaAlAdhan(enrichedCity, targetYear, targetMonth)
                 newlySaved += fetched
-                if (fetched > 0 && offset < safeMonths - 1) {
-                    kotlinx.coroutines.delay(100L)
+                if (fetched > 0 && offset < safeMonths - 1 && monthlyPaceDelayMs > 0L) {
+                    retryDelayFn(monthlyPaceDelayMs)
                 }
             }
+
+            pruneExpiredDays()
+            dao.deleteOtherCities(enrichedCity.cacheKey)
+
+            onProgress(
+                AnnualSyncProgress(
+                    isRunning = true,
+                    completedSteps = totalSteps,
+                    totalSteps = totalSteps,
+                    currentLabel = "Tamamlandı"
+                )
+            )
 
             val totalUpcoming = dao.countUpcomingSyncedDays(enrichedCity.cacheKey, todayIso)
             if (totalUpcoming == 0 && newlySaved == 0) {
@@ -295,9 +427,9 @@ class PrayerRepository(
 
     /**
      * Silent background refresh used by WorkManager while charging on Wi-Fi:
-     * - Refreshes official 30-day Diyanet batch before it expires.
-     * - Silently tops up upcoming months up to 12 months ahead so the device can stay offline
-     *   for months without ever losing accurate Diyanet prayer times.
+     * - Upgrades any AlAdhan days entering the 30-day window with official Diyanet data.
+     * - Tops up missing months up to 12 months ahead.
+     * - Prunes >7-day-old history and ensures only the active city remains cached.
      */
     suspend fun syncSilentBackgroundCache(city: TurkishCity): Pair<TurkishCity, Result<Int>> =
         syncAnnualDiyanetCache(city = city, monthsAhead = 12)
@@ -307,19 +439,22 @@ class PrayerRepository(
         year: Int,
         month1Based: Int
     ): Int {
-        val response = runCatching {
-            alAdhanApi.getMonthlyCalendar(
-                year = year,
-                month = month1Based,
-                latitude = city.latitude,
-                longitude = city.longitude,
-                method = 13
-            )
+        val response = runCatchingCancellable {
+            ApiRetryPolicy.executeWithRetry(delayFn = retryDelayFn) {
+                alAdhanApi.getMonthlyCalendar(
+                    year = year,
+                    month = month1Based,
+                    latitude = city.latitude,
+                    longitude = city.longitude,
+                    method = 13
+                )
+            }
         }.getOrNull() ?: return 0
 
         val offlineDays = DiyanetPrayerCalculator
             .calculateMonth(city, year, month1Based, 0)
             .associateBy { it.dateIso }
+        val nowMillis = System.currentTimeMillis()
 
         val entities = response.data.mapNotNull { dayData ->
             val parts = dayData.date.gregorian.date.split("-")
@@ -330,6 +465,7 @@ class PrayerRepository(
             val iso = DiyanetPrayerCalculator.formatIsoDate(yyyy, mm, dd)
             val meta = offlineDays[iso] ?: DiyanetPrayerCalculator.calculateDay(city, yyyy, mm, dd, 0)
 
+            // Never downgrade an official Diyanet day to AlAdhan estimate
             val existing = dao.getByDate(city.cacheKey, iso)
             if (existing != null && existing.source == PrayerDataSource.DIYANET_OFFICIAL.key) {
                 return@mapNotNull null
@@ -347,7 +483,8 @@ class PrayerRepository(
                 aksam = sanitizeTime(dayData.timings.maghrib),
                 yatsi = sanitizeTime(dayData.timings.isha),
                 isOnlineSynced = true,
-                source = PrayerDataSource.ALADHAN_DIYANET.key
+                source = PrayerDataSource.ALADHAN_DIYANET.key,
+                updatedAtMillis = nowMillis
             )
         }
         if (entities.isNotEmpty()) {
@@ -360,7 +497,11 @@ class PrayerRepository(
         val normTarget = TurkeyCitiesData.normalizeTurkish(province.province)
         var cachedProvinces = dao.getAllProvinces()
         if (cachedProvinces.isEmpty()) {
-            val remote = runCatching { diyanetApi.getTurkeyProvinces() }.getOrNull()
+            val remote = runCatchingCancellable {
+                ApiRetryPolicy.executeWithRetry(delayFn = retryDelayFn) {
+                    diyanetApi.getTurkeyProvinces()
+                }
+            }.getOrNull()
             if (!remote.isNullOrEmpty()) {
                 val entities = remote.map { dto ->
                     val pretty = TurkeyCitiesData.formatTurkishTitleCase(dto.sehirAdi)
@@ -388,21 +529,18 @@ class PrayerRepository(
         val wantedDistrict = TurkeyCitiesData.normalizeTurkish(city.district ?: city.province)
         val wantedProvince = TurkeyCitiesData.normalizeTurkish(city.province)
 
-        // 1) Exact district match (e.g. Akdağmadeni -> Akdağmadeni IlceID)
         val exact = districts.firstOrNull {
             val n = TurkeyCitiesData.normalizeTurkish(it.name)
             n == wantedDistrict || (wantedDistrict == "merkez" && n == wantedProvince)
         }
         if (exact?.ilceId != null) return exact.ilceId
 
-        // 2) Partial district match
         val partial = districts.firstOrNull {
             val n = TurkeyCitiesData.normalizeTurkish(it.name)
             n.contains(wantedDistrict) || wantedDistrict.contains(n)
         }
         if (partial?.ilceId != null) return partial.ilceId
 
-        // 3) Province center fallback (e.g. central Istanbul districts consolidated under "İstanbul" 9541)
         val center = districts.firstOrNull {
             TurkeyCitiesData.normalizeTurkish(it.name) == wantedProvince
         }
@@ -424,5 +562,22 @@ class PrayerRepository(
     private fun sanitizeTime(raw: String): String {
         val clean = raw.substringBefore(" ").trim()
         return if (clean.length >= 5) clean.take(5) else "00:00"
+    }
+
+    private inline fun <T> runCatchingCancellable(block: () -> T): Result<T> = try {
+        Result.success(block())
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (t: Throwable) {
+        Result.failure(t)
+    }
+
+    companion object {
+        const val DEFAULT_KEEP_RECENT_DAYS = 7
+        private const val ESTIMATED_BYTES_PER_ROW = 320L
+        private val TURKISH_MONTH_NAMES = arrayOf(
+            "Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran",
+            "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"
+        )
     }
 }

@@ -4,15 +4,19 @@ import android.content.Context
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.model.DailyPrayerTimes
 import com.example.model.PrayerDataSource
 import kotlinx.coroutines.flow.Flow
+import java.io.File
 
 @Entity(tableName = "diyanet_provinces")
 data class DiyanetProvinceEntity(
@@ -46,7 +50,11 @@ data class TurkeyLocalityEntity(
 
 @Entity(
     tableName = "cached_prayer_times",
-    primaryKeys = ["cityId", "dateIso"]
+    primaryKeys = ["cityId", "dateIso"],
+    indices = [
+        Index(value = ["dateIso"]),
+        Index(value = ["cityId", "source", "dateIso"])
+    ]
 )
 data class CachedPrayerTimeEntity(
     val cityId: String,
@@ -79,6 +87,13 @@ data class CachedPrayerTimeEntity(
     )
 }
 
+data class CacheSourceStatsTuple(
+    val totalUpcoming: Int,
+    val officialDays: Int,
+    val estimateDays: Int,
+    val lastUpdatedAt: Long
+)
+
 @Dao
 interface PrayerTimeDao {
     @Query(
@@ -98,6 +113,22 @@ interface PrayerTimeDao {
     fun observeUpcomingSyncedDaysCount(locationKey: String, fromDateIso: String): Flow<Int>
 
     @Query(
+        "SELECT COUNT(*) AS totalUpcoming, " +
+            "COALESCE(SUM(CASE WHEN source = 'diyanet_official' THEN 1 ELSE 0 END), 0) AS officialDays, " +
+            "COALESCE(SUM(CASE WHEN source = 'aladhan_diyanet' THEN 1 ELSE 0 END), 0) AS estimateDays, " +
+            "COALESCE(MAX(updatedAtMillis), 0) AS lastUpdatedAt " +
+            "FROM cached_prayer_times " +
+            "WHERE cityId = :locationKey AND dateIso >= :fromDateIso AND isOnlineSynced = 1"
+    )
+    fun observeCacheSourceStats(locationKey: String, fromDateIso: String): Flow<CacheSourceStatsTuple>
+
+    @Query("SELECT COUNT(DISTINCT cityId) FROM cached_prayer_times")
+    fun observeDistinctCachedCitiesCount(): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM cached_prayer_times")
+    fun observeTotalCachedRowCount(): Flow<Int>
+
+    @Query(
         "SELECT COUNT(*) FROM cached_prayer_times " +
             "WHERE cityId = :locationKey AND dateIso >= :fromDateIso AND isOnlineSynced = 1"
     )
@@ -111,6 +142,18 @@ interface PrayerTimeDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(items: List<CachedPrayerTimeEntity>)
+
+    /** Immediately removes cached prayer times belonging to any previously selected city. */
+    @Query("DELETE FROM cached_prayer_times WHERE cityId != :keepCityId")
+    suspend fun deleteOtherCities(keepCityId: String): Int
+
+    /** Prunes expired prayer records strictly older than [minDateIso] (rolling 7-day history). */
+    @Query("DELETE FROM cached_prayer_times WHERE dateIso < :minDateIso")
+    suspend fun deleteOlderThan(minDateIso: String): Int
+
+    /** Clears all cached prayer rows (manual cache clear or full app reset). */
+    @Query("DELETE FROM cached_prayer_times")
+    suspend fun clearAllPrayerTimes(): Int
 
     // Diyanet Province & District Directory Cache (offline-ready)
     @Query("SELECT * FROM diyanet_provinces ORDER BY name ASC")
@@ -151,13 +194,32 @@ interface PrayerTimeDao {
         DiyanetDistrictEntity::class,
         TurkeyLocalityEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class VakitDatabase : RoomDatabase() {
     abstract fun prayerTimeDao(): PrayerTimeDao
 
     companion object {
+        const val DB_NAME = "vakit_prayer_cache.db"
+
+        /**
+         * Non-destructive migration preserving all downloaded prayer times while adding
+         * lookup/pruning indexes on dateIso and (cityId, source, dateIso).
+         */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_cached_prayer_times_dateIso` " +
+                        "ON `cached_prayer_times` (`dateIso`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_cached_prayer_times_cityId_source_dateIso` " +
+                        "ON `cached_prayer_times` (`cityId`, `source`, `dateIso`)"
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: VakitDatabase? = null
 
@@ -166,12 +228,20 @@ abstract class VakitDatabase : RoomDatabase() {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     VakitDatabase::class.java,
-                    "vakit_prayer_cache.db"
+                    DB_NAME
                 )
-                    .fallbackToDestructiveMigration(dropAllTables = true)
+                    .addMigrations(MIGRATION_3_4)
+                    .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }
             }
         }
+
+        fun measureDatabaseSizeBytes(context: Context): Long = runCatching {
+            val mainDb: File = context.applicationContext.getDatabasePath(DB_NAME)
+            val wal = File("${mainDb.path}-wal")
+            val shm = File("${mainDb.path}-shm")
+            listOf(mainDb, wal, shm).sumOf { if (it.exists()) it.length() else 0L }
+        }.getOrDefault(0L)
     }
 }

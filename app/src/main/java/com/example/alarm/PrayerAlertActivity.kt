@@ -110,14 +110,7 @@ class PrayerAlertActivity : ComponentActivity() {
                 }
             }
 
-            val isNightPrayer = (displayedPlayback?.prayerType == PrayerType.IMSAK) ||
-                (displayedPlayback?.prayerType == PrayerType.YATSI) ||
-                (displayedPlayback?.isSahurAlarm == true)
-            val darkTheme = when (prefs.themeMode) {
-                ThemeMode.LIGHT -> false
-                ThemeMode.DARK -> true
-                ThemeMode.DYNAMIC -> isSystemInDarkTheme() || isNightPrayer
-            }
+            val darkTheme = prefs.themeMode.resolveDarkTheme(isSystemInDarkTheme())
 
             BackHandler {
                 silenceAndFinish(EzanStopReason.USER_BUTTON)

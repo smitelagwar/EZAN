@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -33,8 +34,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import com.example.ui.branding.logo_morph.PathMorphEngine
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -68,13 +73,51 @@ fun VakitlerScreen(
     onToggleFastingQuickView: () -> Unit,
     onCycleAlertMode: (PrayerType) -> Unit,
     onConfigurePrayer: (PrayerType) -> Unit,
+    staggerRevealNonce: Int = 0,
     modifier: Modifier = Modifier
 ) {
     val entries = state.todayTimes.orderedEntries()
     val preReminderEnabled = state.preferences.preReminderEnabled
     val elderlyMode = LocalElderlyReadingMode.current
+    val animLevel = LocalAnimationLevel.current
     val isFridayToday = com.example.domain.DiyanetPrayerCalculator.nowInTurkey()
         .get(java.util.Calendar.DAY_OF_WEEK) == java.util.Calendar.FRIDAY
+
+    // Phase 4C Staggered Lift after Grand Finale curtain reveal (Section 5.2):
+    // 220ms Hero Card, 360ms + index*30ms for 6 prayer rows (+20dp -> 0, alpha 0 -> 1)
+    val heroReveal = remember { Animatable(if (staggerRevealNonce > 0 && animLevel.allowsRichMotion) 0f else 1f) }
+    val rowReveals = remember {
+        List(PrayerType.entries.size) {
+            Animatable(if (staggerRevealNonce > 0 && animLevel.allowsRichMotion) 0f else 1f)
+        }
+    }
+
+    LaunchedEffect(staggerRevealNonce, animLevel) {
+        if (staggerRevealNonce <= 0 || !animLevel.allowsRichMotion) {
+            heroReveal.snapTo(1f)
+            rowReveals.forEach { it.snapTo(1f) }
+            return@LaunchedEffect
+        }
+        heroReveal.snapTo(0f)
+        rowReveals.forEach { it.snapTo(0f) }
+
+        launch {
+            delay(220L)
+            heroReveal.animateTo(1f, tween(durationMillis = 300, easing = PathMorphEngine.FinalSealEasing))
+        }
+        rowReveals.forEachIndexed { idx, anim ->
+            launch {
+                delay(360L + idx * 30L)
+                anim.animateTo(1f, tween(durationMillis = 260, easing = PathMorphEngine.FinalSealEasing))
+            }
+        }
+    }
+
+    fun Modifier.staggeredLift(progress: Float): Modifier = graphicsLayer {
+        val p = progress.coerceIn(0f, 1f)
+        alpha = p
+        translationY = 20.dp.toPx() * (1f - p)
+    }
 
     BoxWithConstraints(
         modifier = modifier
@@ -119,6 +162,7 @@ fun VakitlerScreen(
                     modifier = Modifier
                         .weight(0.47f)
                         .fillMaxHeight()
+                        .staggeredLift(heroReveal.value)
                 )
 
                 Column(
@@ -127,8 +171,9 @@ fun VakitlerScreen(
                         .fillMaxHeight(),
                     verticalArrangement = Arrangement.spacedBy(rowGap)
                 ) {
-                    entries.forEach { (type, timeStr) ->
+                    entries.forEachIndexed { index, (type, timeStr) ->
                         val config = state.preferences.alertConfigs[type] ?: PrayerAlertConfig(type)
+                        val rowProg = rowReveals.getOrNull(index)?.value ?: 1f
                         PrayerTimeRowCard(
                             prayerType = type,
                             timeDisplay = timeStr,
@@ -145,6 +190,7 @@ fun VakitlerScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .weight(1f)
+                                .staggeredLift(rowProg)
                         )
                     }
                 }
@@ -230,7 +276,8 @@ fun VakitlerScreen(
                         isFastingViewActive = state.isFastingViewActive,
                         fastingCountdown = state.fastingCountdown,
                         onToggleFastingQuickView = onToggleFastingQuickView,
-                        density = heroDensity
+                        density = heroDensity,
+                        modifier = Modifier.staggeredLift(heroReveal.value)
                     )
 
                     Column(
@@ -239,8 +286,9 @@ fun VakitlerScreen(
                             .weight(1f),
                         verticalArrangement = Arrangement.spacedBy(rowGap)
                     ) {
-                        entries.forEach { (type, timeStr) ->
+                        entries.forEachIndexed { index, (type, timeStr) ->
                             val config = state.preferences.alertConfigs[type] ?: PrayerAlertConfig(type)
+                            val rowProg = rowReveals.getOrNull(index)?.value ?: 1f
                             PrayerTimeRowCard(
                                 prayerType = type,
                                 timeDisplay = timeStr,
@@ -257,6 +305,7 @@ fun VakitlerScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .weight(1f)
+                                    .staggeredLift(rowProg)
                             )
                         }
                     }

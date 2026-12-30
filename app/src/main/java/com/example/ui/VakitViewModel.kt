@@ -22,6 +22,8 @@ import com.example.data.TurkishSearchMatcher
 import com.example.domain.DiyanetPrayerCalculator
 import com.example.model.AlertMode
 import com.example.model.AnimationLevel
+import com.example.model.AnnualSyncProgress
+import com.example.model.CacheDiagnostics
 import com.example.model.DailyPrayerTimes
 import com.example.model.DistrictOption
 import com.example.model.FastingCountdown
@@ -37,6 +39,7 @@ import com.example.model.ThemeMode
 import com.example.model.TurkishCity
 import com.example.model.UserPreferences
 import com.example.sensor.CompassReading
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -82,9 +85,11 @@ data class VakitUiState(
     val monthlyTimes: List<DailyPrayerTimes> = emptyList(),
     val todayIso: String = "",
     val cachedOfflineDaysCount: Int = 0,
+    val cacheDiagnostics: CacheDiagnostics = CacheDiagnostics(),
     val holidays: List<ReligiousHoliday> = emptyList(),
     val isSyncing: Boolean = false,
     val isSyncingAnnual: Boolean = false,
+    val annualSyncProgress: AnnualSyncProgress = AnnualSyncProgress(),
     val isDetectingLocation: Boolean = false,
     val pickerProvince: TurkishCity? = null,
     val pickerDistricts: List<DistrictOption> = emptyList(),
@@ -134,6 +139,7 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
     private var lastAutoSyncedCacheKey: String? = null
     private var lastWidgetFingerprint: String? = null
     private var liveSearchJob: Job? = null
+    private var annualSyncJob: Job? = null
     private var countdownTickerJob: Job? = null
 
     private val _uiState = MutableStateFlow(buildInitialState())
@@ -188,7 +194,7 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
         val city: TurkishCity,
         val currentMonth: List<DailyPrayerTimes>,
         val selectedMonth: List<DailyPrayerTimes>,
-        val upcomingSyncedDays: Int
+        val cacheDiagnostics: CacheDiagnostics
     )
 
     private fun observePreferencesAndTimetables() {
@@ -222,14 +228,18 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                                 temkinOffsetMinutes = prefs.temkinOffsetMinutes
                             )
                         },
-                        container.prayerRepository.observeUpcomingCachedDaysCount(city, todayIso)
-                    ) { currentMonthList, selectedMonthList, upcomingCount ->
+                        container.prayerRepository.observeCacheDiagnostics(
+                            city = city,
+                            fromDateIso = todayIso,
+                            lastBackgroundSyncMillis = prefs.lastBackgroundSyncMillis
+                        )
+                    ) { currentMonthList, selectedMonthList, cacheDiag ->
                         CombinedTimetable(
                             prefs = prefs,
                             city = city,
                             currentMonth = currentMonthList,
                             selectedMonth = selectedMonthList,
-                            upcomingSyncedDays = upcomingCount
+                            cacheDiagnostics = cacheDiag
                         )
                     }
                 }
@@ -284,7 +294,8 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                             imsakiyeMonth = selMonth,
                             monthlyTimes = data.selectedMonth,
                             todayIso = todayIso,
-                            cachedOfflineDaysCount = data.upcomingSyncedDays
+                            cachedOfflineDaysCount = data.cacheDiagnostics.totalUpcomingDays,
+                            cacheDiagnostics = data.cacheDiagnostics
                         )
                     }
 
@@ -303,15 +314,19 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                     )
                     val widgetSig = "${data.city.cacheKey}|${data.city.displayName}|$todayIso|" +
                         "${todayTimes.imsak}|${todayTimes.ogle}|${todayTimes.aksam}|" +
-                        "${data.upcomingSyncedDays}|${data.prefs.preReminderEnabled}|" +
+                        "${data.cacheDiagnostics.totalUpcomingDays}|${data.prefs.preReminderEnabled}|" +
                         "${data.prefs.fridayAutoSilentEnabled}|${data.prefs.fridayAutoSilentDurationMinutes}"
                     if (widgetSig != lastWidgetFingerprint) {
                         lastWidgetFingerprint = widgetSig
                         com.example.widget.VakitWidgetProvider.requestUpdateAll(app)
                     }
 
+                    // Hybrid auto-upgrade: refresh official 30-day Diyanet window whenever
+                    // total cached days OR official Diyanet days drop below 7 days.
+                    val needsOfficialRefresh = data.cacheDiagnostics.totalUpcomingDays < 7 ||
+                        data.cacheDiagnostics.officialDiyanetDays < 7
                     if (data.prefs.hasCompletedSetup &&
-                        data.upcomingSyncedDays < 7 &&
+                        needsOfficialRefresh &&
                         lastAutoSyncedCacheKey != data.city.cacheKey
                     ) {
                         lastAutoSyncedCacheKey = data.city.cacheKey
@@ -704,9 +719,22 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
         onComplete: () -> Unit
     ) {
         liveSearchJob?.cancel()
+        annualSyncJob?.cancel()
         viewModelScope.launch {
-            _uiState.update { it.copy(isSavingLocation = true) }
-            val (enrichedCity, syncResult) = container.prayerRepository.resolveAndSyncAtLeast30Days(candidateCity)
+            _uiState.update {
+                it.copy(
+                    isSavingLocation = true,
+                    isSyncingAnnual = false,
+                    annualSyncProgress = AnnualSyncProgress()
+                )
+            }
+            val (enrichedCity, syncResult) = container.prayerRepository.resolveAndSyncAtLeast30Days(
+                city = candidateCity,
+                pruneOtherCities = true
+            )
+            // Single-city policy: ensure previous city's rows are immediately deleted
+            container.prayerRepository.retainOnlyCity(enrichedCity.cacheKey)
+            container.prayerRepository.pruneExpiredDays()
             container.preferencesRepository.saveSelectedLocation(enrichedCity, markSetupComplete = true)
             lastAutoSyncedCacheKey = enrichedCity.cacheKey
 
@@ -797,8 +825,12 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                     isSearchingPlaces = false
                 )
             }
-            // Silently resolve Diyanet ID & prefetch 30 days in background while user moves through Steps 3-5
-            val (enrichedCity, _) = container.prayerRepository.resolveAndSyncAtLeast30Days(candidateCity)
+            // Silently resolve Diyanet ID, prune any previous city, & prefetch 30 days in background
+            val (enrichedCity, _) = container.prayerRepository.resolveAndSyncAtLeast30Days(
+                city = candidateCity,
+                pruneOtherCities = true
+            )
+            container.prayerRepository.retainOnlyCity(enrichedCity.cacheKey)
             if (enrichedCity.diyanetIlceId != candidateCity.diyanetIlceId ||
                 enrichedCity.diyanetSehirId != candidateCity.diyanetSehirId
             ) {
@@ -855,6 +887,7 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
     fun resetAppToFreshInstall() {
         stopAudioPreview()
         liveSearchJob?.cancel()
+        annualSyncJob?.cancel()
         EzanAudioFocusPlayer.stop()
         LiveCountdownNotificationHelper.cancel(app)
         PrayerAutoSilentManager.restorePreviousState(app)
@@ -862,9 +895,12 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
         lastAutoSyncedCacheKey = null
         lastWidgetFingerprint = null
         viewModelScope.launch {
+            container.prayerRepository.clearAllPrayerCache()
             container.preferencesRepository.resetAllToDefaults()
             _uiState.update {
                 it.copy(
+                    isSyncingAnnual = false,
+                    annualSyncProgress = AnnualSyncProgress(),
                     isReplayingOnboarding = false,
                     onboardingLocationConfirmed = false,
                     isOnboardingBackgroundSyncing = false,
@@ -913,19 +949,26 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
 
     fun syncDiyanet30Days(userInitiated: Boolean = true) {
         val state = _uiState.value
+        if (state.isSyncing || state.isSyncingAnnual) return
         viewModelScope.launch {
             _uiState.update { it.copy(isSyncing = true) }
-            val (enrichedCity, result) = container.prayerRepository.resolveAndSyncAtLeast30Days(state.selectedCity)
+            val (enrichedCity, result) = container.prayerRepository.resolveAndSyncAtLeast30Days(
+                city = state.selectedCity,
+                pruneOtherCities = true
+            )
             if (enrichedCity.diyanetIlceId != state.selectedCity.diyanetIlceId) {
                 container.preferencesRepository.saveSelectedLocation(enrichedCity, markSetupComplete = true)
             }
             val days = result.getOrDefault(0)
+            if (result.isSuccess && days > 0) {
+                container.preferencesRepository.recordBackgroundSyncTimestamp(System.currentTimeMillis())
+            }
             _uiState.update {
                 it.copy(
                     isSyncing = false,
                     statusMessage = if (userInitiated) {
                         if (result.isSuccess && days > 0) {
-                            "${enrichedCity.displayName} · $days günlük Diyanet vakti cihaza kaydedildi"
+                            "${enrichedCity.displayName} · $days günlük resmi Diyanet vakti kaydedildi"
                         } else {
                             "İnternet bağlantısı yok · Cihazdaki önbellek kullanılıyor"
                         }
@@ -940,29 +983,88 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
     fun syncAnnualDiyanetCache() {
         val state = _uiState.value
         if (state.isSyncingAnnual || state.isSyncing) return
-        viewModelScope.launch {
+        annualSyncJob?.cancel()
+        annualSyncJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     isSyncingAnnual = true,
-                    statusMessage = "Yıllık Diyanet önbelleği indiriliyor (12 ay)..."
+                    annualSyncProgress = AnnualSyncProgress(
+                        isRunning = true,
+                        completedSteps = 0,
+                        totalSteps = 13,
+                        currentLabel = "Resmi 30 günlük Diyanet alınıyor..."
+                    )
                 )
             }
-            val (enrichedCity, result) = container.prayerRepository.syncAnnualDiyanetCache(state.selectedCity)
-            if (enrichedCity.diyanetIlceId != state.selectedCity.diyanetIlceId) {
-                container.preferencesRepository.saveSelectedLocation(enrichedCity, markSetupComplete = true)
+            try {
+                val (enrichedCity, result) = container.prayerRepository.syncAnnualDiyanetCache(
+                    city = state.selectedCity,
+                    monthsAhead = 12,
+                    onProgress = { progress ->
+                        _uiState.update { cur -> cur.copy(annualSyncProgress = progress) }
+                    }
+                )
+                if (enrichedCity.diyanetIlceId != state.selectedCity.diyanetIlceId) {
+                    container.preferencesRepository.saveSelectedLocation(enrichedCity, markSetupComplete = true)
+                }
+                val totalDays = result.getOrDefault(0)
+                if (result.isSuccess && totalDays > 0) {
+                    container.preferencesRepository.recordBackgroundSyncTimestamp(System.currentTimeMillis())
+                }
+                _uiState.update {
+                    it.copy(
+                        isSyncingAnnual = false,
+                        annualSyncProgress = AnnualSyncProgress(),
+                        statusMessage = if (result.isSuccess && totalDays > 0) {
+                            "${enrichedCity.displayName} · $totalDays günlük yıllık önbellek hazır"
+                        } else {
+                            "İnternet bağlantısı yok · Mevcut önbellek korunuyor"
+                        }
+                    )
+                }
+            } catch (_: CancellationException) {
+                val savedDays = _uiState.value.cacheDiagnostics.totalUpcomingDays
+                _uiState.update {
+                    it.copy(
+                        isSyncingAnnual = false,
+                        annualSyncProgress = AnnualSyncProgress(),
+                        statusMessage = if (savedDays > 0) {
+                            "İndirme durduruldu · $savedDays gün çevrimdışı korundu"
+                        } else {
+                            "Yıllık indirme iptal edildi"
+                        }
+                    )
+                }
+            } finally {
+                annualSyncJob = null
             }
-            val totalDays = result.getOrDefault(0)
-            if (result.isSuccess && totalDays > 0) {
-                container.preferencesRepository.recordBackgroundSyncTimestamp(System.currentTimeMillis())
-            }
+        }
+    }
+
+    fun cancelAnnualDiyanetSync() {
+        val job = annualSyncJob ?: return
+        _uiState.update {
+            it.copy(
+                annualSyncProgress = it.annualSyncProgress.copy(
+                    isCancelling = true,
+                    currentLabel = "Durduruluyor..."
+                )
+            )
+        }
+        job.cancel()
+    }
+
+    fun clearOfflinePrayerCache() {
+        annualSyncJob?.cancel()
+        viewModelScope.launch {
+            container.prayerRepository.clearAllPrayerCache()
+            lastAutoSyncedCacheKey = _uiState.value.selectedCity.cacheKey
             _uiState.update {
                 it.copy(
+                    isSyncing = false,
                     isSyncingAnnual = false,
-                    statusMessage = if (result.isSuccess && totalDays > 0) {
-                        "${enrichedCity.displayName} · $totalDays günlük yıllık Diyanet önbelleği kaydedildi"
-                    } else {
-                        "İnternet bağlantısı yok · Wi-Fi ve şarjda otomatik yenilenecek"
-                    }
+                    annualSyncProgress = AnnualSyncProgress(),
+                    statusMessage = "Önbellek temizlendi · Cihaz içi yedek hesaplama aktif"
                 )
             }
         }
@@ -995,20 +1097,14 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
         val prefs = _uiState.value.preferences
         val current = prefs.alertConfigs[prayerType] ?: PrayerAlertConfig(prayerType)
         val nextMode = current.alertMode.next()
-        val updated = when (nextMode) {
-            AlertMode.SILENT -> current.copy(alertMode = AlertMode.SILENT, preReminderMinutes = 0)
-            AlertMode.SOUND -> current.copy(
-                alertMode = AlertMode.SOUND,
-                preReminderMinutes = if (current.preReminderMinutes == 0 && prefs.preReminderEnabled) {
-                    prefs.defaultPreReminderMinutes
-                } else {
-                    current.preReminderMinutes
-                }
-            )
-            AlertMode.VIBRATE -> current.copy(alertMode = AlertMode.VIBRATE)
-        }
         viewModelScope.launch {
-            container.preferencesRepository.updatePrayerAlert(updated)
+            container.preferencesRepository.setPrayerOnTimeMode(prayerType, nextMode)
+        }
+    }
+
+    fun setPrayerOnTimeMode(prayerType: PrayerType, mode: AlertMode) {
+        viewModelScope.launch {
+            container.preferencesRepository.setPrayerOnTimeMode(prayerType, mode)
         }
     }
 
@@ -1349,7 +1445,7 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                     statusMessage = if (enabled) {
                         "Vakit öncesi uyarılar açıldı ($mins dk önce)"
                     } else {
-                        "Vakit öncesi uyarılar kapatıldı"
+                        "Tüm vakit öncesi uyarılar kapatıldı"
                     }
                 )
             }
@@ -1360,7 +1456,48 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             container.preferencesRepository.applyPreReminderToAllPrayers(minutes)
             _uiState.update {
-                it.copy(statusMessage = "Tüm vakitler için ezan öncesi uyarı $minutes dakika olarak ayarlandı")
+                it.copy(statusMessage = "Tüm vakitlere ön hatırlatma uygulandı ($minutes dk önce)")
+            }
+        }
+    }
+
+    fun toggleSinglePrayerPreReminder(prayerType: PrayerType, enabled: Boolean) {
+        viewModelScope.launch {
+            container.preferencesRepository.toggleSinglePrayerPreReminder(prayerType, enabled)
+            val mins = _uiState.value.preferences.alertConfigs[prayerType]?.preReminderMinutes
+                ?.takeIf { it > 0 } ?: _uiState.value.preferences.defaultPreReminderMinutes
+            _uiState.update {
+                it.copy(
+                    statusMessage = if (enabled) {
+                        "${prayerType.turkishName} için $mins dk önce hatırlatma açıldı"
+                    } else {
+                        "${prayerType.turkishName} ön hatırlatması kapatıldı"
+                    }
+                )
+            }
+        }
+    }
+
+    fun applyPreReminderModeToAll(mode: AlertMode) {
+        viewModelScope.launch {
+            container.preferencesRepository.applyPreReminderModeToAllPrayers(mode)
+            _uiState.update {
+                it.copy(
+                    statusMessage = if (mode == AlertMode.VIBRATE) {
+                        "Vakit öncesi uyarılar titreşim olarak ayarlandı"
+                    } else {
+                        "Vakit öncesi uyarılar sesli olarak ayarlandı"
+                    }
+                )
+            }
+        }
+    }
+
+    fun applyPreReminderSoundToAll(soundId: String, title: String) {
+        viewModelScope.launch {
+            container.preferencesRepository.applyPreReminderSoundToAllPrayers(soundId)
+            _uiState.update {
+                it.copy(statusMessage = "Vakit öncesi uyarı sesi seçildi: $title")
             }
         }
     }
@@ -1368,13 +1505,18 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
     fun setFridayReminderEnabled(enabled: Boolean) {
         viewModelScope.launch {
             container.preferencesRepository.setFridayReminderEnabled(enabled)
-            val mins = _uiState.value.preferences.fridayReminderMinutes
+            val prefs = _uiState.value.preferences
+            val mins = prefs.fridayReminderMinutes
             _uiState.update {
                 it.copy(
                     statusMessage = if (enabled) {
-                        "Cuma öncesi özel hatırlatma açıldı ($mins dk önce)"
+                        if (prefs.fridayMuteOgleOnTime) {
+                            "Cuma modu açıldı · $mins dk önce uyarır, Cuma vaktinde ezan çalmaz"
+                        } else {
+                            "Cuma öncesi özel hatırlatma açıldı ($mins dk önce)"
+                        }
                     } else {
-                        "Cuma öncesi özel hatırlatma kapatıldı"
+                        "Cuma özel modu kapatıldı · Cuma günleri normal Öğle ayarı geçerli"
                     }
                 )
             }
@@ -1385,7 +1527,46 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             container.preferencesRepository.setFridayReminderMinutes(minutes)
             _uiState.update {
-                it.copy(statusMessage = "Cuma özel hatırlatması $minutes dakika önce olarak ayarlandı")
+                it.copy(statusMessage = "Cuma hatırlatması $minutes dakika önce olarak ayarlandı")
+            }
+        }
+    }
+
+    fun setFridayMuteOgleOnTime(enabled: Boolean) {
+        viewModelScope.launch {
+            container.preferencesRepository.setFridayMuteOgleOnTime(enabled)
+            _uiState.update {
+                it.copy(
+                    statusMessage = if (enabled) {
+                        "Cuma günü Öğle vaktinde ezan ve bildirim susturulacak"
+                    } else {
+                        "Cuma günü Öğle vaktinde normal ezan da çalacak"
+                    }
+                )
+            }
+        }
+    }
+
+    fun setFridayReminderMode(mode: AlertMode) {
+        viewModelScope.launch {
+            container.preferencesRepository.setFridayReminderMode(mode)
+            _uiState.update {
+                it.copy(
+                    statusMessage = if (mode == AlertMode.VIBRATE) {
+                        "Cuma hatırlatması titreşim olarak ayarlandı"
+                    } else {
+                        "Cuma hatırlatması sesli olarak ayarlandı"
+                    }
+                )
+            }
+        }
+    }
+
+    fun setFridayReminderSoundId(soundId: String, title: String) {
+        viewModelScope.launch {
+            container.preferencesRepository.setFridayReminderSoundId(soundId)
+            _uiState.update {
+                it.copy(statusMessage = "Cuma hatırlatma sesi seçildi: $title")
             }
         }
     }
@@ -1644,6 +1825,7 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
         super.onCleared()
         countdownTickerJob?.cancel()
         liveSearchJob?.cancel()
+        annualSyncJob?.cancel()
         container.audioPreviewPlayer.stop()
     }
 

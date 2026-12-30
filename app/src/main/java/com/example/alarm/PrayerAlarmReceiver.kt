@@ -49,19 +49,23 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
                         now.get(Calendar.DAY_OF_MONTH)
                     )
                     val isMutedToday = prefs.isMutedToday(todayIso)
+                    val suppressedForFriday = shouldSuppressForFriday(
+                        prefs = prefs,
+                        prayerType = prayerType,
+                        isReminder = isReminder,
+                        isFridayReminder = isFridayReminder,
+                        isSahurAlarm = isSahurAlarm,
+                        now = now
+                    )
 
-                    if (!isMutedToday) {
-                        val baseConfig = prefs.alertConfigs[prayerType] ?: PrayerAlertConfig(prayerType)
-                        val dispatchConfig = if (isSahurAlarm) {
-                            baseConfig.copy(
-                                alertMode = com.example.model.AlertMode.SOUND,
-                                soundId = prefs.sahurAlarmSoundId,
-                                customRingtoneUri = null,
-                                customRingtoneName = null
-                            )
-                        } else {
-                            baseConfig
-                        }
+                    if (!isMutedToday && !suppressedForFriday) {
+                        val dispatchConfig = resolveDispatchConfig(
+                            prefs = prefs,
+                            prayerType = prayerType,
+                            isReminder = isReminder,
+                            isFridayReminder = isFridayReminder,
+                            isSahurAlarm = isSahurAlarm
+                        )
 
                         PrayerNotificationHelper.showPrayerNotification(
                             context = context,
@@ -119,6 +123,57 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
                     if (dispatchWakeLock?.isHeld == true) dispatchWakeLock.release()
                 }
                 pendingResult.finish()
+            }
+        }
+    }
+
+    companion object {
+        internal fun shouldSuppressForFriday(
+            prefs: com.example.model.UserPreferences,
+            prayerType: PrayerType,
+            isReminder: Boolean,
+            isFridayReminder: Boolean,
+            isSahurAlarm: Boolean,
+            now: Calendar
+        ): Boolean {
+            if (isFridayReminder || isSahurAlarm) return false
+            if (prayerType != PrayerType.OGLE) return false
+            if (now.get(Calendar.DAY_OF_WEEK) != Calendar.FRIDAY) return false
+            return if (isReminder) {
+                prefs.fridayReminderEnabled
+            } else {
+                prefs.shouldSuppressFridayOgleAlert
+            }
+        }
+
+        internal fun resolveDispatchConfig(
+            prefs: com.example.model.UserPreferences,
+            prayerType: PrayerType,
+            isReminder: Boolean,
+            isFridayReminder: Boolean,
+            isSahurAlarm: Boolean
+        ): PrayerAlertConfig {
+            val baseConfig = prefs.alertConfigs[prayerType] ?: PrayerAlertConfig(prayerType)
+            return when {
+                isSahurAlarm -> baseConfig.copy(
+                    alertMode = com.example.model.AlertMode.SOUND,
+                    soundId = prefs.sahurAlarmSoundId,
+                    customRingtoneUri = null,
+                    customRingtoneName = null
+                )
+                isFridayReminder -> baseConfig.copy(
+                    alertMode = prefs.fridayReminderMode,
+                    soundId = prefs.fridayReminderSoundId,
+                    customRingtoneUri = null,
+                    customRingtoneName = null
+                )
+                isReminder -> baseConfig.copy(
+                    alertMode = baseConfig.preReminderMode,
+                    soundId = baseConfig.preReminderSoundId,
+                    customRingtoneUri = null,
+                    customRingtoneName = null
+                )
+                else -> baseConfig
             }
         }
     }

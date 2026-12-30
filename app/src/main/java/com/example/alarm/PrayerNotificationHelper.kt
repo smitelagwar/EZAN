@@ -86,9 +86,9 @@ object PrayerNotificationHelper {
         fullScreenSilenceEnabled: Boolean = true
     ): Boolean {
         if (!hasNotificationPermission(context)) return false
-        if (config.alertMode == AlertMode.SILENT && !isTest && !isFridaySpecial && !isPreReminder && !isSahurAlarm) return false
+        if (config.alertMode == AlertMode.SILENT && !isTest && !isSahurAlarm) return false
 
-        val effectiveMode = if ((isTest || isFridaySpecial || isPreReminder || isSahurAlarm) && config.alertMode == AlertMode.SILENT) {
+        val effectiveMode = if ((isTest || isSahurAlarm) && config.alertMode == AlertMode.SILENT) {
             AlertMode.SOUND
         } else {
             config.alertMode

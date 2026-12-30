@@ -3,24 +3,37 @@ package com.example.ui.screens.settings
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -177,7 +190,8 @@ internal fun SettingsDivider(insetToText: Boolean = true) {
 internal fun SettingsLeadingIcon(
     @DrawableRes iconRes: Int,
     tintOverride: Color? = null,
-    containerOverride: Color? = null
+    containerOverride: Color? = null,
+    iconRotationDeg: Float = 0f
 ) {
     val bg = containerOverride ?: MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.78f)
     val tint = tintOverride ?: MaterialTheme.colorScheme.onSurface.copy(alpha = 0.82f)
@@ -191,7 +205,9 @@ internal fun SettingsLeadingIcon(
             painter = painterResource(iconRes),
             contentDescription = null,
             tint = tint,
-            modifier = Modifier.size(17.dp)
+            modifier = Modifier
+                .size(17.dp)
+                .graphicsLayer { rotationZ = iconRotationDeg }
         )
     }
 }
@@ -287,6 +303,7 @@ internal fun SettingsSwitchRow(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = SettingsGrid.MinRowHeight)
+            .clickable { onCheckedChange(!checked) }
             .padding(horizontal = SettingsGrid.CardHorizontal, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -330,11 +347,29 @@ internal fun SettingsActionRow(
     testTag: String,
     subtitle: String? = null,
     isLoading: Boolean = false,
+    isIconSpinning: Boolean = false,
     isDestructive: Boolean = false,
     enabled: Boolean = true
 ) {
     val green = vakitSuccessGreen()
     val errorColor = MaterialTheme.colorScheme.error
+    val animLevel = LocalAnimationLevel.current
+    val spinDeg = if (isIconSpinning && animLevel.allowsMotion) {
+        val infinite = rememberInfiniteTransition(label = "settings_action_spin")
+        val deg by infinite.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = if (animLevel.allowsRichMotion) 1100 else 1800, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "settings_action_spin_deg"
+        )
+        deg
+    } else {
+        0f
+    }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -346,8 +381,17 @@ internal fun SettingsActionRow(
     ) {
         SettingsLeadingIcon(
             iconRes = iconRes,
-            tintOverride = if (isDestructive) errorColor else null,
-            containerOverride = if (isDestructive) errorColor.copy(alpha = 0.12f) else null
+            tintOverride = when {
+                isDestructive -> errorColor
+                isLoading -> green
+                else -> null
+            },
+            containerOverride = when {
+                isDestructive -> errorColor.copy(alpha = 0.12f)
+                isLoading -> green.copy(alpha = 0.14f)
+                else -> null
+            },
+            iconRotationDeg = spinDeg
         )
         Spacer(modifier = Modifier.width(SettingsGrid.IconGap))
         Column(modifier = Modifier.weight(1f)) {
@@ -365,7 +409,7 @@ internal fun SettingsActionRow(
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (isLoading) green else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -390,7 +434,7 @@ internal fun SettingsActionRow(
 }
 
 /**
- * Clean, borderless tonal segmented control (zero double-border clutter).
+ * Clean, borderless tonal segmented control with spring-animated sliding active pill.
  */
 @Composable
 internal fun SettingsSegmentedControl(
@@ -400,51 +444,75 @@ internal fun SettingsSegmentedControl(
     testTags: List<String>? = null,
     modifier: Modifier = Modifier
 ) {
+    if (labels.isEmpty()) return
     val isDark = LocalIsDarkTheme.current
     val animLevel = LocalAnimationLevel.current
+    val safeIndex = selectedIndex.coerceIn(0, labels.lastIndex)
+    val activePillColor = if (isDark) VakitBrandColors.GunPaper else MaterialTheme.colorScheme.onSurface
+
     Surface(
         shape = RoundedCornerShape(13.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         modifier = modifier.fillMaxWidth()
     ) {
-        Row(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                .padding(3.dp)
         ) {
-            labels.forEachIndexed { idx, label ->
-                val selected = idx == selectedIndex
-                val pillBg by animateColorAsState(
-                    targetValue = if (selected) {
-                        if (isDark) VakitBrandColors.GunPaper else MaterialTheme.colorScheme.onSurface
-                    } else {
-                        Color.Transparent
-                    },
-                    animationSpec = tween(animLevel.duration(200), easing = FastOutSlowInEasing),
-                    label = "settings_seg_bg_$idx"
-                )
-                val txtColor by animateColorAsState(
-                    targetValue = if (selected) {
-                        if (isDark) VakitBrandColors.GunInk else MaterialTheme.colorScheme.surface
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    animationSpec = tween(animLevel.duration(200)),
-                    label = "settings_seg_txt_$idx"
-                )
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = pillBg,
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable { onSelect(idx) }
-                        .then(testTags?.getOrNull(idx)?.let { Modifier.testTag(it) } ?: Modifier)
-                ) {
+            val count = labels.size
+            val gap = 3.dp
+            val segmentWidth = ((maxWidth - gap * (count - 1)) / count).coerceAtLeast(1.dp)
+            val targetOffset = (segmentWidth + gap) * safeIndex
+            val indicatorOffset by animateDpAsState(
+                targetValue = targetOffset,
+                animationSpec = when {
+                    animLevel.allowsRichMotion -> spring(
+                        dampingRatio = 0.76f,
+                        stiffness = 420f
+                    )
+                    animLevel.allowsMotion -> tween(
+                        durationMillis = 120,
+                        easing = FastOutSlowInEasing
+                    )
+                    else -> snap()
+                },
+                label = "settings_seg_indicator_offset"
+            )
+
+            // Sliding active pill
+            Box(
+                modifier = Modifier
+                    .offset(x = indicatorOffset)
+                    .width(segmentWidth)
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(activePillColor)
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(gap)
+            ) {
+                labels.forEachIndexed { idx, label ->
+                    val selected = idx == safeIndex
+                    val txtColor by animateColorAsState(
+                        targetValue = if (selected) {
+                            if (isDark) VakitBrandColors.GunInk else MaterialTheme.colorScheme.surface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        animationSpec = if (animLevel.allowsMotion) tween(animLevel.duration(180)) else snap(),
+                        label = "settings_seg_txt_$idx"
+                    )
                     Box(
-                        modifier = Modifier.padding(horizontal = 6.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onSelect(idx) }
+                            .then(testTags?.getOrNull(idx)?.let { Modifier.testTag(it) } ?: Modifier)
+                            .padding(horizontal = 6.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(

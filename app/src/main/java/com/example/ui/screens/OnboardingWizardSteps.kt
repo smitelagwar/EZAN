@@ -485,7 +485,8 @@ internal fun PersonalizeStepContent(
     state: VakitUiState,
     onSelectThemeMode: (ThemeMode) -> Unit,
     onToggleElderlyReadingMode: (Boolean) -> Unit,
-    onFinish: () -> Unit
+    onFinish: () -> Unit,
+    isExitingToFinale: Boolean = false
 ) {
     val elderlyOn = state.preferences.elderlyReadingMode
     val previewTitleSp by animateFloatAsState(
@@ -498,10 +499,25 @@ internal fun PersonalizeStepContent(
         animationSpec = spring(dampingRatio = 0.78f, stiffness = 260f),
         label = "elderly_preview_time_sp"
     )
+    // Spec Section 5.2 Step 2: Existing setup form glides down +16dp and fades out in 250ms
+    val formExitAlpha by animateFloatAsState(
+        targetValue = if (isExitingToFinale) 0f else 1f,
+        animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing),
+        label = "personalize_finale_exit_alpha"
+    )
+    val formExitTranslateYDp by animateFloatAsState(
+        targetValue = if (isExitingToFinale) 16f else 0f,
+        animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing),
+        label = "personalize_finale_exit_y"
+    )
 
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .graphicsLayer {
+                alpha = formExitAlpha
+                translationY = formExitTranslateYDp.dp.toPx()
+            }
             .padding(bottom = 18.dp)
     ) {
         Column(
@@ -629,7 +645,9 @@ internal fun PersonalizeStepContent(
         Spacer(modifier = Modifier.height(10.dp))
         OnboardingPrimaryButton(
             label = stringResource(R.string.oobe_finish_button),
-            accentColor = VakitBrandColors.EmeraldStart,
+            accentColor = VakitBrandColors.WarmSand,
+            contentColor = VakitBrandColors.BrandEmerald,
+            enabled = !isExitingToFinale,
             onClick = onFinish,
             testTag = "oobe_finish_btn"
         )

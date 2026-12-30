@@ -14,6 +14,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -55,6 +56,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -75,9 +77,13 @@ import com.example.model.PrayerAlertConfig
 import com.example.model.PrayerType
 import com.example.model.ThemeMode
 import com.example.ui.VakitViewModel
+import com.example.ui.branding.logo_morph.LogoStageTheme
+import com.example.ui.branding.logo_morph.OnboardingFinaleOverlay
+import com.example.ui.branding.logo_morph.PathMorphEngine
 import com.example.ui.components.ActivePlaybackSilenceOverlay
 import com.example.ui.components.CityPickerSheet
 import com.example.ui.components.PrayerAlertSheet
+import com.example.ui.components.PrayerAlertSheetTab
 import com.example.ui.components.VakitBrandColors
 import com.example.ui.components.VakitFastSplashOverlay
 import com.example.ui.components.vakitSuccessGreen
@@ -87,6 +93,7 @@ import com.example.ui.screens.QiblaScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.VakitlerScreen
 import com.example.ui.theme.VakitTheme
+import kotlinx.coroutines.delay
 
 private enum class VakitDestination(
     val route: String,
@@ -131,39 +138,25 @@ private fun VakitAppRoot(viewModel: VakitViewModel) {
 
     var showCityPicker by remember { mutableStateOf(false) }
     var editingPrayerType by remember { mutableStateOf<PrayerType?>(null) }
+    var editingPrayerTab by remember { mutableStateOf(PrayerAlertSheetTab.ON_TIME) }
+    // Mode C — Cold Launch fast #26 splash (runs once on returning cold launch, never repeats on task-switch)
     var showReturningFastSplash by rememberSaveable { mutableStateOf(true) }
-    var splashReplayNonce by remember { mutableIntStateOf(0) }
-    var wasBackgrounded by remember { mutableStateOf(false) }
+    // Mode B — Grand Finale choreography & Phase 4C Staggered Home Reveal state
+    var isShowingOnboardingFinale by remember { mutableStateOf(false) }
+    var finaleBackdropOpaque by remember { mutableStateOf(false) }
+    var finaleStageTheme by remember { mutableStateOf(LogoStageTheme.BrandEmerald) }
+    var homeStaggerRevealNonce by remember { mutableIntStateOf(0) }
     var suppressNextResumeSplash by remember { mutableStateOf(false) }
 
-    val isNightPeriod = state.countdown.currentPeriod == PrayerType.YATSI ||
-        state.countdown.currentPeriod == PrayerType.IMSAK
-    val darkTheme = when (state.preferences.themeMode) {
-        ThemeMode.LIGHT -> false
-        ThemeMode.DARK -> true
-        ThemeMode.DYNAMIC -> isSystemInDarkTheme() || isNightPeriod
-    }
+    val darkTheme = state.preferences.themeMode.resolveDarkTheme(isSystemInDarkTheme())
 
     LifecycleEventEffect(Lifecycle.Event.ON_START) {
         viewModel.setAppInForeground(true)
-        if (wasBackgrounded) {
-            wasBackgrounded = false
-            if (!suppressNextResumeSplash &&
-                state.isPreferencesLoaded &&
-                state.preferences.hasCompletedSetup &&
-                !state.isReplayingOnboarding &&
-                state.preferences.animationLevel.allowsMotion
-            ) {
-                splashReplayNonce += 1
-                showReturningFastSplash = true
-            }
-            suppressNextResumeSplash = false
-        }
+        suppressNextResumeSplash = false
     }
 
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
         viewModel.setAppInForeground(false)
-        wasBackgrounded = true
     }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
@@ -226,70 +219,107 @@ private fun VakitAppRoot(viewModel: VakitViewModel) {
         animationLevel = state.preferences.animationLevel
     ) {
         if (!state.isPreferencesLoaded) {
+            // Exact Brand Emerald (#0F3D34) matching Native Splash — zero flash of white/gray
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(if (darkTheme) VakitBrandColors.GunInk else VakitBrandColors.GunPaper)
+                    .background(VakitBrandColors.BrandEmerald)
             )
             return@VakitTheme
         }
 
-        // First-launch Android OOBE 5-step wizard (or replayed from Settings)
-        if (!state.preferences.hasCompletedSetup || state.isReplayingOnboarding) {
-            LaunchedEffect(Unit) {
-                showReturningFastSplash = false
-            }
-            OnboardingWizardScreen(
-                state = state,
-                isReplayMode = state.isReplayingOnboarding,
-                onDismissReplay = { viewModel.dismissReplayOnboarding() },
-                onSearchQueryChange = { viewModel.updatePlaceSearchQuery(it) },
-                onSelectProvince = { viewModel.selectProvinceForDistricts(it) },
-                onSelectDistrict = { viewModel.selectDistrictForLocalities(it) },
-                onConfirmLocality = { locality ->
-                    viewModel.selectLocalityDuringOnboarding(locality)
-                },
-                onConfirmPlaceResult = { place ->
-                    viewModel.selectPlaceDuringOnboarding(place)
-                },
-                onBackToProvinces = { viewModel.clearSelectedProvinceInPicker() },
-                onBackToDistricts = { viewModel.clearSelectedDistrictInPicker() },
-                onResetSelectedLocation = { viewModel.resetOnboardingLocationConfirmed() },
-                onRequestGpsHelp = {
-                    suppressNextResumeSplash = true
-                    locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
-                },
-                onToggleBuiltInPreview = { viewModel.toggleBuiltInPreview(it) },
-                onApplyBuiltInToAll = { id, title -> viewModel.applyBuiltInSoundToAll(id, title) },
-                onChangeEzanVolumePercent = { viewModel.setEzanVolumePercent(it) },
-                onSelectPreReminderMinutesAll = { viewModel.applyPreReminderMinutesToAll(it) },
-                onTogglePreReminder = { viewModel.setPreReminderEnabled(it) },
-                onToggleAutoSilent = { enabled ->
-                    if (enabled && !state.hasDndPolicyAccess) {
-                        viewModel.setAutoSilentEnabled(true)
-                        requestDndPolicyAccessSettings()
-                    } else {
-                        viewModel.setAutoSilentEnabled(enabled)
+        // First-launch OOBE 5-step wizard (or replayed from Settings),
+        // kept briefly visible for the first 240ms of Grand Finale while Step 5 fades down
+        val showOnboardingUnderlay = !state.preferences.hasCompletedSetup ||
+            state.isReplayingOnboarding ||
+            (isShowingOnboardingFinale && !finaleBackdropOpaque)
+
+        Box(modifier = Modifier.fillMaxSize()) {
+            if (showOnboardingUnderlay) {
+                LaunchedEffect(Unit) {
+                    showReturningFastSplash = false
+                }
+                OnboardingWizardScreen(
+                    state = state,
+                    isReplayMode = state.isReplayingOnboarding,
+                    isExitingToFinale = isShowingOnboardingFinale,
+                    onDismissReplay = { viewModel.dismissReplayOnboarding() },
+                    onSearchQueryChange = { viewModel.updatePlaceSearchQuery(it) },
+                    onSelectProvince = { viewModel.selectProvinceForDistricts(it) },
+                    onSelectDistrict = { viewModel.selectDistrictForLocalities(it) },
+                    onConfirmLocality = { locality ->
+                        viewModel.selectLocalityDuringOnboarding(locality)
+                    },
+                    onConfirmPlaceResult = { place ->
+                        viewModel.selectPlaceDuringOnboarding(place)
+                    },
+                    onBackToProvinces = { viewModel.clearSelectedProvinceInPicker() },
+                    onBackToDistricts = { viewModel.clearSelectedDistrictInPicker() },
+                    onResetSelectedLocation = { viewModel.resetOnboardingLocationConfirmed() },
+                    onRequestGpsHelp = {
+                        suppressNextResumeSplash = true
+                        locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                    },
+                    onToggleBuiltInPreview = { viewModel.toggleBuiltInPreview(it) },
+                    onApplyBuiltInToAll = { id, title -> viewModel.applyBuiltInSoundToAll(id, title) },
+                    onChangeEzanVolumePercent = { viewModel.setEzanVolumePercent(it) },
+                    onSelectPreReminderMinutesAll = { viewModel.applyPreReminderMinutesToAll(it) },
+                    onTogglePreReminder = { viewModel.setPreReminderEnabled(it) },
+                    onToggleAutoSilent = { enabled ->
+                        if (enabled && !state.hasDndPolicyAccess) {
+                            viewModel.setAutoSilentEnabled(true)
+                            requestDndPolicyAccessSettings()
+                        } else {
+                            viewModel.setAutoSilentEnabled(enabled)
+                        }
+                    },
+                    onRequestNotificationPermission = { requestNotifications() },
+                    onRequestExactAlarmPermission = { requestExactAlarmSettings() },
+                    onToggleUseAlarmClock = { viewModel.setUseAlarmClockForPrayers(it) },
+                    onOpenBatteryOptimizationSettings = {
+                        suppressNextResumeSplash = true
+                        com.example.alarm.BatteryHealthHelper.openBatteryOptimizationSettings(context)
+                    },
+                    onSelectThemeMode = { viewModel.setThemeMode(it) },
+                    onToggleElderlyReadingMode = { viewModel.setElderlyReadingMode(it) },
+                    onCompleteSetup = {
+                        if (!isShowingOnboardingFinale) {
+                            // Section 6.1: Brand Emerald default; Night Black if user explicitly picked Dark mode
+                            finaleStageTheme = if (state.preferences.themeMode == ThemeMode.DARK) {
+                                LogoStageTheme.NightBlack
+                            } else {
+                                LogoStageTheme.BrandEmerald
+                            }
+                            finaleBackdropOpaque = false
+                            showReturningFastSplash = false
+                            isShowingOnboardingFinale = true
+                            // Section 5.2 Step 1 (t = 0ms): Persist setup immediately & launch background sync
+                            viewModel.completeOnboardingWizard()
+                        }
                     }
-                },
-                onRequestNotificationPermission = { requestNotifications() },
-                onRequestExactAlarmPermission = { requestExactAlarmSettings() },
-                onToggleUseAlarmClock = { viewModel.setUseAlarmClockForPrayers(it) },
-                onOpenBatteryOptimizationSettings = {
-                    suppressNextResumeSplash = true
-                    com.example.alarm.BatteryHealthHelper.openBatteryOptimizationSettings(context)
-                },
-                onSelectThemeMode = { viewModel.setThemeMode(it) },
-                onToggleElderlyReadingMode = { viewModel.setElderlyReadingMode(it) },
-                onCompleteSetup = { viewModel.completeOnboardingWizard() }
-            )
-            return@VakitTheme
-        }
+                )
+            } else {
+                val navBackStackEntry by navController.currentBackStackEntryAsState()
+                val currentRoute = navBackStackEntry?.destination?.route ?: VakitDestination.VAKITLER.route
 
-        val navBackStackEntry by navController.currentBackStackEntryAsState()
-        val currentRoute = navBackStackEntry?.destination?.route ?: VakitDestination.VAKITLER.route
+                // Phase 4C Staggered Lift for Bottom Navigation Bar (440ms after curtain lift starts)
+                val navBarReveal = remember {
+                    Animatable(if (homeStaggerRevealNonce > 0 && state.preferences.animationLevel.allowsRichMotion) 0f else 1f)
+                }
+                LaunchedEffect(homeStaggerRevealNonce, state.preferences.animationLevel) {
+                    if (homeStaggerRevealNonce <= 0 || !state.preferences.animationLevel.allowsRichMotion) {
+                        navBarReveal.snapTo(1f)
+                    } else {
+                        navBarReveal.snapTo(0f)
+                        delay(440L)
+                        navBarReveal.animateTo(
+                            targetValue = 1f,
+                            animationSpec = tween(durationMillis = 220, easing = PathMorphEngine.FinalSealEasing)
+                        )
+                    }
+                }
 
-        val navigateTo: (VakitDestination) -> Unit = { dest ->
+                val navigateTo: (VakitDestination) -> Unit = { dest ->
             if (dest.route != VakitDestination.SETTINGS.route) {
                 viewModel.stopAudioPreview()
             }
@@ -312,7 +342,13 @@ private fun VakitAppRoot(viewModel: VakitViewModel) {
                 bottomBar = {
                     if (!useNavRail) {
                         val navAccent = vakitSuccessGreen()
-                        Column {
+                        Column(
+                            modifier = Modifier.graphicsLayer {
+                                val p = navBarReveal.value.coerceIn(0f, 1f)
+                                alpha = p
+                                translationY = 20.dp.toPx() * (1f - p)
+                            }
+                        ) {
                             HorizontalDivider(
                                 thickness = 0.6.dp,
                                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
@@ -438,9 +474,13 @@ private fun VakitAppRoot(viewModel: VakitViewModel) {
                                     },
                                     onSyncNow = { viewModel.syncDiyanet30Days(userInitiated = true) },
                                     onCycleAlertMode = { viewModel.cyclePrayerAlertMode(it) },
-                                    onConfigurePrayer = { editingPrayerType = it },
+                                    onConfigurePrayer = {
+                                        editingPrayerTab = PrayerAlertSheetTab.ON_TIME
+                                        editingPrayerType = it
+                                    },
                                     onToggleMuteToday = { viewModel.toggleMuteToday() },
-                                    onToggleFastingQuickView = { viewModel.toggleFastingQuickView() }
+                                    onToggleFastingQuickView = { viewModel.toggleFastingQuickView() },
+                                    staggerRevealNonce = homeStaggerRevealNonce
                                 )
                             }
                             composable(VakitDestination.IMSAKIYE.route) {
@@ -465,6 +505,8 @@ private fun VakitAppRoot(viewModel: VakitViewModel) {
                                     },
                                     onSync30Days = { viewModel.syncDiyanet30Days(userInitiated = true) },
                                     onSyncAnnualCache = { viewModel.syncAnnualDiyanetCache() },
+                                    onCancelAnnualCache = { viewModel.cancelAnnualDiyanetSync() },
+                                    onClearPrayerCache = { viewModel.clearOfflinePrayerCache() },
                                     onToggleBackgroundAutoRefresh = { viewModel.setBackgroundAutoRefreshEnabled(it) },
                                     onPinHomeWidget = { viewModel.requestPinHomeWidget() },
                                     onToggleElderlyReadingMode = { viewModel.setElderlyReadingMode(it) },
@@ -472,8 +514,15 @@ private fun VakitAppRoot(viewModel: VakitViewModel) {
                                     onPreviewCurrentEzanVolume = { viewModel.previewCurrentEzanVolume() },
                                     onTogglePreReminder = { viewModel.setPreReminderEnabled(it) },
                                     onSelectPreReminderMinutesAll = { viewModel.applyPreReminderMinutesToAll(it) },
+                                    onSelectPreReminderModeAll = { viewModel.applyPreReminderModeToAll(it) },
+                                    onSelectPreReminderSoundAll = { id, title -> viewModel.applyPreReminderSoundToAll(id, title) },
+                                    onToggleSinglePrayerPreReminder = { type, enabled -> viewModel.toggleSinglePrayerPreReminder(type, enabled) },
+                                    onSetPrayerOnTimeMode = { type, mode -> viewModel.setPrayerOnTimeMode(type, mode) },
                                     onToggleFridayReminder = { viewModel.setFridayReminderEnabled(it) },
                                     onSelectFridayReminderMinutes = { viewModel.setFridayReminderMinutes(it) },
+                                    onToggleFridayMuteOgleOnTime = { viewModel.setFridayMuteOgleOnTime(it) },
+                                    onSelectFridayReminderMode = { viewModel.setFridayReminderMode(it) },
+                                    onSelectFridayReminderSoundId = { id, title -> viewModel.setFridayReminderSoundId(id, title) },
                                     onToggleFridayAutoSilent = { enabled ->
                                         if (enabled && !state.hasDndPolicyAccess) {
                                             viewModel.setFridayAutoSilentEnabled(true)
@@ -497,7 +546,14 @@ private fun VakitAppRoot(viewModel: VakitViewModel) {
                                     onRestoreRingerNow = { viewModel.restorePhoneRingerNow() },
                                     onToggleBuiltInPreview = { viewModel.toggleBuiltInPreview(it) },
                                     onApplyBuiltInToAll = { id, title -> viewModel.applyBuiltInSoundToAll(id, title) },
-                                    onConfigurePrayer = { editingPrayerType = it },
+                                    onConfigurePrayer = {
+                                        editingPrayerTab = PrayerAlertSheetTab.ON_TIME
+                                        editingPrayerType = it
+                                    },
+                                    onConfigurePrayerWithTab = { prayer, tab ->
+                                        editingPrayerTab = tab
+                                        editingPrayerType = prayer
+                                    },
                                     onRequestNotificationPermission = { requestNotifications() },
                                     onRequestExactAlarmPermission = { requestExactAlarmSettings() },
                                     onRequestFullScreenIntentPermission = {
@@ -627,24 +683,49 @@ private fun VakitAppRoot(viewModel: VakitViewModel) {
                     onDismiss = {
                         viewModel.stopAudioPreview()
                         editingPrayerType = null
-                    }
+                    },
+                    initialTab = editingPrayerTab,
+                    isFridayOgleSuppressed = state.preferences.shouldSuppressFridayOgleAlert
                 )
             }
             ActivePlaybackSilenceOverlay(
                 activePlayback = activePlayback,
                 onSilence = { viewModel.silenceActivePlayback() }
             )
-            if (showReturningFastSplash && state.preferences.animationLevel.allowsMotion) {
-                key(splashReplayNonce) {
-                    VakitFastSplashOverlay(
-                        darkTheme = darkTheme,
-                        onFinished = { showReturningFastSplash = false }
-                    )
-                }
+            // Mode C — Daily Fast Cold Launch (~520ms, never shown during or right after Mode B Finale)
+            if (showReturningFastSplash &&
+                !isShowingOnboardingFinale &&
+                state.preferences.animationLevel.allowsMotion
+            ) {
+                VakitFastSplashOverlay(
+                    darkTheme = darkTheme,
+                    onFinished = { showReturningFastSplash = false }
+                )
             } else if (showReturningFastSplash) {
                 LaunchedEffect(Unit) {
                     showReturningFastSplash = false
                 }
+            }
+        }
+            } // end else (Home screen)
+
+            // Mode B — Onboarding Grand Finale Overlay mounted above the entire app root
+            // so the Emerald Curtain seamlessly lifts over the live pre-composed Home Screen
+            if (isShowingOnboardingFinale) {
+                OnboardingFinaleOverlay(
+                    stageTheme = finaleStageTheme,
+                    isBackgroundSyncing = state.isOnboardingBackgroundSyncing || state.isSyncing,
+                    onBackdropOpaque = {
+                        finaleBackdropOpaque = true
+                    },
+                    onStartHomeReveal = {
+                        homeStaggerRevealNonce += 1
+                    },
+                    onFinished = {
+                        isShowingOnboardingFinale = false
+                        finaleBackdropOpaque = false
+                    }
+                )
             }
         }
     }

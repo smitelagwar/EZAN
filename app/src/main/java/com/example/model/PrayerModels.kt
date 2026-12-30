@@ -11,12 +11,12 @@ enum class PrayerType(
     val defaultAlertMode: AlertMode,
     val defaultReminderMinutes: Int
 ) {
-    IMSAK("imsak", "İmsak", "İmsaka", "zil_huzur", AlertMode.SOUND, 15),
-    GUNES("gunes", "Güneş", "Güneşe", "zil_billur", AlertMode.VIBRATE, 15),
-    OGLE("ogle", "Öğle", "Öğleye", "zil_billur", AlertMode.SOUND, 15),
-    IKINDI("ikindi", "İkindi", "İkindiye", "zil_marimba", AlertMode.SOUND, 15),
-    AKSAM("aksam", "Akşam", "Akşama", "zil_bronz", AlertMode.SOUND, 15),
-    YATSI("yatsi", "Yatsı", "Yatsıya", "zil_huzur", AlertMode.SOUND, 15);
+    IMSAK("imsak", "İmsak", "İmsaka", "zil_huzur", AlertMode.SOUND, 0),
+    GUNES("gunes", "Güneş", "Güneşe", "zil_billur", AlertMode.VIBRATE, 0),
+    OGLE("ogle", "Öğle", "Öğleye", "zil_billur", AlertMode.SOUND, 0),
+    IKINDI("ikindi", "İkindi", "İkindiye", "zil_marimba", AlertMode.SOUND, 0),
+    AKSAM("aksam", "Akşam", "Akşama", "zil_bronz", AlertMode.SOUND, 0),
+    YATSI("yatsi", "Yatsı", "Yatsıya", "zil_huzur", AlertMode.SOUND, 0);
 
     companion object {
         fun fromKey(key: String?): PrayerType =
@@ -42,9 +42,15 @@ enum class AlertMode(val key: String, val label: String) {
 }
 
 enum class ThemeMode(val key: String, val label: String) {
-    DYNAMIC("dynamic", "Dinamik"),
+    DYNAMIC("dynamic", "Otomatik"),
     LIGHT("light", "Açık"),
     DARK("dark", "Koyu");
+
+    fun resolveDarkTheme(isSystemDark: Boolean): Boolean = when (this) {
+        LIGHT -> false
+        DARK -> true
+        DYNAMIC -> isSystemDark
+    }
 
     companion object {
         fun fromKey(key: String?): ThemeMode =
@@ -92,6 +98,26 @@ enum class PrayerDataSource(val key: String, val shortLabel: String) {
         fun fromKey(key: String?): PrayerDataSource =
             entries.firstOrNull { it.key == key } ?: OFFLINE_BACKUP
     }
+}
+
+data class CacheDiagnostics(
+    val totalUpcomingDays: Int = 0,
+    val officialDiyanetDays: Int = 0,
+    val annualEstimateDays: Int = 0,
+    val distinctCachedCitiesCount: Int = 0,
+    val estimatedStorageBytes: Long = 0L,
+    val lastSyncedAtMillis: Long = 0L
+)
+
+data class AnnualSyncProgress(
+    val isRunning: Boolean = false,
+    val completedSteps: Int = 0,
+    val totalSteps: Int = 13,
+    val currentLabel: String = "",
+    val isCancelling: Boolean = false
+) {
+    val fraction: Float
+        get() = if (totalSteps <= 0) 0f else (completedSteps.toFloat() / totalSteps.toFloat()).coerceIn(0f, 1f)
 }
 
 enum class SoundCategory(val label: String) {
@@ -314,7 +340,9 @@ data class PrayerAlertConfig(
     val soundId: String = prayerType.defaultSoundId,
     val customRingtoneUri: String? = null,
     val customRingtoneName: String? = null,
-    val preReminderMinutes: Int = prayerType.defaultReminderMinutes
+    val preReminderMinutes: Int = prayerType.defaultReminderMinutes,
+    val preReminderMode: AlertMode = AlertMode.SOUND,
+    val preReminderSoundId: String = "zil_huzur"
 ) {
     val effectiveSoundLabel: String
         get() = when (alertMode) {
@@ -324,15 +352,37 @@ data class PrayerAlertConfig(
                 ?: BuiltInSounds.findById(soundId).title
         }
 
+    val onTimeSummaryLabel: String
+        get() = when (alertMode) {
+            AlertMode.SILENT -> "Kapalı"
+            AlertMode.VIBRATE -> "Titreşim"
+            AlertMode.SOUND -> "Sesli · ${customRingtoneName?.takeIf { it.isNotBlank() } ?: BuiltInSounds.findById(soundId).title}"
+        }
+
+    val effectivePreReminderSoundLabel: String
+        get() = when (preReminderMode) {
+            AlertMode.SILENT -> "Kapalı"
+            AlertMode.VIBRATE -> "Titreşim"
+            AlertMode.SOUND -> BuiltInSounds.findById(preReminderSoundId).title
+        }
+
+    fun isPreReminderActive(preReminderGloballyEnabled: Boolean): Boolean =
+        preReminderGloballyEnabled && preReminderMinutes > 0 && preReminderMode != AlertMode.SILENT
+
+    fun preReminderSummaryLabel(preReminderGloballyEnabled: Boolean): String {
+        if (!isPreReminderActive(preReminderGloballyEnabled)) return "Kapalı"
+        return "$preReminderMinutes dk önce · $effectivePreReminderSoundLabel"
+    }
+
     fun hasAnyAlert(preReminderGloballyEnabled: Boolean): Boolean {
         val onTimeOn = alertMode != AlertMode.SILENT
-        val preOn = preReminderGloballyEnabled && preReminderMinutes > 0
+        val preOn = isPreReminderActive(preReminderGloballyEnabled)
         return onTimeOn || preOn
     }
 
     fun summaryLabel(preReminderGloballyEnabled: Boolean): String {
         val onTimeOn = alertMode != AlertMode.SILENT
-        val preOn = preReminderGloballyEnabled && preReminderMinutes > 0
+        val preOn = isPreReminderActive(preReminderGloballyEnabled)
         return when {
             onTimeOn && preOn -> "$effectiveSoundLabel · $preReminderMinutes dk önce"
             onTimeOn -> effectiveSoundLabel
@@ -365,10 +415,13 @@ data class UserPreferences(
     val temkinOffsetMinutes: Int = 0,
     val autoSilentEnabled: Boolean = false,
     val autoSilentDurationMinutes: Int = 15,
-    val preReminderEnabled: Boolean = true,
+    val preReminderEnabled: Boolean = false,
     val defaultPreReminderMinutes: Int = 15,
-    val fridayReminderEnabled: Boolean = true,
-    val fridayReminderMinutes: Int = 30,
+    val fridayReminderEnabled: Boolean = false,
+    val fridayReminderMinutes: Int = 15,
+    val fridayMuteOgleOnTime: Boolean = true,
+    val fridayReminderMode: AlertMode = AlertMode.SOUND,
+    val fridayReminderSoundId: String = "zil_huzur",
     val fridayAutoSilentEnabled: Boolean = false,
     val fridayAutoSilentDurationMinutes: Int = 45,
     val liveCountdownNotificationEnabled: Boolean = false,
@@ -386,12 +439,15 @@ data class UserPreferences(
     companion object {
         val AUTO_SILENT_DURATIONS: List<Int> = listOf(10, 15, 20, 30)
         val PRE_REMINDER_OPTIONS: List<Int> = listOf(30, 20, 15, 10, 5, 3)
-        val FRIDAY_REMINDER_OPTIONS: List<Int> = listOf(60, 45, 30, 20, 15)
+        val FRIDAY_REMINDER_OPTIONS: List<Int> = listOf(60, 45, 30, 20, 15, 10, 5)
         val FRIDAY_SILENT_DURATIONS: List<Int> = listOf(30, 45, 60, 75)
         val SAHUR_ALARM_OPTIONS: List<Int> = listOf(30, 45, 60, 75, 90)
         const val EZAN_VOLUME_MIN: Int = 1
         const val EZAN_VOLUME_MAX: Int = 100
     }
+
+    val shouldSuppressFridayOgleAlert: Boolean
+        get() = fridayReminderEnabled && fridayMuteOgleOnTime
 
     fun isMutedToday(todayIso: String): Boolean =
         !mutedUntilDateIso.isNullOrBlank() && mutedUntilDateIso == todayIso
