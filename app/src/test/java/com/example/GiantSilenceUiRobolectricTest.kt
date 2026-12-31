@@ -177,31 +177,32 @@ class GiantSilenceUiRobolectricTest {
         }
         composeTestRule.waitForIdle()
 
-        // On a 3-step phone starting at step 2 -> shows "2 / 3"
-        composeTestRule.onNodeWithTag("hardware_volume_step_label").assertIsDisplayed().assertTextEquals("2 / 3")
+        // Minimalist iOS volume bar omits visible "2 / 3" clutter while keeping exact state semantics
+        composeTestRule.onNodeWithTag("hardware_volume_step_label").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("hardware_volume_bar").assertIsDisplayed()
+        assertEquals(2, com.example.audio.EzanAudioFocusPlayer.percentToHardwareStep(volumePercent, 3))
 
         // Tap + once -> jumps straight to 3 / 3 (100%)
         composeTestRule.onNodeWithTag("hardware_volume_plus").performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("hardware_volume_step_label").assertTextEquals("3 / 3")
+        assertEquals(3, com.example.audio.EzanAudioFocusPlayer.percentToHardwareStep(volumePercent, 3))
         assertEquals(100, volumePercent)
 
         // Tap - twice -> steps 3 -> 2 -> 1 cleanly
         composeTestRule.onNodeWithTag("hardware_volume_minus").performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("hardware_volume_step_label").assertTextEquals("2 / 3")
+        assertEquals(2, com.example.audio.EzanAudioFocusPlayer.percentToHardwareStep(volumePercent, 3))
         composeTestRule.onNodeWithTag("hardware_volume_minus").performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("hardware_volume_step_label").assertTextEquals("1 / 3")
+        assertEquals(1, com.example.audio.EzanAudioFocusPlayer.percentToHardwareStep(volumePercent, 3))
 
-        // Switch to a 10-step phone at step 8 -> shows "8 / 10" and + moves to "9 / 10"
+        // Switch to a 10-step phone at step 8 -> + moves to step 9 (90%)
         maxSteps = 10
         volumePercent = com.example.audio.EzanAudioFocusPlayer.hardwareStepToPercent(8, 10)
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("hardware_volume_step_label").assertTextEquals("8 / 10")
         composeTestRule.onNodeWithTag("hardware_volume_plus").performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("hardware_volume_step_label").assertTextEquals("9 / 10")
+        assertEquals(9, com.example.audio.EzanAudioFocusPlayer.percentToHardwareStep(volumePercent, 10))
         assertEquals(90, volumePercent)
     }
 }

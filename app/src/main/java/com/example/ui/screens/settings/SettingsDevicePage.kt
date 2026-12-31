@@ -326,16 +326,6 @@ internal fun SettingsDevicePage(
                             testTags = listOf("alarm_mode_clock_btn", "alarm_mode_standard_btn")
                         )
                     }
-
-                    SettingsDivider(insetToText = false)
-
-                    SettingsSwitchRow(
-                        iconRes = R.drawable.ic_vakit_alarm,
-                        title = "Alarm Ses Kanalı",
-                        checked = state.preferences.useAlarmAudioStream,
-                        onCheckedChange = onToggleAlarmAudioStream,
-                        switchTag = "alarm_stream_switch"
-                    )
                 }
             }
         }

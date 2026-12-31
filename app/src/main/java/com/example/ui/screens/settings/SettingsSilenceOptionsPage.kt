@@ -65,6 +65,7 @@ internal fun SettingsSilenceOptionsPage(
     onUnmuteAllTemporary: () -> Unit,
     onToggleFullScreenSilence: (Boolean) -> Unit,
     onRequestFullScreenIntentPermission: () -> Unit,
+    onToggleAlarmAudioStream: (Boolean) -> Unit = {},
     onToggleSilenceEzanOnFlip: (Boolean) -> Unit,
     onToggleSilenceEzanOnVolumeKey: (Boolean) -> Unit,
     onTogglePauseEzanDuringCall: (Boolean) -> Unit,
@@ -225,6 +226,20 @@ internal fun SettingsSilenceOptionsPage(
             Column(modifier = Modifier.fillMaxWidth()) {
                 SettingsSectionHeader("Ezan Çalarken")
                 SettingsGroupCard {
+                    SettingsSwitchRow(
+                        iconRes = R.drawable.ic_vakit_alarm,
+                        title = "Telefon Sessizdeyken de Çal",
+                        subtitle = if (prefs.useAlarmAudioStream) {
+                            "Sessiz ve Rahatsız Etme modunda bile ezan okunur"
+                        } else {
+                            "Telefon sessizdeyken ezan da sessiz kalır"
+                        },
+                        subtitleAccent = prefs.useAlarmAudioStream,
+                        checked = prefs.useAlarmAudioStream,
+                        onCheckedChange = onToggleAlarmAudioStream,
+                        switchTag = "alarm_stream_switch"
+                    )
+                    SettingsDivider(insetToText = true)
                     SettingsSwitchRow(
                         iconRes = R.drawable.ic_vakit_bell_off,
                         title = "Tam Ekran Sustur",

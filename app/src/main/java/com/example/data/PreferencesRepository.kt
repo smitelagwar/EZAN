@@ -137,7 +137,7 @@ class PreferencesRepository(private val context: Context) {
                 if (secs in UserPreferences.FADE_IN_DURATION_OPTIONS) secs else 8
             },
             fadeInImsakOnly = prefs[keyFadeInImsakOnly] ?: false,
-            useAlarmAudioStream = prefs[keyAlarmAudioStream] ?: false,
+            useAlarmAudioStream = prefs[keyAlarmAudioStream] ?: true,
             useAlarmClockForPrayers = prefs[keyUseAlarmClock] ?: true,
             pauseEzanDuringCall = prefs[keyPauseEzanDuringCall] ?: true,
             silenceEzanOnFlip = prefs[keySilenceEzanOnFlip] ?: true,

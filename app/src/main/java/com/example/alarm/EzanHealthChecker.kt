@@ -142,10 +142,10 @@ object EzanHealthChecker {
                     checks += EzanHealthCheckItem(
                         id = "ringer_stream",
                         title = "Telefon Sessizde · Ezan Çıkmayabilir",
-                        detail = "Alarm Ses Kanalı kapalı olduğu için telefon sessizdeyken ezan çalmaz.",
+                        detail = "\"Telefon Sessizdeyken de Çal\" kapalı olduğu için telefon sessizdeyken ezan çalmaz.",
                         severity = EzanHealthSeverity.WARNING,
                         action = EzanHealthAction.ENABLE_ALARM_STREAM,
-                        actionLabel = "Alarm Kanalını Aç"
+                        actionLabel = "Aç"
                     )
                 }
 
@@ -153,10 +153,10 @@ object EzanHealthChecker {
                     checks += EzanHealthCheckItem(
                         id = "ringer_stream",
                         title = "Telefon Titreşimde · Ezan Sesi Çıkmaz",
-                        detail = "Titreşim modundayken de ezanı duymak için Alarm Ses Kanalını açabilirsin.",
+                        detail = "Titreşim modundayken de ezanı duymak için \"Telefon Sessizdeyken de Çal\" ayarını açabilirsin.",
                         severity = EzanHealthSeverity.WARNING,
                         action = EzanHealthAction.ENABLE_ALARM_STREAM,
-                        actionLabel = "Alarm Kanalını Aç"
+                        actionLabel = "Aç"
                     )
                 }
 
@@ -164,17 +164,17 @@ object EzanHealthChecker {
                     checks += EzanHealthCheckItem(
                         id = "ringer_stream",
                         title = "Rahatsız Etme Modu Açık",
-                        detail = "Rahatsız Etme bildirim seslerini kesebilir. Alarm Ses Kanalı bunu aşar.",
+                        detail = "Rahatsız Etme bildirim seslerini kesebilir. \"Telefon Sessizdeyken de Çal\" bunu aşar.",
                         severity = EzanHealthSeverity.WARNING,
                         action = EzanHealthAction.ENABLE_ALARM_STREAM,
-                        actionLabel = "Alarm Kanalını Aç"
+                        actionLabel = "Aç"
                     )
                 }
 
                 else -> {
                     checks += EzanHealthCheckItem(
                         id = "ringer_stream",
-                        title = "Ses Kanalı Uyumu",
+                        title = "Ses Modu Uyumu",
                         detail = "Telefon normal ses modunda; vakit sesi çalar.",
                         severity = EzanHealthSeverity.OK
                     )
@@ -183,8 +183,8 @@ object EzanHealthChecker {
         } else {
             checks += EzanHealthCheckItem(
                 id = "ringer_stream",
-                title = "Alarm Ses Kanalı Aktif",
-                detail = "Telefon sessizde olsa bile ezan duyulur.",
+                title = "Sessiz Modda da Çalar",
+                detail = "Telefon sessizde veya Rahatsız Etme modunda olsa bile ezan duyulur.",
                 severity = EzanHealthSeverity.OK
             )
         }

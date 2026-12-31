@@ -437,7 +437,7 @@ data class UserPreferences(
     val fadeInEzanEnabled: Boolean = false,
     val fadeInDurationSeconds: Int = 8,
     val fadeInImsakOnly: Boolean = false,
-    val useAlarmAudioStream: Boolean = false,
+    val useAlarmAudioStream: Boolean = true,
     val useAlarmClockForPrayers: Boolean = true,
     val pauseEzanDuringCall: Boolean = true,
     val silenceEzanOnFlip: Boolean = true,

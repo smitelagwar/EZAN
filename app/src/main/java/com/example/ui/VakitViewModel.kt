@@ -2199,9 +2199,9 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update {
                 it.copy(
                     statusMessage = if (enabled) {
-                        "Yumuşak yükselen ezan açıldı ($secs sn içinde kademeli yükselir)"
+                        "Artarak yükselen ses açıldı ($secs sn içinde kademeli yükselir)"
                     } else {
-                        "Yumuşak yükselen ezan kapatıldı"
+                        "Artarak yükselen ses kapatıldı"
                     }
                 )
             }
@@ -2212,7 +2212,7 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             container.preferencesRepository.setFadeInDurationSeconds(seconds)
             _uiState.update {
-                it.copy(statusMessage = "Ezan yükselme süresi $seconds saniye olarak ayarlandı")
+                it.copy(statusMessage = "Ses yükselme süresi $seconds saniye olarak ayarlandı")
             }
         }
     }
@@ -2223,9 +2223,9 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update {
                 it.copy(
                     statusMessage = if (imsakOnly) {
-                        "Yumuşak yükselme yalnızca İmsak ve Sahur için geçerli"
+                        "Artarak yükselen ses yalnızca İmsak ve Sahur için geçerli"
                     } else {
-                        "Yumuşak yükselme tüm vakitlerde uygulanacak"
+                        "Artarak yükselen ses tüm vakitlerde uygulanacak"
                     }
                 )
             }
@@ -2621,7 +2621,7 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                     !sent -> "Önce bildirim izni vermeniz gerekiyor"
                     callActive -> "Test bildirimi sessiz gönderildi (Aktif arama algılandı)"
                     ringerMutedWithoutAlarmStream ->
-                        "Test bildirimi gönderildi (Telefon sessiz/titreşimde · Ses için Alarm Ses Kanalını açın)"
+                        "Test bildirimi gönderildi (Telefon sessiz/titreşimde · Susturma Seçenekleri'nden \"Telefon Sessizdeyken de Çal\"ı açın)"
                     else -> "Test bildirimi gönderildi (${config.effectiveSoundLabel})"
                 }
             )

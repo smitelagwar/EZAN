@@ -87,128 +87,68 @@ internal fun SettingsSoundPage(
         ),
         verticalArrangement = Arrangement.spacedBy(SettingsGrid.GroupSpacing)
     ) {
-        // 1. Hardware-Stepped Volume Control + Gradual Fade-In Ezan
+        // 1. Minimalist iOS Volume Control Card (pure horizontal volume bar, no step clutter)
         item(key = "sound_volume") {
             Column(modifier = Modifier.fillMaxWidth()) {
-                SettingsSectionHeader("Ses Seviyesi")
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, end = 6.dp, bottom = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "SES SEVİYESİ",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 0.7.sp
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                    )
+                    Row(
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(onClick = onPreviewCurrentEzanVolume)
+                            .padding(horizontal = 8.dp)
+                            .testTag("ezan_volume_test_btn"),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            painter = painterResource(
+                                if (state.playingSoundId != null) R.drawable.ic_vakit_stop else R.drawable.ic_vakit_play
+                            ),
+                            contentDescription = null,
+                            tint = if (state.playingSoundId != null) green else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = if (state.playingSoundId != null) "Durdur" else "Dene",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium
+                            ),
+                            color = if (state.playingSoundId != null) green else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
+                        )
+                    }
+                }
                 SettingsGroupCard {
                     VakitHardwareVolumeBar(
-                        title = "Uyarı Sesi",
+                        title = "",
                         volumePercent = prefs.ezanVolumePercent,
                         maxSteps = state.volumeMaxSteps,
                         onChangeVolumePercent = onChangeEzanVolumePercent,
                         isPlayingPreview = state.playingSoundId != null,
-                        onPreviewClick = onPreviewCurrentEzanVolume,
+                        onPreviewClick = null,
                         trackTestTag = "ezan_volume_slider",
                         stepLabelTestTag = "ezan_volume_step_label",
                         decreaseButtonTestTag = "ezan_volume_minus_btn",
                         increaseButtonTestTag = "ezan_volume_plus_btn",
                         previewButtonTestTag = "ezan_volume_test_btn",
-                        modifier = Modifier.padding(top = 8.dp, bottom = 10.dp)
+                        modifier = Modifier.padding(vertical = 8.dp)
                     )
-
-                    SettingsDivider(insetToText = false)
-
-                    SettingsSwitchRow(
-                        iconRes = R.drawable.ic_vakit_sparkle,
-                        title = "Yumuşak Yükselen Ezan",
-                        subtitle = if (prefs.fadeInEzanEnabled) {
-                            "${prefs.fadeInDurationSeconds} sn · ${if (prefs.fadeInImsakOnly) "Sadece İmsak" else "Tüm vakitler"}"
-                        } else null,
-                        subtitleAccent = prefs.fadeInEzanEnabled,
-                        checked = prefs.fadeInEzanEnabled,
-                        onCheckedChange = onToggleFadeInEzan,
-                        switchTag = "fade_in_ezan_switch"
-                    )
-
-                    AnimatedVisibility(
-                        visible = prefs.fadeInEzanEnabled,
-                        enter = if (animLevel.allowsMotion) {
-                            expandVertically(tween(animLevel.duration(220, 110))) + fadeIn(tween(animLevel.duration(180, 90)))
-                        } else EnterTransition.None,
-                        exit = if (animLevel.allowsMotion) {
-                            shrinkVertically(tween(animLevel.duration(170, 90))) + fadeOut(tween(animLevel.duration(130, 80)))
-                        } else ExitTransition.None
-                    ) {
-                        val durations = UserPreferences.FADE_IN_DURATION_OPTIONS
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(
-                                    start = SettingsGrid.CardHorizontal,
-                                    end = SettingsGrid.CardHorizontal,
-                                    bottom = 14.dp
-                                ),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Text(
-                                text = "Yükselme Süresi",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            SettingsChipRow(
-                                labels = durations.map { "$it sn" },
-                                selectedIndex = durations.indexOf(prefs.fadeInDurationSeconds),
-                                onSelect = { idx -> onSelectFadeInDurationSeconds(durations[idx]) },
-                                testTags = durations.map { "fade_in_dur_$it" }
-                            )
-
-                            Text(
-                                text = "Hangi Vakitlerde Geçerli?",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            SettingsSegmentedControl(
-                                labels = listOf("Tüm Vakitler", "Sadece İmsak"),
-                                selectedIndex = if (prefs.fadeInImsakOnly) 1 else 0,
-                                onSelect = { idx -> onToggleFadeInImsakOnly(idx == 1) },
-                                testTags = listOf("fade_in_scope_all", "fade_in_scope_imsak")
-                            )
-
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = green.copy(alpha = 0.12f),
-                                border = BorderStroke(0.9.dp, green.copy(alpha = 0.35f)),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable(onClick = onPreviewFadeInEzan)
-                                    .testTag("fade_in_preview_btn")
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                                    horizontalArrangement = Arrangement.Center,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        painter = painterResource(
-                                            if (state.playingSoundId != null) R.drawable.ic_vakit_stop
-                                            else R.drawable.ic_vakit_play
-                                        ),
-                                        contentDescription = null,
-                                        tint = green,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = if (state.playingSoundId != null) {
-                                            "Önizlemeyi Durdur"
-                                        } else {
-                                            "Yumuşak Yükselmeyi Dinle (${prefs.fadeInDurationSeconds} sn)"
-                                        },
-                                        style = MaterialTheme.typography.labelLarge.copy(
-                                            fontSize = 13.5.sp,
-                                            fontWeight = FontWeight.SemiBold
-                                        ),
-                                        color = green
-                                    )
-                                }
-                            }
-                        }
-                    }
                 }
             }
         }
@@ -231,6 +171,114 @@ internal fun SettingsSoundPage(
                 onToggleBuiltInPreview = onToggleBuiltInPreview,
                 onApplyBuiltInToAll = onApplyBuiltInToAll
             )
+        }
+
+        // 4. Standalone Gradual Crescendo ("Artarak Yükselen Ses") Card
+        item(key = "fade_in_sound_section") {
+            SettingsGroupCard {
+                SettingsSwitchRow(
+                    iconRes = R.drawable.ic_vakit_volume,
+                    title = "Artarak Yükselen Ses",
+                    subtitle = if (prefs.fadeInEzanEnabled) {
+                        "${prefs.fadeInDurationSeconds} sn · ${if (prefs.fadeInImsakOnly) "Sadece İmsak" else "Tüm vakitler"}"
+                    } else {
+                        "Ezan kısık başlayıp yavaşça yükselir"
+                    },
+                    subtitleAccent = prefs.fadeInEzanEnabled,
+                    checked = prefs.fadeInEzanEnabled,
+                    onCheckedChange = onToggleFadeInEzan,
+                    switchTag = "fade_in_ezan_switch"
+                )
+
+                AnimatedVisibility(
+                    visible = prefs.fadeInEzanEnabled,
+                    enter = if (animLevel.allowsMotion) {
+                        expandVertically(tween(animLevel.duration(220, 110))) + fadeIn(tween(animLevel.duration(180, 90)))
+                    } else EnterTransition.None,
+                    exit = if (animLevel.allowsMotion) {
+                        shrinkVertically(tween(animLevel.duration(170, 90))) + fadeOut(tween(animLevel.duration(130, 80)))
+                    } else ExitTransition.None
+                ) {
+                    val durations = UserPreferences.FADE_IN_DURATION_OPTIONS
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(
+                                start = SettingsGrid.CardHorizontal,
+                                end = SettingsGrid.CardHorizontal,
+                                bottom = 14.dp
+                            ),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "Yükselme Süresi",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        SettingsChipRow(
+                            labels = durations.map { "$it sn" },
+                            selectedIndex = durations.indexOf(prefs.fadeInDurationSeconds),
+                            onSelect = { idx -> onSelectFadeInDurationSeconds(durations[idx]) },
+                            testTags = durations.map { "fade_in_dur_$it" }
+                        )
+
+                        Text(
+                            text = "Hangi Vakitlerde Geçerli?",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        SettingsSegmentedControl(
+                            labels = listOf("Tüm Vakitler", "Sadece İmsak"),
+                            selectedIndex = if (prefs.fadeInImsakOnly) 1 else 0,
+                            onSelect = { idx -> onToggleFadeInImsakOnly(idx == 1) },
+                            testTags = listOf("fade_in_scope_all", "fade_in_scope_imsak")
+                        )
+
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = green.copy(alpha = 0.12f),
+                            border = BorderStroke(0.9.dp, green.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable(onClick = onPreviewFadeInEzan)
+                                .testTag("fade_in_preview_btn")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    painter = painterResource(
+                                        if (state.playingSoundId != null) R.drawable.ic_vakit_stop
+                                        else R.drawable.ic_vakit_play
+                                    ),
+                                    contentDescription = null,
+                                    tint = green,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = if (state.playingSoundId != null) {
+                                        "Önizlemeyi Durdur"
+                                    } else {
+                                        "Artarak Yükselmeyi Dinle (${prefs.fadeInDurationSeconds} sn)"
+                                    },
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    ),
+                                    color = green
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         // 4. Unified Pre-Reminder Section (compact iOS slider + 6-prayer vertical list matching On-Time)

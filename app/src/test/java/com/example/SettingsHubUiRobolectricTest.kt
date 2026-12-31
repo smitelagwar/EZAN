@@ -36,6 +36,8 @@ class SettingsHubUiRobolectricTest {
         var previewSilenceClicked = false
         var testNotifClicked = false
 
+        assertTrue(UserPreferences().useAlarmAudioStream)
+
         val initialState = VakitUiState(
             preferences = UserPreferences(
                 ezanVolumePercent = EzanAudioFocusPlayer.hardwareStepToPercent(5, 7)
@@ -138,6 +140,9 @@ class SettingsHubUiRobolectricTest {
         composeTestRule.onNodeWithTag("mute_two_hours_switch").assertIsDisplayed()
         composeTestRule.onNodeWithTag("skip_next_prayer_switch").assertIsDisplayed()
         composeTestRule.onNodeWithTag("settings_silence_options_page")
+            .performScrollToNode(androidx.compose.ui.test.hasTestTag("alarm_stream_switch"))
+        composeTestRule.onNodeWithTag("alarm_stream_switch").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("settings_silence_options_page")
             .performScrollToNode(androidx.compose.ui.test.hasTestTag("fullscreen_silence_switch"))
         composeTestRule.onNodeWithTag("fullscreen_silence_switch").assertIsDisplayed()
         composeTestRule.onNodeWithTag("settings_silence_options_page")
@@ -153,7 +158,8 @@ class SettingsHubUiRobolectricTest {
         composeTestRule.onNodeWithTag("settings_tab_ezan").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("settings_subpage_title").assertIsDisplayed().assertTextEquals("Ses & Uyarılar")
-        composeTestRule.onNodeWithTag("ezan_volume_step_label").assertIsDisplayed().assertTextEquals("5 / 7")
+        composeTestRule.onNodeWithTag("ezan_volume_step_label").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("ezan_volume_slider").assertIsDisplayed()
         composeTestRule.onNodeWithTag("ezan_volume_test_btn").assertIsDisplayed()
 
         composeTestRule.onNodeWithTag("settings_subpage_back").performClick()
@@ -177,12 +183,13 @@ class SettingsHubUiRobolectricTest {
         composeTestRule.onNodeWithTag("settings_subpage_back").performClick()
         composeTestRule.waitForIdle()
 
-        // 6. Drill down into Pil, İzinler & Cihaz -> verify top bar & permissions -> back
+        // 6. Drill down into Pil, İzinler & Cihaz -> verify top bar & permissions (alarm_stream_switch moved out) -> back
         composeTestRule.onNodeWithTag("settings_tab_battery_device").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("settings_subpage_title").assertIsDisplayed().assertTextEquals("Pil, İzinler & Cihaz")
         composeTestRule.onNodeWithText("Bildirimler").assertIsDisplayed()
         composeTestRule.onNodeWithTag("compat_notif_perm_btn").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("alarm_stream_switch").assertDoesNotExist()
         composeTestRule.onNodeWithTag("settings_subpage_back").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("settings_list").assertIsDisplayed()
@@ -257,15 +264,15 @@ class SettingsHubUiRobolectricTest {
         composeTestRule.onNodeWithTag("settings_tab_ezan").performClick()
         composeTestRule.waitForIdle()
 
-        composeTestRule.onNodeWithTag("ezan_volume_step_label").assertTextEquals("4 / 7")
+        composeTestRule.onNodeWithTag("ezan_volume_step_label").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("ezan_volume_slider").assertIsDisplayed()
+        assertEquals(4, EzanAudioFocusPlayer.percentToHardwareStep(volumePercent, 7))
         composeTestRule.onNodeWithTag("ezan_volume_plus_btn").performClick()
         composeTestRule.waitForIdle()
         assertEquals(5, EzanAudioFocusPlayer.percentToHardwareStep(volumePercent, 7))
-        composeTestRule.onNodeWithTag("ezan_volume_step_label").assertTextEquals("5 / 7")
 
         composeTestRule.onNodeWithTag("ezan_volume_minus_btn").performClick()
         composeTestRule.waitForIdle()
         assertEquals(4, EzanAudioFocusPlayer.percentToHardwareStep(volumePercent, 7))
-        composeTestRule.onNodeWithTag("ezan_volume_step_label").assertTextEquals("4 / 7")
     }
 }

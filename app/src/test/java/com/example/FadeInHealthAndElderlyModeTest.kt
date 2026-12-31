@@ -247,21 +247,30 @@ class FadeInHealthAndElderlyModeTest {
         }
         composeTestRule.waitForIdle()
 
-        // 1. Open Ses & Uyarılar and exercise Yumuşak Yükselen Ezan controls
+        // 1. Open Ses & Uyarılar and exercise standalone Artarak Yükselen Ses card
         composeTestRule.onNodeWithTag("settings_tab_ezan").performClick()
         composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("settings_sound_page")
+            .performScrollToNode(hasTestTag("fade_in_ezan_switch"))
+        composeTestRule.onNodeWithText("Artarak Yükselen Ses").assertIsDisplayed()
         composeTestRule.onNodeWithTag("fade_in_ezan_switch").assertIsDisplayed().performClick()
         composeTestRule.waitForIdle()
         assertTrue(prefs.fadeInEzanEnabled)
 
+        composeTestRule.onNodeWithTag("settings_sound_page")
+            .performScrollToNode(hasTestTag("fade_in_dur_12"))
         composeTestRule.onNodeWithTag("fade_in_dur_12").assertIsDisplayed().performClick()
         composeTestRule.waitForIdle()
         assertEquals(12, prefs.fadeInDurationSeconds)
 
+        composeTestRule.onNodeWithTag("settings_sound_page")
+            .performScrollToNode(hasTestTag("fade_in_scope_imsak"))
         composeTestRule.onNodeWithTag("fade_in_scope_imsak").assertIsDisplayed().performClick()
         composeTestRule.waitForIdle()
         assertTrue(prefs.fadeInImsakOnly)
 
+        composeTestRule.onNodeWithTag("settings_sound_page")
+            .performScrollToNode(hasTestTag("fade_in_preview_btn"))
         composeTestRule.onNodeWithTag("fade_in_preview_btn").assertIsDisplayed().performClick()
         assertTrue(fadePreviewClicked)
 

@@ -331,6 +331,7 @@ fun SettingsScreen(
                         onUnmuteAllTemporary = onUnmuteAllTemporary,
                         onToggleFullScreenSilence = onToggleFullScreenSilence,
                         onRequestFullScreenIntentPermission = onRequestFullScreenIntentPermission,
+                        onToggleAlarmAudioStream = onToggleAlarmAudioStream,
                         onToggleSilenceEzanOnFlip = onToggleSilenceEzanOnFlip,
                         onToggleSilenceEzanOnVolumeKey = onToggleSilenceEzanOnVolumeKey,
                         onTogglePauseEzanDuringCall = onTogglePauseEzanDuringCall,
@@ -360,8 +361,6 @@ private fun SettingsHubContent(
     val green = vakitSuccessGreen()
     val prefs = state.preferences
 
-    val maxSteps = state.volumeMaxSteps.coerceAtLeast(1)
-    val currentStep = EzanAudioFocusPlayer.percentToHardwareStep(prefs.ezanVolumePercent, maxSteps)
     val ogleSoundId = prefs.alertConfigs[PrayerType.OGLE]?.soundId
     val activeSoundTitle = remember(ogleSoundId) {
         BuiltInSounds.findById(ogleSoundId).title.substringBefore(" ")
@@ -468,7 +467,7 @@ private fun SettingsHubContent(
                     SettingsNavRow(
                         iconRes = SettingsCategory.EZAN_SOUND.iconRes,
                         title = stringResource(SettingsCategory.EZAN_SOUND.labelRes),
-                        trailingValue = "$activeSoundTitle · $currentStep/$maxSteps",
+                        trailingValue = activeSoundTitle,
                         onClick = { onOpenSubPage(SettingsCategory.EZAN_SOUND) },
                         testTag = "settings_tab_${SettingsCategory.EZAN_SOUND.key}"
                     )
