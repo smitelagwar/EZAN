@@ -13,6 +13,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.AlertMode
 import com.example.model.AnimationLevel
 import com.example.model.FastingViewMode
+import com.example.model.LiveNotificationStyle
 import com.example.model.PrayerAlertConfig
 import com.example.model.PrayerType
 import com.example.model.ThemeMode
@@ -37,6 +38,8 @@ class PreferencesRepository(private val context: Context) {
     private val keySelectedIlceId = stringPreferencesKey("selected_ilce_id")
     private val keyThemeMode = stringPreferencesKey("theme_mode")
     private val keyElderlyReadingMode = booleanPreferencesKey("elderly_reading_mode")
+    private val keyAppBrightnessEnabled = booleanPreferencesKey("app_brightness_enabled")
+    private val keyAppBrightnessPercent = intPreferencesKey("app_brightness_percent")
     private val keyEzanVolumePercent = intPreferencesKey("ezan_volume_percent")
     private val keyFadeInEzanEnabled = booleanPreferencesKey("fade_in_ezan_enabled")
     private val keyFadeInDurationSeconds = intPreferencesKey("fade_in_duration_seconds")
@@ -48,6 +51,8 @@ class PreferencesRepository(private val context: Context) {
     private val keySilenceEzanOnVolumeKey = booleanPreferencesKey("silence_ezan_on_volume_key")
     private val keyBackgroundAutoRefresh = booleanPreferencesKey("background_auto_refresh_enabled")
     private val keyLastBackgroundSyncMillis = longPreferencesKey("last_background_sync_millis")
+    private val keyTravelAutoLocationEnabled = booleanPreferencesKey("travel_auto_location_enabled")
+    private val keyLastTravelLocationCheckMillis = longPreferencesKey("last_travel_location_check_millis")
     private val keyTemkinOffset = intPreferencesKey("temkin_offset_minutes")
     private val keyAutoSilentEnabled = booleanPreferencesKey("auto_silent_enabled")
     private val keyAutoSilentDuration = intPreferencesKey("auto_silent_duration_minutes")
@@ -61,7 +66,16 @@ class PreferencesRepository(private val context: Context) {
     private val keyFridayAutoSilentEnabled = booleanPreferencesKey("friday_auto_silent_enabled")
     private val keyFridayAutoSilentDuration = intPreferencesKey("friday_auto_silent_duration_minutes")
     private val keyLiveCountdownNotification = booleanPreferencesKey("live_countdown_notification_enabled")
+    private val keyLiveNotificationStyle = stringPreferencesKey("live_notification_style")
+    private val keyLiveNotificationPromoted = booleanPreferencesKey("live_notification_promoted_enabled")
+    private val keyLiveNotificationShowCity = booleanPreferencesKey("live_notification_show_city")
+    private val keyLiveNotificationShowNextTime = booleanPreferencesKey("live_notification_show_next_time")
+    private val keyLiveNotificationShowQuickActions = booleanPreferencesKey("live_notification_show_quick_actions")
+    private val keyLiveNotificationShowOnLockScreen = booleanPreferencesKey("live_notification_show_on_lock_screen")
     private val keyMutedUntilDateIso = stringPreferencesKey("muted_until_date_iso")
+    private val keyMutedUntilEpochMillis = longPreferencesKey("muted_until_epoch_millis")
+    private val keySkippedPrayersDateIso = stringPreferencesKey("skipped_prayers_date_iso")
+    private val keySkippedPrayersCsv = stringPreferencesKey("skipped_prayers_csv")
     private val keyFastingViewMode = stringPreferencesKey("fasting_view_mode")
     private val keySahurAlarmEnabled = booleanPreferencesKey("sahur_alarm_enabled")
     private val keySahurAlarmMinutes = intPreferencesKey("sahur_alarm_minutes_before_imsak")
@@ -108,6 +122,11 @@ class PreferencesRepository(private val context: Context) {
             selectedIlceId = prefs[keySelectedIlceId]?.takeIf { it.isNotBlank() } ?: baseCity.diyanetIlceId,
             themeMode = ThemeMode.fromKey(prefs[keyThemeMode]),
             elderlyReadingMode = prefs[keyElderlyReadingMode] ?: false,
+            appBrightnessEnabled = prefs[keyAppBrightnessEnabled] ?: false,
+            appBrightnessPercent = (prefs[keyAppBrightnessPercent] ?: UserPreferences.APP_BRIGHTNESS_DEFAULT).coerceIn(
+                UserPreferences.APP_BRIGHTNESS_MIN,
+                UserPreferences.APP_BRIGHTNESS_MAX
+            ),
             ezanVolumePercent = (prefs[keyEzanVolumePercent] ?: 85).coerceIn(
                 UserPreferences.EZAN_VOLUME_MIN,
                 UserPreferences.EZAN_VOLUME_MAX
@@ -124,6 +143,8 @@ class PreferencesRepository(private val context: Context) {
             silenceEzanOnVolumeKey = prefs[keySilenceEzanOnVolumeKey] ?: true,
             backgroundAutoRefreshEnabled = prefs[keyBackgroundAutoRefresh] ?: true,
             lastBackgroundSyncMillis = prefs[keyLastBackgroundSyncMillis] ?: 0L,
+            travelAutoLocationEnabled = prefs[keyTravelAutoLocationEnabled] ?: false,
+            lastTravelLocationCheckMillis = prefs[keyLastTravelLocationCheckMillis] ?: 0L,
             temkinOffsetMinutes = (prefs[keyTemkinOffset] ?: 0).coerceIn(-10, 10),
             autoSilentEnabled = prefs[keyAutoSilentEnabled] ?: false,
             autoSilentDurationMinutes = (prefs[keyAutoSilentDuration] ?: 15).let { dur ->
@@ -145,7 +166,20 @@ class PreferencesRepository(private val context: Context) {
                 if (dur in UserPreferences.FRIDAY_SILENT_DURATIONS) dur else 45
             },
             liveCountdownNotificationEnabled = prefs[keyLiveCountdownNotification] ?: false,
+            liveNotificationStyle = LiveNotificationStyle.fromKey(prefs[keyLiveNotificationStyle]),
+            liveNotificationPromotedEnabled = prefs[keyLiveNotificationPromoted] ?: true,
+            liveNotificationShowCity = prefs[keyLiveNotificationShowCity] ?: false,
+            liveNotificationShowNextTime = prefs[keyLiveNotificationShowNextTime] ?: true,
+            liveNotificationShowQuickActions = prefs[keyLiveNotificationShowQuickActions] ?: true,
+            liveNotificationShowOnLockScreen = prefs[keyLiveNotificationShowOnLockScreen] ?: true,
             mutedUntilDateIso = prefs[keyMutedUntilDateIso]?.takeIf { it.isNotBlank() },
+            mutedUntilEpochMillis = prefs[keyMutedUntilEpochMillis] ?: 0L,
+            skippedPrayersDateIso = prefs[keySkippedPrayersDateIso]?.takeIf { it.isNotBlank() },
+            skippedPrayersToday = prefs[keySkippedPrayersCsv]
+                ?.split(",")
+                ?.mapNotNull { token -> PrayerType.entries.firstOrNull { it.key == token.trim() } }
+                ?.toSet()
+                ?: emptySet(),
             fastingViewMode = FastingViewMode.fromKey(prefs[keyFastingViewMode]),
             sahurAlarmEnabled = prefs[keySahurAlarmEnabled] ?: false,
             sahurAlarmMinutesBeforeImsak = (prefs[keySahurAlarmMinutes] ?: 45).let { mins ->
@@ -193,6 +227,34 @@ class PreferencesRepository(private val context: Context) {
         context.vakitDataStore.edit { it[keyElderlyReadingMode] = enabled }
     }
 
+    suspend fun setAppBrightnessEnabled(enabled: Boolean) {
+        var resolvedPercent = UserPreferences.APP_BRIGHTNESS_DEFAULT
+        context.vakitDataStore.edit { prefs ->
+            prefs[keyAppBrightnessEnabled] = enabled
+            resolvedPercent = (prefs[keyAppBrightnessPercent] ?: UserPreferences.APP_BRIGHTNESS_DEFAULT).coerceIn(
+                UserPreferences.APP_BRIGHTNESS_MIN,
+                UserPreferences.APP_BRIGHTNESS_MAX
+            )
+        }
+        com.example.ui.util.AppBrightnessController.writeMirror(context, enabled, resolvedPercent)
+    }
+
+    suspend fun setAppBrightnessPercent(percent: Int) {
+        val clamped = percent.coerceIn(
+            UserPreferences.APP_BRIGHTNESS_MIN,
+            UserPreferences.APP_BRIGHTNESS_MAX
+        )
+        var isEnabled = true
+        context.vakitDataStore.edit { prefs ->
+            prefs[keyAppBrightnessPercent] = clamped
+            isEnabled = prefs[keyAppBrightnessEnabled] ?: true
+            if (prefs[keyAppBrightnessEnabled] == null) {
+                prefs[keyAppBrightnessEnabled] = true
+            }
+        }
+        com.example.ui.util.AppBrightnessController.writeMirror(context, isEnabled, clamped)
+    }
+
     suspend fun setEzanVolumePercent(percent: Int) {
         val clamped = percent.coerceIn(UserPreferences.EZAN_VOLUME_MIN, UserPreferences.EZAN_VOLUME_MAX)
         context.vakitDataStore.edit { it[keyEzanVolumePercent] = clamped }
@@ -236,6 +298,14 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setBackgroundAutoRefreshEnabled(enabled: Boolean) {
         context.vakitDataStore.edit { it[keyBackgroundAutoRefresh] = enabled }
+    }
+
+    suspend fun setTravelAutoLocationEnabled(enabled: Boolean) {
+        context.vakitDataStore.edit { it[keyTravelAutoLocationEnabled] = enabled }
+    }
+
+    suspend fun recordTravelLocationCheck(epochMillis: Long = System.currentTimeMillis()) {
+        context.vakitDataStore.edit { it[keyLastTravelLocationCheckMillis] = epochMillis }
     }
 
     suspend fun recordBackgroundSyncTimestamp(timestampMillis: Long = System.currentTimeMillis()) {
@@ -372,13 +442,85 @@ class PreferencesRepository(private val context: Context) {
         context.vakitDataStore.edit { it[keyLiveCountdownNotification] = enabled }
     }
 
+    suspend fun setLiveNotificationStyle(style: LiveNotificationStyle) {
+        context.vakitDataStore.edit { it[keyLiveNotificationStyle] = style.key }
+    }
+
+    suspend fun setLiveNotificationPromotedEnabled(enabled: Boolean) {
+        context.vakitDataStore.edit { it[keyLiveNotificationPromoted] = enabled }
+    }
+
+    suspend fun setLiveNotificationShowCity(enabled: Boolean) {
+        context.vakitDataStore.edit { it[keyLiveNotificationShowCity] = enabled }
+    }
+
+    suspend fun setLiveNotificationShowNextTime(enabled: Boolean) {
+        context.vakitDataStore.edit { it[keyLiveNotificationShowNextTime] = enabled }
+    }
+
+    suspend fun setLiveNotificationShowQuickActions(enabled: Boolean) {
+        context.vakitDataStore.edit { it[keyLiveNotificationShowQuickActions] = enabled }
+    }
+
+    suspend fun setLiveNotificationShowOnLockScreen(enabled: Boolean) {
+        context.vakitDataStore.edit { it[keyLiveNotificationShowOnLockScreen] = enabled }
+    }
+
     suspend fun setMutedUntilDateIso(dateIso: String?) {
         context.vakitDataStore.edit { prefs ->
+            prefs.remove(keyMutedUntilEpochMillis)
             if (dateIso.isNullOrBlank()) {
                 prefs.remove(keyMutedUntilDateIso)
             } else {
                 prefs[keyMutedUntilDateIso] = dateIso
             }
+        }
+    }
+
+    suspend fun setMutedUntilEpochMillis(epochMillis: Long) {
+        context.vakitDataStore.edit { prefs ->
+            prefs.remove(keyMutedUntilDateIso)
+            if (epochMillis <= 0L) {
+                prefs.remove(keyMutedUntilEpochMillis)
+            } else {
+                prefs[keyMutedUntilEpochMillis] = epochMillis
+            }
+        }
+    }
+
+    suspend fun setPrayerSkippedToday(type: PrayerType, todayIso: String, skipped: Boolean) {
+        context.vakitDataStore.edit { prefs ->
+            val existingDate = prefs[keySkippedPrayersDateIso]
+            val currentSet = if (existingDate == todayIso) {
+                prefs[keySkippedPrayersCsv]
+                    ?.split(",")
+                    ?.mapNotNull { token -> PrayerType.entries.firstOrNull { it.key == token.trim() } }
+                    ?.toMutableSet()
+                    ?: mutableSetOf()
+            } else {
+                mutableSetOf()
+            }
+            if (skipped) {
+                currentSet += type
+            } else {
+                currentSet -= type
+            }
+            if (currentSet.isEmpty()) {
+                prefs.remove(keySkippedPrayersDateIso)
+                prefs.remove(keySkippedPrayersCsv)
+            } else {
+                prefs[keySkippedPrayersDateIso] = todayIso
+                prefs[keySkippedPrayersCsv] = currentSet.joinToString(",") { it.key }
+            }
+        }
+    }
+
+    suspend fun clearAllTemporaryMutes() {
+        context.vakitDataStore.edit { prefs ->
+            prefs.remove(keyMutedUntilDateIso)
+            prefs.remove(keyMutedUntilEpochMillis)
+            prefs.remove(keySkippedPrayersDateIso)
+            prefs.remove(keySkippedPrayersCsv)
         }
     }
 
@@ -465,5 +607,6 @@ class PreferencesRepository(private val context: Context) {
         context.vakitDataStore.edit { prefs ->
             prefs.clear()
         }
+        com.example.ui.util.AppBrightnessController.clearMirror(context)
     }
 }

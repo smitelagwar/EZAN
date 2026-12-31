@@ -2,6 +2,8 @@ package com.example.ui.screens.settings
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -15,11 +17,13 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -50,12 +54,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -74,7 +84,9 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.model.AnimationLevel
 import com.example.model.ThemeMode
+import com.example.model.UserPreferences
 import com.example.ui.VakitUiState
+import kotlin.math.roundToInt
 import com.example.ui.components.VakitGreenCheckCircle
 import com.example.ui.components.vakitSuccessGreen
 import com.example.ui.theme.AlabasterBackground
@@ -96,12 +108,17 @@ import com.example.ui.theme.TurquoisePrimaryDark
 internal fun SettingsLocationAppearancePage(
     state: VakitUiState,
     onOpenCityPicker: () -> Unit,
+    onQuickRefreshLocation: () -> Unit = {},
+    onToggleTravelAutoLocation: (Boolean) -> Unit = {},
     onSync30Days: () -> Unit,
     onSyncAnnualCache: () -> Unit,
     onCancelAnnualCache: () -> Unit = {},
     onClearPrayerCache: () -> Unit = {},
     onToggleBackgroundAutoRefresh: (Boolean) -> Unit,
     onToggleElderlyReadingMode: (Boolean) -> Unit,
+    onToggleAppBrightness: (Boolean) -> Unit = {},
+    onChangeAppBrightnessPercent: (Int) -> Unit = {},
+    onPreviewAppBrightnessPercent: (Int?) -> Unit = {},
     onSelectThemeMode: (ThemeMode) -> Unit,
     onSelectAnimationLevel: (AnimationLevel) -> Unit,
     onChangeTemkinOffset: (Int) -> Unit,
@@ -112,6 +129,11 @@ internal fun SettingsLocationAppearancePage(
     val animLevel = LocalAnimationLevel.current
     val systemDark = isSystemInDarkTheme()
     val elderlyOn = state.preferences.elderlyReadingMode
+    val appBrightnessOn = state.preferences.appBrightnessEnabled
+    val appBrightnessPercent = state.preferences.appBrightnessPercent.coerceIn(
+        UserPreferences.APP_BRIGHTNESS_MIN,
+        UserPreferences.APP_BRIGHTNESS_MAX
+    )
     val selectedTheme = state.preferences.themeMode
 
     val previewTitleSp by animateFloatAsState(
@@ -271,6 +293,16 @@ internal fun SettingsLocationAppearancePage(
 
                     SettingsDivider(insetToText = false)
 
+                    AppBrightnessControlSection(
+                        enabled = appBrightnessOn,
+                        persistedPercent = appBrightnessPercent,
+                        onToggleEnabled = onToggleAppBrightness,
+                        onSelectPercent = onChangeAppBrightnessPercent,
+                        onPreviewPercent = onPreviewAppBrightnessPercent
+                    )
+
+                    SettingsDivider(insetToText = false)
+
                     val currentAnimLevel = state.preferences.animationLevel
                     Column(
                         modifier = Modifier
@@ -337,6 +369,35 @@ internal fun SettingsLocationAppearancePage(
                         trailingValueColor = green,
                         onClick = onOpenCityPicker,
                         testTag = "change_location_button"
+                    )
+                    SettingsDivider(insetToText = true)
+                    SettingsActionRow(
+                        iconRes = R.drawable.ic_vakit_sync,
+                        title = "Konumu GPS ile Yenile",
+                        subtitle = if (state.isDetectingLocation) {
+                            "GPS ile güncel konum alınıyor..."
+                        } else {
+                            "Tek dokunuşla bulunduğun konumu güncelle"
+                        },
+                        isLoading = state.isDetectingLocation,
+                        isIconSpinning = state.isDetectingLocation,
+                        enabled = !state.isDetectingLocation,
+                        onClick = onQuickRefreshLocation,
+                        testTag = "quick_refresh_location_button"
+                    )
+                    SettingsDivider(insetToText = true)
+                    SettingsSwitchRow(
+                        iconRes = R.drawable.ic_vakit_nav_qibla,
+                        title = "Seyahat Modu",
+                        subtitle = if (state.preferences.travelAutoLocationEnabled) {
+                            "Uygulama açıldığında şehir değiştiyse vakitleri otomatik günceller"
+                        } else {
+                            "Şehir değiştiğinde konumu ve vakitleri otomatik yenile"
+                        },
+                        subtitleAccent = state.preferences.travelAutoLocationEnabled,
+                        checked = state.preferences.travelAutoLocationEnabled,
+                        onCheckedChange = onToggleTravelAutoLocation,
+                        switchTag = "travel_auto_location_switch"
                     )
                     SettingsDivider(insetToText = true)
                     SettingsActionRow(
@@ -542,6 +603,178 @@ internal fun SettingsLocationAppearancePage(
         }
 
         item(key = "loc_footer") { SettingsFooterSpacer() }
+    }
+}
+
+/**
+ * Zero-permission app-scoped screen brightness control for effortless readability.
+ * Automatically elevates screen brightness when the app is open and restores the phone's
+ * normal brightness the moment the user exits.
+ */
+@Composable
+private fun AppBrightnessControlSection(
+    enabled: Boolean,
+    persistedPercent: Int,
+    onToggleEnabled: (Boolean) -> Unit,
+    onSelectPercent: (Int) -> Unit,
+    onPreviewPercent: (Int?) -> Unit
+) {
+    val green = vakitSuccessGreen()
+    val animLevel = LocalAnimationLevel.current
+    var sliderValue by remember { mutableFloatStateOf(persistedPercent.toFloat()) }
+
+    LaunchedEffect(persistedPercent) {
+        sliderValue = persistedPercent.toFloat()
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { onPreviewPercent(null) }
+    }
+
+    val shownPercent = sliderValue.roundToInt().coerceIn(
+        UserPreferences.APP_BRIGHTNESS_MIN,
+        UserPreferences.APP_BRIGHTNESS_MAX
+    )
+
+    SettingsSwitchRow(
+        iconRes = R.drawable.ic_vakit_sun,
+        title = "Otomatik Ekran Parlaklığı",
+        subtitle = if (enabled) {
+            if (shownPercent >= UserPreferences.APP_BRIGHTNESS_MAX) {
+                "Uygulama maksimum parlaklıkta açılır · Çıkınca eskiye döner"
+            } else {
+                "Uygulama %$shownPercent parlaklıkta açılır · Çıkınca eskiye döner"
+            }
+        } else {
+            "Telefon kısık olsa bile uygulama seçilen parlaklıkta açılır"
+        },
+        subtitleAccent = enabled,
+        checked = enabled,
+        onCheckedChange = onToggleEnabled,
+        switchTag = "app_brightness_switch"
+    )
+
+    AnimatedVisibility(
+        visible = enabled,
+        enter = if (animLevel.allowsMotion) {
+            expandVertically(tween(animLevel.duration(220, 110))) +
+                fadeIn(tween(animLevel.duration(180, 90)))
+        } else {
+            EnterTransition.None
+        },
+        exit = if (animLevel.allowsMotion) {
+            shrinkVertically(tween(animLevel.duration(170, 90))) +
+                fadeOut(tween(animLevel.duration(130, 80)))
+        } else {
+            ExitTransition.None
+        }
+    ) {
+        val presets = UserPreferences.APP_BRIGHTNESS_PRESETS
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    start = SettingsGrid.CardHorizontal,
+                    end = SettingsGrid.CardHorizontal,
+                    bottom = 14.dp
+                ),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Açılış Parlaklığı",
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = green.copy(alpha = 0.14f)
+                ) {
+                    Text(
+                        text = if (shownPercent >= UserPreferences.APP_BRIGHTNESS_MAX) {
+                            "%100 · Maks"
+                        } else {
+                            "%$shownPercent"
+                        },
+                        style = TabularTimeStyle.copy(
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = green,
+                        modifier = Modifier
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                            .testTag("app_brightness_value_badge")
+                    )
+                }
+            }
+
+            SettingsChipRow(
+                labels = presets.map { pct ->
+                    if (pct >= UserPreferences.APP_BRIGHTNESS_MAX) "Maks" else "%$pct"
+                },
+                selectedIndex = presets.indexOf(shownPercent),
+                onSelect = { idx ->
+                    val chosen = presets[idx]
+                    sliderValue = chosen.toFloat()
+                    onPreviewPercent(null)
+                    onSelectPercent(chosen)
+                },
+                testTags = presets.map { "brightness_preset_$it" }
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_vakit_sun),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                    modifier = Modifier.size(16.dp)
+                )
+                Slider(
+                    value = sliderValue,
+                    onValueChange = { raw ->
+                        sliderValue = raw
+                        val rounded = raw.roundToInt().coerceIn(
+                            UserPreferences.APP_BRIGHTNESS_MIN,
+                            UserPreferences.APP_BRIGHTNESS_MAX
+                        )
+                        onPreviewPercent(rounded)
+                    },
+                    onValueChangeFinished = {
+                        val finalPercent = sliderValue.roundToInt().coerceIn(
+                            UserPreferences.APP_BRIGHTNESS_MIN,
+                            UserPreferences.APP_BRIGHTNESS_MAX
+                        )
+                        onPreviewPercent(null)
+                        onSelectPercent(finalPercent)
+                    },
+                    valueRange = UserPreferences.APP_BRIGHTNESS_MIN.toFloat()..UserPreferences.APP_BRIGHTNESS_MAX.toFloat(),
+                    colors = SliderDefaults.colors(
+                        thumbColor = green,
+                        activeTrackColor = green,
+                        inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("app_brightness_slider")
+                )
+                Icon(
+                    painter = painterResource(R.drawable.ic_vakit_sun),
+                    contentDescription = null,
+                    tint = green,
+                    modifier = Modifier.size(21.dp)
+                )
+            }
+        }
     }
 }
 

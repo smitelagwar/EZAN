@@ -1,11 +1,17 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -20,6 +26,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -63,7 +70,6 @@ import com.example.model.TurkishCity
 import com.example.ui.theme.LocalAnimationLevel
 import com.example.ui.theme.PrayerAtmospheres
 import com.example.ui.theme.SkyAtmosphere
-import com.example.ui.theme.TabularCompactTimeStyle
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -91,9 +97,13 @@ fun VakitHeroCard(
     cachedOfflineDaysCount: Int,
     isSyncing: Boolean,
     onSelectCityClick: () -> Unit,
-    onSyncClick: () -> Unit,
+    onSyncClick: () -> Unit = {},
     isMutedToday: Boolean = false,
+    activeMuteBadgeLabel: String? = null,
     onToggleMuteToday: () -> Unit = {},
+    displayedTimes: DailyPrayerTimes = todayTimes,
+    selectedDayOffset: Int = 0,
+    onSelectDayOffset: (Int) -> Unit = {},
     isRamadanToday: Boolean = false,
     isFastingViewActive: Boolean = false,
     fastingCountdown: FastingCountdown? = null,
@@ -138,14 +148,16 @@ fun VakitHeroCard(
         label = "celestial_progress"
     )
 
+    val effectiveMuteLabel = activeMuteBadgeLabel ?: if (isMutedToday) "Bugün sessiz" else null
+
     val cardRadius = when (density) {
-        HeroDensity.COMPACT -> 22.dp
-        HeroDensity.STANDARD -> 24.dp
-        HeroDensity.SPACIOUS -> 26.dp
+        HeroDensity.COMPACT -> 24.dp
+        HeroDensity.STANDARD -> 26.dp
+        HeroDensity.SPACIOUS -> 28.dp
     }
     val verticalPadding = when (density) {
-        HeroDensity.COMPACT -> 10.dp
-        HeroDensity.STANDARD -> 14.dp
+        HeroDensity.COMPACT -> 12.dp
+        HeroDensity.STANDARD -> 16.dp
         HeroDensity.SPACIOUS -> 18.dp
     }
     val horizontalPadding = when (density) {
@@ -154,14 +166,14 @@ fun VakitHeroCard(
         HeroDensity.SPACIOUS -> 20.dp
     }
     val countdownFontSize = when (density) {
-        HeroDensity.COMPACT -> 34.sp
-        HeroDensity.STANDARD -> 42.sp
-        HeroDensity.SPACIOUS -> 48.sp
+        HeroDensity.COMPACT -> 36.sp
+        HeroDensity.STANDARD -> 44.sp
+        HeroDensity.SPACIOUS -> 50.sp
     }
     val arcHeight = when (density) {
-        HeroDensity.COMPACT -> 14.dp
-        HeroDensity.STANDARD -> 22.dp
-        HeroDensity.SPACIOUS -> 28.dp
+        HeroDensity.COMPACT -> 13.dp
+        HeroDensity.STANDARD -> 20.dp
+        HeroDensity.SPACIOUS -> 24.dp
     }
 
     val cityInteraction = remember { MutableInteractionSource() }
@@ -182,7 +194,7 @@ fun VakitHeroCard(
             .clip(RoundedCornerShape(cardRadius)),
         shape = RoundedCornerShape(cardRadius),
         color = topColor,
-        border = BorderStroke(0.9.dp, Color.White.copy(alpha = 0.08f))
+        border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.08f))
     ) {
         Box(
             modifier = Modifier
@@ -194,7 +206,7 @@ fun VakitHeroCard(
                     )
                 )
         ) {
-            // Whisper-subtle architectural Gün emblem watermark + zenith glow (zero clutter)
+            // Whisper-subtle atmospheric glow + architectural Gün watermark
             Canvas(modifier = Modifier.matchParentSize()) {
                 val w = size.width
                 val h = size.height
@@ -210,12 +222,11 @@ fun VakitHeroCard(
                     center = Offset(w * 0.5f, h * 0.42f)
                 )
 
-                // Subtle architectural #26 Minare & Çeyrek Kubbe watermark in top-right background
-                val markSize = minOf(w, h) * 0.82f
+                val markSize = minOf(w, h) * 0.80f
                 val ox = w - markSize * 0.68f
                 val oy = -markSize * 0.10f
                 val u = markSize / 100f
-                val watermarkColor = VakitBrandColors.WarmSand.copy(alpha = 0.04f)
+                val watermarkColor = VakitBrandColors.WarmSand.copy(alpha = 0.035f)
 
                 val minaretPath = Path().apply {
                     moveTo(ox + 19f * u, oy + 16f * u)
@@ -242,7 +253,7 @@ fun VakitHeroCard(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = if (fillHeight) Arrangement.SpaceBetween else Arrangement.Top
             ) {
-                // Top Row: Tactile City Selector Pill + Minimal Sync Button
+                // iPhone-minimal Top Row: ONLY City Pill (left) + Smart Mute Pill/Button (right)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -250,8 +261,8 @@ fun VakitHeroCard(
                 ) {
                     Surface(
                         color = Color.White.copy(alpha = 0.09f),
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.10f)),
+                        shape = CircleShape,
+                        border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.10f)),
                         modifier = Modifier
                             .weight(1f, fill = false)
                             .minimumInteractiveComponentSize()
@@ -259,7 +270,7 @@ fun VakitHeroCard(
                                 scaleX = cityScale
                                 scaleY = cityScale
                             }
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(CircleShape)
                             .clickable(
                                 interactionSource = cityInteraction,
                                 indication = androidx.compose.material3.ripple(color = VakitBrandColors.GunPaper),
@@ -269,21 +280,32 @@ fun VakitHeroCard(
                     ) {
                         Row(
                             modifier = Modifier.padding(
-                                horizontal = 12.dp,
-                                vertical = if (density == HeroDensity.COMPACT) 8.dp else 10.dp
+                                horizontal = 13.dp,
+                                vertical = if (density == HeroDensity.COMPACT) 7.dp else 9.dp
                             ),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_vakit_pin),
-                                contentDescription = stringResource(R.string.select_city_cd),
-                                tint = accentGlow,
-                                modifier = Modifier.size(16.dp)
-                            )
+                            if (isSyncing) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 1.8.dp,
+                                    color = accentGlow
+                                )
+                            } else {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_vakit_pin),
+                                    contentDescription = stringResource(R.string.select_city_cd),
+                                    tint = accentGlow,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = city.displayName,
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = FontWeight.Medium,
+                                    letterSpacing = (-0.1).sp
+                                ),
                                 color = targetAtmo.onSkyPrimary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -294,236 +316,287 @@ fun VakitHeroCard(
                                 painter = painterResource(R.drawable.ic_vakit_chevron_down),
                                 contentDescription = null,
                                 tint = targetAtmo.onSkyMuted,
-                                modifier = Modifier.size(15.dp)
+                                modifier = Modifier.size(14.dp)
                             )
                         }
                     }
 
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (isMutedToday) {
-                            Surface(
-                                color = VakitBrandColors.CoralStart.copy(alpha = 0.22f),
-                                shape = CircleShape,
-                                border = BorderStroke(0.9.dp, VakitBrandColors.CoralEnd.copy(alpha = 0.45f)),
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .clip(CircleShape)
-                                    .clickable(onClick = onToggleMuteToday)
-                                    .testTag("hero_mute_today_button")
+                    Spacer(modifier = Modifier.width(8.dp))
+
+                    if (effectiveMuteLabel != null) {
+                        Surface(
+                            color = VakitBrandColors.CoralStart.copy(alpha = 0.22f),
+                            shape = CircleShape,
+                            border = BorderStroke(0.85.dp, VakitBrandColors.CoralEnd.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(CircleShape)
+                                .clickable(onClick = onToggleMuteToday)
+                                .testTag("hero_mute_today_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        painter = painterResource(R.drawable.ic_vakit_bell_off),
-                                        contentDescription = stringResource(R.string.unmute_today_cd),
-                                        tint = VakitBrandColors.CoralEnd,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(5.dp))
-                                    Text(
-                                        text = "Sessizde",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                        color = VakitBrandColors.CoralEnd,
-                                        maxLines = 1
-                                    )
-                                }
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_vakit_bell_off),
+                                    contentDescription = stringResource(R.string.unmute_today_cd),
+                                    tint = VakitBrandColors.CoralEnd,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = effectiveMuteLabel,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 11.5.sp
+                                    ),
+                                    color = VakitBrandColors.CoralEnd,
+                                    maxLines = 1
+                                )
                             }
-                        } else {
-                            IconButton(
-                                onClick = onToggleMuteToday,
-                                modifier = Modifier.testTag("hero_mute_today_button")
+                        }
+                    } else {
+                        IconButton(
+                            onClick = onToggleMuteToday,
+                            modifier = Modifier.testTag("hero_mute_today_button")
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .background(Color.White.copy(alpha = 0.08f), CircleShape),
+                                contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     painter = painterResource(R.drawable.ic_vakit_bell_off),
                                     contentDescription = stringResource(R.string.mute_today_cd),
                                     tint = targetAtmo.onSkyMuted,
-                                    modifier = Modifier.size(19.dp)
-                                )
-                            }
-                        }
-
-                        IconButton(
-                            onClick = onSyncClick,
-                            modifier = Modifier.testTag("hero_sync_button")
-                        ) {
-                            if (isSyncing) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(17.dp),
-                                    strokeWidth = 2.dp,
-                                    color = accentGlow
-                                )
-                            } else {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_vakit_sync),
-                                    contentDescription = stringResource(R.string.sync_now_cd),
-                                    tint = targetAtmo.onSkyMuted,
-                                    modifier = Modifier.size(19.dp)
+                                    modifier = Modifier.size(17.dp)
                                 )
                             }
                         }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(if (density == HeroDensity.COMPACT) 2.dp else 6.dp))
+                Spacer(modifier = Modifier.height(if (density == HeroDensity.COMPACT) 4.dp else 8.dp))
 
-                // Minimal Next Prayer / İftar-Sahur Pill + optional 1-tap Normal/Ramadan switch
-                val showViewSwitch = useFastingDisplay || isRamadanToday
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Surface(
-                        color = accentGlow.copy(alpha = 0.14f),
-                        shape = CircleShape
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                // Center Focus Area: Live Countdown (Today) vs Serene Day Focus (Yesterday / Tomorrow)
+                AnimatedContent(
+                    targetState = selectedDayOffset,
+                    transitionSpec = {
+                        if (!animLevel.allowsMotion) {
+                            EnterTransition.None togetherWith ExitTransition.None
+                        } else {
+                            fadeIn(tween(animLevel.duration(200, 100))) togetherWith
+                                fadeOut(tween(animLevel.duration(150, 80)))
+                        }
+                    },
+                    label = "hero_day_content"
+                ) { offset ->
+                    if (offset == 0) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(6.dp)
-                                    .background(accentGlow, CircleShape)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
+                            val showViewSwitch = useFastingDisplay || isRamadanToday
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Surface(
+                                    color = accentGlow.copy(alpha = 0.14f),
+                                    shape = CircleShape
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(6.dp)
+                                                .background(accentGlow, CircleShape)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = if (useFastingDisplay) {
+                                                "${fastingCountdown!!.targetTitle} · ${fastingCountdown.targetTime}"
+                                            } else {
+                                                "${countdown.nextPrayer.turkishName} · ${countdown.nextPrayerTime}"
+                                            },
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            color = targetAtmo.onSkyPrimary,
+                                            maxLines = 1,
+                                            modifier = Modifier.testTag("hero_target_label")
+                                        )
+                                    }
+                                }
+
+                                if (showViewSwitch) {
+                                    Surface(
+                                        color = Color.White.copy(alpha = 0.10f),
+                                        shape = CircleShape,
+                                        border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.14f)),
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .clip(CircleShape)
+                                            .clickable(onClick = onToggleFastingQuickView)
+                                            .testTag("hero_fasting_switch_button")
+                                    ) {
+                                        Text(
+                                            text = if (useFastingDisplay) "Normal" else "İftar · Sahur",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                            color = targetAtmo.onSkyPrimary,
+                                            maxLines = 1,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(if (density == HeroDensity.COMPACT) 4.dp else 6.dp))
+
                             Text(
                                 text = if (useFastingDisplay) {
-                                    "${fastingCountdown!!.targetTitle} · ${fastingCountdown.targetTime}"
+                                    fastingCountdown!!.formattedCountdown
                                 } else {
-                                    "${countdown.nextPrayer.turkishName} · ${countdown.nextPrayerTime}"
+                                    countdown.formattedCountdown
                                 },
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                style = MaterialTheme.typography.displayLarge.copy(
+                                    fontSize = countdownFontSize,
+                                    lineHeight = (countdownFontSize.value * 1.04f).sp,
+                                    letterSpacing = (-0.6).sp
+                                ),
                                 color = targetAtmo.onSkyPrimary,
                                 maxLines = 1,
-                                modifier = Modifier.testTag("hero_target_label")
+                                modifier = Modifier.testTag("live_countdown_text")
+                            )
+
+                            Spacer(modifier = Modifier.height(if (density == HeroDensity.COMPACT) 4.dp else 7.dp))
+
+                            CelestialProgressArc(
+                                progress = animatedProgress,
+                                accentColor = accentGlow,
+                                fromLabel = if (useFastingDisplay) fastingCountdown!!.fromLabel else countdown.currentPeriod.turkishName,
+                                toLabel = if (useFastingDisplay) fastingCountdown!!.toLabel else countdown.nextPrayer.turkishName,
+                                textColor = targetAtmo.onSkyMuted,
+                                arcHeight = arcHeight
                             )
                         }
-                    }
-
-                    if (showViewSwitch) {
-                        Surface(
-                            color = Color.White.copy(alpha = 0.10f),
-                            shape = CircleShape,
-                            border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.14f)),
+                    } else {
+                        val dayTitle = if (offset < 0) "Dün" else "Yarın"
+                        Column(
                             modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clip(CircleShape)
-                                .clickable(onClick = onToggleFastingQuickView)
-                                .testTag("hero_fasting_switch_button")
+                                .fillMaxWidth()
+                                .padding(vertical = if (density == HeroDensity.COMPACT) 6.dp else 12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
-                                text = if (useFastingDisplay) "Normal" else "İftar · Sahur",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                text = dayTitle,
+                                style = MaterialTheme.typography.headlineMedium.copy(
+                                    fontSize = if (density == HeroDensity.COMPACT) 26.sp else 32.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    letterSpacing = (-0.4).sp
+                                ),
                                 color = targetAtmo.onSkyPrimary,
-                                maxLines = 1,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                modifier = Modifier.testTag("hero_offset_day_title")
                             )
+                            Text(
+                                text = "${displayedTimes.gregorianDisplay} · ${displayedTimes.hijriDisplay}",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp),
+                                color = targetAtmo.onSkyMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Surface(
+                                color = Color.White.copy(alpha = 0.14f),
+                                shape = CircleShape,
+                                border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.18f)),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(CircleShape)
+                                    .clickable { onSelectDayOffset(0) }
+                                    .testTag("home_return_today_button")
+                            ) {
+                                Text(
+                                    text = "Bugüne Dön",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = targetAtmo.onSkyPrimary,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp)
+                                )
+                            }
                         }
                     }
                 }
-
-                Spacer(modifier = Modifier.height(if (density == HeroDensity.COMPACT) 4.dp else 6.dp))
-
-                // Crisp Tabular Countdown
-                Text(
-                    text = if (useFastingDisplay) {
-                        fastingCountdown!!.formattedCountdown
-                    } else {
-                        countdown.formattedCountdown
-                    },
-                    style = MaterialTheme.typography.displayLarge.copy(
-                        fontSize = countdownFontSize,
-                        lineHeight = (countdownFontSize.value * 1.05f).sp,
-                        letterSpacing = (-0.5).sp
-                    ),
-                    color = targetAtmo.onSkyPrimary,
-                    maxLines = 1,
-                    modifier = Modifier.testTag("live_countdown_text")
-                )
-
-                Spacer(modifier = Modifier.height(if (density == HeroDensity.COMPACT) 5.dp else 8.dp))
-
-                // Hairline Celestial Horizon Progress Arc
-                CelestialProgressArc(
-                    progress = animatedProgress,
-                    accentColor = accentGlow,
-                    fromLabel = if (useFastingDisplay) fastingCountdown!!.fromLabel else countdown.currentPeriod.turkishName,
-                    toLabel = if (useFastingDisplay) fastingCountdown!!.toLabel else countdown.nextPrayer.turkishName,
-                    textColor = targetAtmo.onSkyMuted,
-                    arcHeight = arcHeight
-                )
 
                 Spacer(modifier = Modifier.height(if (density == HeroDensity.COMPACT) 6.dp else 10.dp))
 
-                // Clean Minimal Date & Diyanet Readiness Footer
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(Color.White.copy(alpha = 0.06f), RoundedCornerShape(14.dp))
-                        .padding(
-                            horizontal = 12.dp,
-                            vertical = if (density == HeroDensity.COMPACT) 6.dp else 8.dp
-                        ),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                // Minimal iOS Date + Seamless Dün / Bugün / Yarın Strip
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    if (selectedDayOffset == 0) {
                         Text(
-                            text = todayTimes.gregorianDisplay,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = targetAtmo.onSkyPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = todayTimes.hijriDisplay,
-                            style = MaterialTheme.typography.bodySmall,
+                            text = "${displayedTimes.gregorianDisplay} · ${displayedTimes.hijriDisplay}",
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium
+                            ),
                             color = targetAtmo.onSkyMuted,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    val synced = cachedOfflineDaysCount > 0 || todayTimes.isOnlineSynced
-                    Surface(
-                        color = if (synced) {
-                            VakitBrandColors.EmeraldStart.copy(alpha = 0.14f)
-                        } else {
-                            Color.White.copy(alpha = 0.08f)
-                        },
-                        shape = CircleShape
+
+                    // Serene Glass Pill Switcher: Dün | Bugün | Yarın
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color.White.copy(alpha = 0.07f), CircleShape)
+                            .padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (synced) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_vakit_check),
-                                    contentDescription = null,
-                                    tint = VakitBrandColors.EmeraldEnd,
-                                    modifier = Modifier.size(12.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                            }
-                            Text(
-                                text = if (cachedOfflineDaysCount > 0) {
-                                    "Diyanet · $cachedOfflineDaysCount gün"
-                                } else if (todayTimes.isOnlineSynced) {
-                                    "Diyanet"
+                        val dayItems = listOf(
+                            Triple(-1, "Dün", "day_switch_yesterday"),
+                            Triple(0, "Bugün", "day_switch_today"),
+                            Triple(1, "Yarın", "day_switch_tomorrow")
+                        )
+                        dayItems.forEach { (offsetVal, label, tag) ->
+                            val selected = selectedDayOffset == offsetVal
+                            val bgColor by animateColorAsState(
+                                targetValue = if (selected) {
+                                    Color.White.copy(alpha = 0.17f)
                                 } else {
-                                    "Çevrimdışı"
+                                    Color.Transparent
                                 },
-                                style = TabularCompactTimeStyle.copy(
-                                    fontFamily = MaterialTheme.typography.labelSmall.fontFamily,
-                                    fontWeight = FontWeight.Medium,
-                                    fontSize = 11.sp
-                                ),
-                                color = if (synced) VakitBrandColors.EmeraldEnd else targetAtmo.onSkyMuted,
-                                maxLines = 1
+                                animationSpec = tween(animLevel.duration(180, 90)),
+                                label = "day_pill_bg_$offsetVal"
                             )
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 36.dp)
+                                    .minimumInteractiveComponentSize()
+                                    .clip(CircleShape)
+                                    .background(bgColor)
+                                    .clickable { onSelectDayOffset(offsetVal) }
+                                    .testTag(tag),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontSize = 12.5.sp,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                    ),
+                                    color = if (selected) targetAtmo.onSkyPrimary else targetAtmo.onSkyMuted,
+                                    maxLines = 1
+                                )
+                            }
                         }
                     }
                 }
@@ -550,7 +623,7 @@ private fun CelestialProgressArc(
                 .fillMaxWidth(0.76f)
                 .height(arcHeight)
         ) {
-            val strokePx = 2.2.dp.toPx()
+            val strokePx = 2.dp.toPx()
             val arcWidth = size.width
             val arcDrawHeight = size.height * 1.9f
             val topLeft = Offset(0f, strokePx * 2f)
@@ -579,12 +652,12 @@ private fun CelestialProgressArc(
             val cy = topLeft.y + arcSize.height / 2f - (arcSize.height / 2f) * sin(angleRad).toFloat()
             drawCircle(
                 color = accentColor.copy(alpha = 0.28f),
-                radius = 7.dp.toPx(),
+                radius = 6.5.dp.toPx(),
                 center = Offset(cx, cy)
             )
             drawCircle(
                 color = VakitBrandColors.GunPaper,
-                radius = 3.6.dp.toPx(),
+                radius = 3.4.dp.toPx(),
                 center = Offset(cx, cy)
             )
         }

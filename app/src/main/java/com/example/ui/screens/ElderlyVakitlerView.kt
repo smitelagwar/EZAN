@@ -3,8 +3,10 @@ package com.example.ui.screens
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,6 +34,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -45,6 +49,7 @@ import com.example.model.AlertMode
 import com.example.model.PrayerAlertConfig
 import com.example.model.PrayerType
 import com.example.ui.VakitUiState
+import com.example.ui.components.VakitBrandColors
 import com.example.ui.components.prayerIconRes
 import com.example.ui.components.vakitSuccessGreen
 import com.example.ui.theme.LocalAnimationLevel
@@ -53,9 +58,10 @@ import com.example.ui.theme.TabularTimeStyle
 /**
  * Purpose-built simplified Home experience for Büyük Yazı (Kolay Okuma) mode.
  * Strips away dense micro-badges and secondary clutter in favor of giant tabular numerals,
- * high-contrast borders, unmistakable Turkish quick actions, and spacious scrollable rows
- * that never clip even at large Android system font scales.
+ * high-contrast borders, unmistakable Turkish quick actions, Dün / Bugün / Yarın switching,
+ * and spacious scrollable rows that never clip even at large Android system font scales.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun ElderlyVakitlerView(
     state: VakitUiState,
@@ -63,12 +69,16 @@ internal fun ElderlyVakitlerView(
     isFridayToday: Boolean,
     onOpenCityPicker: () -> Unit,
     onToggleMuteToday: () -> Unit,
+    onOpenMuteMenu: () -> Unit = onToggleMuteToday,
+    onSelectHomeDayOffset: (Int) -> Unit = {},
     onCycleAlertMode: (PrayerType) -> Unit,
     onConfigurePrayer: (PrayerType) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val green = vakitSuccessGreen()
+    val haptic = LocalHapticFeedback.current
     val preReminderEnabled = state.preferences.preReminderEnabled
+    val isTodaySelected = state.selectedHomeDayOffset == 0
 
     LazyColumn(
         modifier = modifier
@@ -92,7 +102,7 @@ internal fun ElderlyVakitlerView(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                val muted = state.isMutedToday
+                val muted = state.isGloballyMuted
                 Surface(
                     shape = RoundedCornerShape(18.dp),
                     color = if (muted) green else MaterialTheme.colorScheme.surfaceContainer,
@@ -104,7 +114,14 @@ internal fun ElderlyVakitlerView(
                         .weight(1f)
                         .heightIn(min = 60.dp)
                         .clip(RoundedCornerShape(18.dp))
-                        .clickable(role = Role.Button, onClick = onToggleMuteToday)
+                        .combinedClickable(
+                            role = Role.Button,
+                            onClick = onToggleMuteToday,
+                            onLongClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onOpenMuteMenu()
+                            }
+                        )
                         .testTag("elderly_mute_today_btn")
                 ) {
                     Row(
@@ -176,10 +193,60 @@ internal fun ElderlyVakitlerView(
             }
         }
 
-        // 3. Clear Section Title
+        // 3. Giant High-Contrast Dün / Bugün / Yarın Switcher
+        item(key = "elderly_day_switcher") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val options = listOf(
+                    Triple(-1, "Dün", "day_switch_yesterday"),
+                    Triple(0, "Bugün", "day_switch_today"),
+                    Triple(1, "Yarın", "day_switch_tomorrow")
+                )
+                options.forEach { (offsetVal, label, tag) ->
+                    val selected = state.selectedHomeDayOffset == offsetVal
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (selected) green else MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(
+                            width = 1.6.dp,
+                            color = if (selected) green else MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 54.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable(role = Role.Button) { onSelectHomeDayOffset(offsetVal) }
+                            .testTag(tag)
+                    ) {
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. Clear Section Title
         item(key = "elderly_list_header") {
+            val sectionTitle = when (state.selectedHomeDayOffset) {
+                -1 -> "Dünün Vakitleri · ${state.displayedHomeTimes.gregorianDisplay}"
+                1 -> "Yarının Vakitleri · ${state.displayedHomeTimes.gregorianDisplay}"
+                else -> "Bugünün Vakitleri"
+            }
             Text(
-                text = "Bugünün Vakitleri",
+                text = sectionTitle,
                 style = MaterialTheme.typography.titleMedium.copy(
                     fontSize = 17.sp,
                     fontWeight = FontWeight.Bold
@@ -189,21 +256,23 @@ internal fun ElderlyVakitlerView(
             )
         }
 
-        // 4. Spacious, Decluttered Prayer Rows (never squished or truncated)
+        // 5. Spacious, Decluttered Prayer Rows (never squished or truncated)
         items(
             items = entries,
             key = { (type, _) -> "elderly_row_${type.key}" }
         ) { (type, timeStr) ->
             val config = state.preferences.alertConfigs[type] ?: PrayerAlertConfig(type)
+            val isSkippedToday = isTodaySelected && state.preferences.isPrayerSkippedToday(type, state.todayIso)
             ElderlyPrayerRowCard(
                 prayerType = type,
                 timeDisplay = timeStr,
                 config = config,
                 preReminderEnabled = preReminderEnabled,
-                isMutedToday = state.isMutedToday,
+                isMutedToday = isTodaySelected && state.isGloballyMuted,
+                isSkippedToday = isSkippedToday,
                 isFastingViewActive = state.isFastingViewActive,
                 isFridayBadge = isFridayToday && type == PrayerType.OGLE,
-                isNext = state.countdown.nextPrayer == type,
+                isNext = isTodaySelected && state.countdown.nextPrayer == type,
                 green = green,
                 onClick = { onConfigurePrayer(type) },
                 onQuickToggleAlert = { onCycleAlertMode(type) }
@@ -289,7 +358,7 @@ private fun ElderlyHeroCard(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = state.todayTimes.gregorianDisplay,
+                        text = state.displayedHomeTimes.gregorianDisplay,
                         style = MaterialTheme.typography.bodyMedium.copy(
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Medium
@@ -359,8 +428,8 @@ private fun ElderlyHeroCard(
                 }
             }
 
-            // Honest banner when Today-Mute is active so elderly users immediately see why alerts are silent
-            if (state.isMutedToday) {
+            // Honest banner when any global temporary mute is active
+            if (state.isGloballyMuted) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.errorContainer,
@@ -383,7 +452,11 @@ private fun ElderlyHeroCard(
                         )
                         Spacer(modifier = Modifier.width(10.dp))
                         Text(
-                            text = "Bugün tüm sesler kapalı · Yarın otomatik açılır",
+                            text = if (state.isMutedToday) {
+                                "Bugün tüm sesler kapalı · Yarın otomatik açılır"
+                            } else {
+                                "${state.activeMuteBadgeLabel ?: "Geçici sessiz"} · Süre dolunca otomatik açılır"
+                            },
                             style = MaterialTheme.typography.titleSmall.copy(
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Bold
@@ -397,6 +470,7 @@ private fun ElderlyHeroCard(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ElderlyPrayerRowCard(
     prayerType: PrayerType,
@@ -404,6 +478,7 @@ private fun ElderlyPrayerRowCard(
     config: PrayerAlertConfig,
     preReminderEnabled: Boolean,
     isMutedToday: Boolean,
+    isSkippedToday: Boolean,
     isFastingViewActive: Boolean,
     isFridayBadge: Boolean,
     isNext: Boolean,
@@ -412,6 +487,8 @@ private fun ElderlyPrayerRowCard(
     onQuickToggleAlert: () -> Unit
 ) {
     val animLevel = LocalAnimationLevel.current
+    val haptic = LocalHapticFeedback.current
+    val suppressed = isMutedToday || isSkippedToday
 
     val containerColor by animateColorAsState(
         targetValue = if (isNext) {
@@ -433,6 +510,7 @@ private fun ElderlyPrayerRowCard(
         config.preReminderMinutes > 0
 
     val alertLabel = when {
+        isSkippedToday -> "Atlandı"
         isMutedToday -> "Sessiz"
         config.alertMode == AlertMode.SOUND -> "Sesli"
         config.alertMode == AlertMode.VIBRATE -> "Titreşim"
@@ -440,19 +518,21 @@ private fun ElderlyPrayerRowCard(
         else -> "Kapalı"
     }
     val alertIconRes = when {
-        isMutedToday -> R.drawable.ic_vakit_bell_off
+        suppressed -> R.drawable.ic_vakit_bell_off
         config.alertMode == AlertMode.SOUND -> R.drawable.ic_vakit_bell
         config.alertMode == AlertMode.VIBRATE -> R.drawable.ic_vakit_vibrate
         preActiveOnly -> R.drawable.ic_vakit_clock
         else -> R.drawable.ic_vakit_bell_off
     }
     val alertBg = when {
+        isSkippedToday -> VakitBrandColors.CoralStart.copy(alpha = 0.16f)
         isMutedToday -> MaterialTheme.colorScheme.surfaceContainerHigh
         config.alertMode == AlertMode.SOUND -> green.copy(alpha = 0.18f)
         config.alertMode == AlertMode.VIBRATE || preActiveOnly -> MaterialTheme.colorScheme.secondaryContainer
         else -> MaterialTheme.colorScheme.surfaceContainerHigh
     }
     val alertFg = when {
+        isSkippedToday -> VakitBrandColors.CoralEnd
         isMutedToday -> MaterialTheme.colorScheme.onSurfaceVariant
         config.alertMode == AlertMode.SOUND -> green
         config.alertMode == AlertMode.VIBRATE || preActiveOnly -> MaterialTheme.colorScheme.onSecondaryContainer
@@ -474,7 +554,13 @@ private fun ElderlyPrayerRowCard(
             .fillMaxWidth()
             .heightIn(min = 82.dp)
             .clip(RoundedCornerShape(20.dp))
-            .clickable(onClick = onClick)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onClick()
+                }
+            )
             .testTag("prayer_row_${prayerType.key}")
     ) {
         Row(

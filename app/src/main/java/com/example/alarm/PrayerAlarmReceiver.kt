@@ -48,7 +48,12 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
                         now.get(Calendar.MONTH) + 1,
                         now.get(Calendar.DAY_OF_MONTH)
                     )
-                    val isMutedToday = prefs.isMutedToday(todayIso)
+                    val isSuppressed = prefs.isPrayerSuppressedAt(
+                        type = prayerType,
+                        triggerDateIso = todayIso,
+                        triggerMillis = now.timeInMillis,
+                        todayIso = todayIso
+                    )
                     val suppressedForFriday = shouldSuppressForFriday(
                         prefs = prefs,
                         prayerType = prayerType,
@@ -58,7 +63,7 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
                         now = now
                     )
 
-                    if (!isMutedToday && !suppressedForFriday) {
+                    if (!isSuppressed && !suppressedForFriday) {
                         val dispatchConfig = resolveDispatchConfig(
                             prefs = prefs,
                             prayerType = prayerType,

@@ -34,8 +34,8 @@ object DiyanetPrayerCalculator {
     private const val TURKEY_UTC_OFFSET = 3.0
     private const val FAJR_ANGLE = 18.0
     private const val ISHA_ANGLE = 17.0
-    private const val KAABA_LAT = 21.4225
-    private const val KAABA_LON = 39.8262
+    const val KAABA_LAT = 21.4225
+    const val KAABA_LON = 39.8262
 
     // Standard Diyanet temkin adjustments in minutes
     private const val TEMKIN_IMSAK = 0
@@ -377,6 +377,199 @@ object DiyanetPrayerCalculator {
         val dirs = arrayOf("K", "KD", "D", "GD", "G", "GB", "B", "KB")
         val idx = ((normalized + 22.5) / 45.0).toInt() % 8
         return dirs[idx]
+    }
+
+    fun distanceKm(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double =
+        TurkeyCitiesData.haversineKm(lat1, lon1, lat2, lon2)
+
+    /**
+     * Computes a smooth spherical great-circle (geodesic) polyline from [latitude]/[longitude]
+     * directly to the Holy Kaaba (21.4225° N, 39.8262° E) for map rendering.
+     */
+    fun computeGeodesicPathToKaaba(
+        latitude: Double,
+        longitude: Double,
+        segments: Int = 32
+    ): List<Pair<Double, Double>> {
+        val steps = segments.coerceIn(4, 128)
+        val lat1 = Math.toRadians(latitude.coerceIn(-85.0, 85.0))
+        val lon1 = Math.toRadians(longitude)
+        val lat2 = Math.toRadians(KAABA_LAT)
+        val lon2 = Math.toRadians(KAABA_LON)
+
+        val x1 = cos(lat1) * cos(lon1)
+        val y1 = cos(lat1) * sin(lon1)
+        val z1 = sin(lat1)
+
+        val x2 = cos(lat2) * cos(lon2)
+        val y2 = cos(lat2) * sin(lon2)
+        val z2 = sin(lat2)
+
+        val dot = (x1 * x2 + y1 * y2 + z1 * z2).coerceIn(-1.0, 1.0)
+        val omega = acos(dot)
+        if (omega < 1e-6) {
+            return listOf(latitude to longitude, KAABA_LAT to KAABA_LON)
+        }
+        val sinOmega = sin(omega)
+
+        return (0..steps).map { i ->
+            val f = i.toDouble() / steps.toDouble()
+            val a = sin((1.0 - f) * omega) / sinOmega
+            val b = sin(f * omega) / sinOmega
+            val x = a * x1 + b * x2
+            val y = a * y1 + b * y2
+            val z = a * z1 + b * z2
+            val lat = Math.toDegrees(atan2(z, sqrt(x * x + y * y)))
+            val lon = Math.toDegrees(atan2(y, x))
+            lat to lon
+        }
+    }
+
+    data class SolarPosition(
+        val azimuthDeg: Double,
+        val altitudeDeg: Double
+    )
+
+    data class SolarQiblaGuide(
+        val sunAzimuthDeg: Double,
+        val sunAltitudeDeg: Double,
+        val shadowAzimuthDeg: Double,
+        val qiblaBearingDeg: Double,
+        /** Signed shortest angle from Sun azimuth to Qibla bearing (-180..+180; + = sağa, - = sola). */
+        val qiblaRelativeToSunDeg: Double,
+        val isSunVisible: Boolean,
+        /** Local HH:mm today when Sun or Shadow aligns with Qibla direction, if it occurs in daylight. */
+        val alignmentTimeHhMm: String?,
+        val alignmentViaShadow: Boolean,
+        val guidanceTitle: String,
+        val guidanceDetail: String
+    )
+
+    /**
+     * Pure-Kotlin NOAA/Meeus solar position (azimuth clockwise from True North 0..360°,
+     * altitude above horizon -90..+90°) accurate to < 0.05° worldwide, API 24+ safe.
+     */
+    fun calculateSolarPosition(
+        latitude: Double,
+        longitude: Double,
+        timeMillis: Long
+    ): SolarPosition {
+        val jd = timeMillis / 86_400_000.0 + 2440587.5
+        val d = jd - 2451545.0
+        val g = fixAngle(357.529 + 0.98560028 * d)
+        val q = fixAngle(280.459 + 0.98564736 * d)
+        val l = fixAngle(q + 1.915 * sinDeg(g) + 0.020 * sinDeg(2.0 * g))
+        val e = 23.439 - 0.00000036 * d
+        val raDeg = fixAngle(atan2Deg(cosDeg(e) * sinDeg(l), cosDeg(l)))
+        val decl = asinDeg(sinDeg(e) * sinDeg(l))
+
+        val gmst = fixAngle(280.46061837 + 360.98564736629 * d)
+        val lst = fixAngle(gmst + longitude)
+        val ha = normalizeSignedAngle(lst - raDeg)
+
+        val sinAlt = sinDeg(latitude) * sinDeg(decl) +
+            cosDeg(latitude) * cosDeg(decl) * cosDeg(ha)
+        val altitude = asinDeg(sinAlt)
+
+        val azY = -cosDeg(decl) * sinDeg(ha)
+        val azX = sinDeg(decl) * cosDeg(latitude) -
+            cosDeg(latitude) * 0.0 - cosDeg(decl) * sinDeg(latitude) * cosDeg(ha)
+        val azimuth = fixAngle(atan2Deg(azY, azX))
+
+        return SolarPosition(azimuthDeg = azimuth, altitudeDeg = altitude)
+    }
+
+    /**
+     * Computes live Sun & Shadow Qibla verification guide (requires zero compass sensor).
+     */
+    fun computeSolarQiblaGuide(
+        latitude: Double,
+        longitude: Double,
+        now: Calendar = nowInTurkey()
+    ): SolarQiblaGuide {
+        val qibla = calculateQiblaBearing(latitude, longitude)
+        val pos = calculateSolarPosition(latitude, longitude, now.timeInMillis)
+        val shadowAz = fixAngle(pos.azimuthDeg + 180.0)
+        val relFromSun = normalizeSignedAngle(qibla - pos.azimuthDeg)
+        val isVisible = pos.altitudeDeg > 0.5
+
+        // Scan today's daylight minutes (every 2 min) to find when Sun or its Shadow aligns with Qibla
+        val dayStart = (now.clone() as Calendar).apply {
+            timeZone = turkeyTimeZone
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        var bestAlignmentMinute: Int? = null
+        var bestDelta = 3.0
+        var alignedViaShadow = false
+        for (minute in 240..1260 step 2) {
+            val sampleMs = dayStart.timeInMillis + minute * 60_000L
+            val samplePos = calculateSolarPosition(latitude, longitude, sampleMs)
+            if (samplePos.altitudeDeg <= 2.0) continue
+            val sunDelta = abs(normalizeSignedAngle(qibla - samplePos.azimuthDeg))
+            if (sunDelta < bestDelta) {
+                bestDelta = sunDelta
+                bestAlignmentMinute = minute
+                alignedViaShadow = false
+            }
+            val shadowDelta = abs(normalizeSignedAngle(qibla - fixAngle(samplePos.azimuthDeg + 180.0)))
+            if (shadowDelta < bestDelta) {
+                bestDelta = shadowDelta
+                bestAlignmentMinute = minute
+                alignedViaShadow = true
+            }
+        }
+        val alignmentTime = bestAlignmentMinute?.let { formatMinutes(it) }
+
+        val absRel = abs(relFromSun).roundToInt()
+        val (title, detail) = when {
+            !isVisible -> {
+                val extra = if (alignmentTime != null) {
+                    " Bugün saat $alignmentTime civarında güneş/gölge doğrudan Kıble hattıyla hizalanır."
+                } else {
+                    ""
+                }
+                "Güneş şu an ufkun altında" to
+                    "Gündüz saatlerinde pusula sensörü olmadan güneş ve gölge yönüyle Kıbleyi doğrulayabilirsin.$extra"
+            }
+            absRel <= 5 -> {
+                "Güneş doğrudan Kıble yönünde!" to
+                    "Yüzünü güneşe döndüğünde doğrudan Kıbleye bakıyorsun. Çubuğun gölgesi tam tersi yönü gösterir."
+            }
+            absRel >= 175 -> {
+                "Gölge doğrudan Kıble yönünde!" to
+                    "Güneşi tam arkana al — dik bir çubuğun gölgesi doğrudan Kıbleyi gösterir."
+            }
+            relFromSun > 0 -> {
+                "Güneşin ${absRel}° sağında" to
+                    "Yüzünü güneşe dön, ardından saat yönünde (sağa) ${absRel}° çevril — Kıble orasıdır."
+            }
+            else -> {
+                "Güneşin ${absRel}° solunda" to
+                    "Yüzünü güneşe dön, ardından saat yönünün tersine (sola) ${absRel}° çevril — Kıble orasıdır."
+            }
+        }
+
+        return SolarQiblaGuide(
+            sunAzimuthDeg = pos.azimuthDeg,
+            sunAltitudeDeg = pos.altitudeDeg,
+            shadowAzimuthDeg = shadowAz,
+            qiblaBearingDeg = qibla,
+            qiblaRelativeToSunDeg = relFromSun,
+            isSunVisible = isVisible,
+            alignmentTimeHhMm = alignmentTime,
+            alignmentViaShadow = alignedViaShadow,
+            guidanceTitle = title,
+            guidanceDetail = detail
+        )
+    }
+
+    private fun normalizeSignedAngle(deg: Double): Double {
+        var a = ((deg % 360.0) + 360.0) % 360.0
+        if (a > 180.0) a -= 360.0
+        return a
     }
 
     fun upcomingReligiousHolidays(now: Calendar = nowInTurkey()): List<ReligiousHoliday> {

@@ -6,35 +6,94 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
 import android.os.Build
 import android.os.SystemClock
+import android.provider.Settings
 import android.view.View
 import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.data.TurkeyCitiesData
 import com.example.domain.DiyanetPrayerCalculator
 import com.example.model.DailyPrayerTimes
 import com.example.model.FastingCountdown
+import com.example.model.LiveNotificationStyle
 import com.example.model.NextPrayerCountdown
+import com.example.model.PrayerType
 import com.example.model.UserPreferences
 import java.util.Calendar
+import kotlin.math.roundToInt
 
 /**
- * Battery-free, Google Play compliant Live Countdown Notification for the status bar & lock screen.
+ * Battery-free, Google Play compliant Live Countdown & Android 16 Live Updates engine.
  *
- * Uses a clean DecoratedCustomViewStyle RemoteViews containing a large, tabular Android Chronometer
- * (API 24+: setChronometerCountDown) so SystemUI ticks down every second natively with zero
- * foreground service, zero CPU wakeups, zero location clutter, and large legible typography.
+ * Supports three customizable notification styles:
+ * - [LiveNotificationStyle.PROGRESS]: Official Android 16 Live Update template using
+ *   [NotificationCompat.ProgressStyle], [NotificationCompat.Builder.setRequestPromotedOngoing],
+ *   [NotificationCompat.Builder.setShortCriticalText] (<= 7 chars status chip), native system
+ *   countdown chronometer, and a silent IMPORTANCE_DEFAULT channel for system promotion.
+ * - [LiveNotificationStyle.COMPACT]: Clean large-typography DecoratedCustomViewStyle RemoteViews.
+ * - [LiveNotificationStyle.DAILY_SCHEDULE]: Countdown header + all 6 daily prayer times strip.
+ *
+ * Also supports one-tap background "Bugünlük Sustur" / "Sesleri Aç" quick action, Unpin action,
+ * dismissal respect via deleteIntent, and lock-screen privacy visibility control.
  */
 object LiveCountdownNotificationHelper {
 
     const val NOTIFICATION_ID_LIVE_COUNTDOWN = 9701
-    private const val CHANNEL_LIVE_COUNTDOWN = "vakit_channel_live_countdown_v1"
+    const val CHANNEL_LIVE_COUNTDOWN = "vakit_channel_live_countdown_v1"
+    const val CHANNEL_LIVE_UPDATE_PROMOTED = "vakit_channel_live_update_v2"
+
     private const val REQUEST_CODE_LIVE_REFRESH = 3601
     private const val REQUEST_CODE_OPEN_APP = 3602
+    private const val REQUEST_CODE_TOGGLE_MUTE = 3603
+    private const val REQUEST_CODE_UNPIN = 3604
+    private const val REQUEST_CODE_DISMISSED = 3605
+
     const val ACTION_REFRESH_LIVE_COUNTDOWN = "com.example.alarm.ACTION_REFRESH_LIVE_COUNTDOWN"
+    const val ACTION_TOGGLE_MUTE_FROM_NOTIFICATION = "com.example.alarm.ACTION_TOGGLE_MUTE_FROM_NOTIFICATION"
+    const val ACTION_UNPIN_LIVE_NOTIFICATION = "com.example.alarm.ACTION_UNPIN_LIVE_NOTIFICATION"
+    const val ACTION_DISMISSED_LIVE_NOTIFICATION = "com.example.alarm.ACTION_DISMISSED_LIVE_NOTIFICATION"
+
+    private const val EMERALD_PROGRESS_COLOR = 0xFF0E7A5D.toInt()
+    private const val GOLD_MILESTONE_COLOR = 0xFFD99B26.toInt()
+
+    fun supportsAndroid16LiveUpdates(): Boolean = Build.VERSION.SDK_INT >= 36
+
+    fun canPostPromotedLiveUpdates(context: Context): Boolean {
+        if (!supportsAndroid16LiveUpdates()) return false
+        return runCatching {
+            NotificationManagerCompat.from(context).canPostPromotedNotifications()
+        }.getOrDefault(false)
+    }
+
+    fun openLiveUpdateSettings(context: Context) {
+        val promotedIntent = if (Build.VERSION.SDK_INT >= 36) {
+            Intent(Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        } else {
+            null
+        }
+        val fallbackIntent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val launched = promotedIntent?.let { intent ->
+            runCatching {
+                context.startActivity(intent)
+                true
+            }.getOrDefault(false)
+        } ?: false
+        if (!launched) {
+            runCatching { context.startActivity(fallbackIntent) }
+        }
+    }
 
     fun formatLiveTargetLabel(
         countdown: NextPrayerCountdown,
@@ -66,13 +125,58 @@ object LiveCountdownNotificationHelper {
         }
     }
 
+    /**
+     * Compact <= 7 character critical text for Android 16 Status Bar Live Update chip.
+     * Examples: "İkn 42d", "Akş 1s", "İms 3s", "İft 18d", "Sessiz".
+     */
+    fun formatShortCriticalChipText(
+        countdown: NextPrayerCountdown,
+        fastingCountdown: FastingCountdown?,
+        isFastingModeActive: Boolean,
+        isMutedNow: Boolean
+    ): String {
+        if (isMutedNow) return "Sessiz"
+        val abbr = if (isFastingModeActive && fastingCountdown != null) {
+            if (fastingCountdown.isIftarTarget) "İft" else "Sah"
+        } else {
+            shortPrayerAbbr(countdown.nextPrayer)
+        }
+        val hours = if (isFastingModeActive && fastingCountdown != null) {
+            fastingCountdown.remainingHours
+        } else {
+            countdown.remainingHours
+        }
+        val minutes = if (isFastingModeActive && fastingCountdown != null) {
+            fastingCountdown.remainingMinutes
+        } else {
+            countdown.remainingMinutes
+        }
+        val rem = when {
+            hours >= 1 -> "${hours}s"
+            minutes >= 1 -> "${minutes}d"
+            else -> "<1d"
+        }
+        return "$abbr $rem".take(7)
+    }
+
     fun formatLiveSubtitle(
         cityDisplayName: String = "",
-        isMutedToday: Boolean
-    ): String = if (isMutedToday) {
-        "Bugünlük sessizde"
-    } else {
-        ""
+        isMutedToday: Boolean,
+        nextPrayerClockTime: String? = null,
+        showNextTime: Boolean = false,
+        showCity: Boolean = false
+    ): String {
+        val parts = mutableListOf<String>()
+        if (showNextTime && !nextPrayerClockTime.isNullOrBlank()) {
+            parts.add("Saat $nextPrayerClockTime")
+        }
+        if (showCity && cityDisplayName.isNotBlank()) {
+            parts.add(cityDisplayName)
+        }
+        if (isMutedToday) {
+            parts.add("Bugünlük sessizde")
+        }
+        return parts.joinToString(" · ")
     }
 
     fun computeChronometerBaseElapsed(
@@ -104,11 +208,29 @@ object LiveCountdownNotificationHelper {
         } else {
             null
         }
-        val isMutedToday = prefs.isMutedToday(today.dateIso)
+        val isMutedNow = prefs.isGloballyMuted(today.dateIso, now.timeInMillis)
+        val city = prefs.resolveSelectedCity(TurkeyCitiesData.findById(prefs.selectedCityId))
 
         val targetLabel = formatLiveTargetLabel(countdown, fastingCountdown, isFastingActive)
+        val nextClockTime = if (isFastingActive && fastingCountdown != null) {
+            fastingCountdown.targetTime
+        } else {
+            countdown.nextPrayerTime
+        }
+        val progressFraction = if (isFastingActive && fastingCountdown != null) {
+            fastingCountdown.periodProgress
+        } else {
+            countdown.periodProgress
+        }.coerceIn(0f, 1f)
+
         val title = formatLiveTitle(countdown, fastingCountdown, isFastingActive)
-        val subtitle = formatLiveSubtitle(isMutedToday = isMutedToday)
+        val metaSubtitle = formatLiveSubtitle(
+            cityDisplayName = city.displayName,
+            isMutedToday = isMutedNow,
+            nextPrayerClockTime = nextClockTime,
+            showNextTime = prefs.liveNotificationShowNextTime,
+            showCity = prefs.liveNotificationShowCity
+        )
         val targetEpochMillis = if (isFastingActive && fastingCountdown != null) {
             fastingCountdown.targetEpochMillis
         } else {
@@ -116,7 +238,10 @@ object LiveCountdownNotificationHelper {
         }.coerceAtLeast(System.currentTimeMillis() + 5_000L)
         val chronometerBase = computeChronometerBaseElapsed(targetEpochMillis)
 
-        ensureChannel(context)
+        val usePromotedChannel = prefs.liveNotificationStyle == LiveNotificationStyle.PROGRESS &&
+            prefs.liveNotificationPromotedEnabled
+        val channelId = if (usePromotedChannel) CHANNEL_LIVE_UPDATE_PROMOTED else CHANNEL_LIVE_COUNTDOWN
+        ensureChannels(context)
 
         val openIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -128,39 +253,166 @@ object LiveCountdownNotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val remoteViews = RemoteViews(context.packageName, R.layout.notification_live_countdown).apply {
-            setTextViewText(R.id.live_target_label, targetLabel)
-            setChronometer(R.id.live_countdown_chronometer, chronometerBase, null, true)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                setChronometerCountDown(R.id.live_countdown_chronometer, true)
-            }
-            setViewVisibility(
-                R.id.live_muted_badge,
-                if (isMutedToday) View.VISIBLE else View.GONE
-            )
+        val deletePi = PendingIntent.getBroadcast(
+            context,
+            REQUEST_CODE_DISMISSED,
+            Intent(context, LiveCountdownReceiver::class.java).apply {
+                action = ACTION_DISMISSED_LIVE_NOTIFICATION
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val lockScreenVisibility = if (prefs.liveNotificationShowOnLockScreen) {
+            NotificationCompat.VISIBILITY_PUBLIC
+        } else {
+            NotificationCompat.VISIBILITY_SECRET
         }
 
-        val notification = NotificationCompat.Builder(context, CHANNEL_LIVE_COUNTDOWN)
+        val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.drawable.ic_notification_gun)
-            .setContentTitle(title)
-            .apply {
-                if (subtitle.isNotBlank()) {
-                    setContentText(subtitle)
-                }
-            }
-            .setStyle(NotificationCompat.DecoratedCustomViewStyle())
-            .setCustomContentView(remoteViews)
-            .setCustomBigContentView(remoteViews)
+            .setColor(EMERALD_PROGRESS_COLOR)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
-            .setShowWhen(false)
-            .setUsesChronometer(false)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setVisibility(lockScreenVisibility)
             .setCategory(NotificationCompat.CATEGORY_STATUS)
             .setContentIntent(openPi)
-            .build()
+            .setDeleteIntent(deletePi)
+
+        when (prefs.liveNotificationStyle) {
+            LiveNotificationStyle.PROGRESS -> {
+                val progressUnits = (progressFraction * 1000f).roundToInt().coerceIn(0, 1000)
+                val headerTitle = if (prefs.liveNotificationShowNextTime) {
+                    "$targetLabel · $nextClockTime"
+                } else {
+                    targetLabel
+                }
+                val bodyText = when {
+                    isMutedNow -> "Bugünlük sessizde · $title"
+                    else -> title
+                }
+                val chipText = formatShortCriticalChipText(
+                    countdown = countdown,
+                    fastingCountdown = fastingCountdown,
+                    isFastingModeActive = isFastingActive,
+                    isMutedNow = isMutedNow
+                )
+
+                val progressStyle = NotificationCompat.ProgressStyle()
+                    .setStyledByProgress(true)
+                    .setProgress(progressUnits)
+                    .addProgressSegment(
+                        NotificationCompat.ProgressStyle.Segment(1000)
+                            .setColor(EMERALD_PROGRESS_COLOR)
+                    )
+                    .addProgressPoint(
+                        NotificationCompat.ProgressStyle.Point(0)
+                            .setColor(EMERALD_PROGRESS_COLOR)
+                    )
+                    .addProgressPoint(
+                        NotificationCompat.ProgressStyle.Point(1000)
+                            .setColor(GOLD_MILESTONE_COLOR)
+                    )
+
+                builder
+                    .setContentTitle(headerTitle)
+                    .setContentText(bodyText)
+                    .setStyle(progressStyle)
+                    .setShowWhen(true)
+                    .setWhen(targetEpochMillis)
+                    .setUsesChronometer(true)
+                    .setChronometerCountDown(true)
+                    .setPriority(
+                        if (usePromotedChannel) NotificationCompat.PRIORITY_DEFAULT else NotificationCompat.PRIORITY_LOW
+                    )
+
+                if (prefs.liveNotificationShowCity && city.displayName.isNotBlank()) {
+                    builder.setSubText(city.displayName)
+                }
+                if (prefs.liveNotificationPromotedEnabled) {
+                    builder
+                        .setRequestPromotedOngoing(true)
+                        .setShortCriticalText(chipText)
+                }
+            }
+
+            LiveNotificationStyle.COMPACT -> {
+                val remoteViews = buildCompactRemoteViews(
+                    context = context,
+                    targetLabel = targetLabel,
+                    chronometerBase = chronometerBase,
+                    metaSubtitle = metaSubtitle,
+                    isMutedNow = isMutedNow
+                )
+                builder
+                    .setContentTitle(title)
+                    .apply {
+                        if (metaSubtitle.isNotBlank()) setContentText(metaSubtitle)
+                    }
+                    .setStyle(NotificationCompat.DecoratedCustomViewStyle())
+                    .setCustomContentView(remoteViews)
+                    .setCustomBigContentView(remoteViews)
+                    .setShowWhen(false)
+                    .setUsesChronometer(false)
+                    .setPriority(NotificationCompat.PRIORITY_LOW)
+            }
+
+            LiveNotificationStyle.DAILY_SCHEDULE -> {
+                val compactViews = buildCompactRemoteViews(
+                    context = context,
+                    targetLabel = targetLabel,
+                    chronometerBase = chronometerBase,
+                    metaSubtitle = metaSubtitle,
+                    isMutedNow = isMutedNow
+                )
+                val scheduleViews = buildScheduleRemoteViews(
+                    context = context,
+                    targetLabel = targetLabel,
+                    chronometerBase = chronometerBase,
+                    metaSubtitle = metaSubtitle,
+                    today = today,
+                    nextPrayer = countdown.nextPrayer
+                )
+                builder
+                    .setContentTitle(title)
+                    .apply {
+                        if (metaSubtitle.isNotBlank()) setContentText(metaSubtitle)
+                    }
+                    .setStyle(NotificationCompat.DecoratedCustomViewStyle())
+                    .setCustomContentView(compactViews)
+                    .setCustomBigContentView(scheduleViews)
+                    .setShowWhen(false)
+                    .setUsesChronometer(false)
+                    .setPriority(NotificationCompat.PRIORITY_LOW)
+            }
+        }
+
+        // Quick background actions (1-tap Bugünlük Sustur / Sesleri Aç + Unpin)
+        if (prefs.liveNotificationShowQuickActions) {
+            val mutePi = PendingIntent.getBroadcast(
+                context,
+                REQUEST_CODE_TOGGLE_MUTE,
+                Intent(context, LiveCountdownReceiver::class.java).apply {
+                    action = ACTION_TOGGLE_MUTE_FROM_NOTIFICATION
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val muteActionLabel = if (isMutedNow) "Sesleri Aç" else "Bugünlük Sustur"
+            val muteIcon = if (isMutedNow) R.drawable.ic_vakit_bell else R.drawable.ic_vakit_bell_off
+            builder.addAction(muteIcon, muteActionLabel, mutePi)
+
+            val unpinPi = PendingIntent.getBroadcast(
+                context,
+                REQUEST_CODE_UNPIN,
+                Intent(context, LiveCountdownReceiver::class.java).apply {
+                    action = ACTION_UNPIN_LIVE_NOTIFICATION
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            builder.addAction(R.drawable.ic_vakit_clear, "Kapat", unpinPi)
+        }
+
+        val notification = builder.build()
 
         val posted = runCatching {
             NotificationManagerCompat.from(context).notify(NOTIFICATION_ID_LIVE_COUNTDOWN, notification)
@@ -168,14 +420,91 @@ object LiveCountdownNotificationHelper {
         }.getOrDefault(false)
 
         if (posted) {
-            // Refresh right at the prayer boundary (and every 15 min so fallback text stays fresh)
             val nowMs = System.currentTimeMillis()
             val boundaryMs = (targetEpochMillis + 2_000L).coerceAtLeast(nowMs + 60_000L)
-            val fifteenMinMs = nowMs + 15 * 60_000L
-            val nextRefreshAt = minOf(boundaryMs, fifteenMinMs)
+            // Keep progress bar & critical chip text crisp every 5 minutes in PROGRESS mode, 15 min otherwise
+            val refreshStepMs = if (prefs.liveNotificationStyle == LiveNotificationStyle.PROGRESS) {
+                5 * 60_000L
+            } else {
+                15 * 60_000L
+            }
+            val nextRefreshAt = minOf(boundaryMs, nowMs + refreshStepMs)
             scheduleNextRefresh(context, nextRefreshAt)
         }
         return posted
+    }
+
+    private fun buildCompactRemoteViews(
+        context: Context,
+        targetLabel: String,
+        chronometerBase: Long,
+        metaSubtitle: String,
+        isMutedNow: Boolean
+    ): RemoteViews = RemoteViews(context.packageName, R.layout.notification_live_countdown).apply {
+        setTextViewText(R.id.live_target_label, targetLabel)
+        setChronometer(R.id.live_countdown_chronometer, chronometerBase, null, true)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            setChronometerCountDown(R.id.live_countdown_chronometer, true)
+        }
+        val cleanMeta = metaSubtitle.removeSuffix(" · Bugünlük sessizde").removePrefix("Bugünlük sessizde").trim()
+        if (cleanMeta.isNotBlank()) {
+            setTextViewText(R.id.live_meta_subtitle, cleanMeta)
+            setViewVisibility(R.id.live_meta_subtitle, View.VISIBLE)
+        } else {
+            setViewVisibility(R.id.live_meta_subtitle, View.GONE)
+        }
+        setViewVisibility(R.id.live_muted_badge, if (isMutedNow) View.VISIBLE else View.GONE)
+    }
+
+    private fun buildScheduleRemoteViews(
+        context: Context,
+        targetLabel: String,
+        chronometerBase: Long,
+        metaSubtitle: String,
+        today: DailyPrayerTimes,
+        nextPrayer: PrayerType
+    ): RemoteViews {
+        val accentColor = ContextCompat.getColor(context, R.color.notif_countdown_accent)
+        val primaryColor = ContextCompat.getColor(context, R.color.notif_countdown_primary)
+        val secondaryColor = ContextCompat.getColor(context, R.color.notif_countdown_secondary)
+
+        return RemoteViews(context.packageName, R.layout.notification_live_schedule).apply {
+            setTextViewText(R.id.sched_target_label, targetLabel)
+            setChronometer(R.id.sched_countdown_chronometer, chronometerBase, null, true)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                setChronometerCountDown(R.id.sched_countdown_chronometer, true)
+            }
+            if (metaSubtitle.isNotBlank()) {
+                setTextViewText(R.id.sched_meta_subtitle, metaSubtitle)
+                setViewVisibility(R.id.sched_meta_subtitle, View.VISIBLE)
+            } else {
+                setViewVisibility(R.id.sched_meta_subtitle, View.GONE)
+            }
+
+            val slots = listOf(
+                Triple(PrayerType.IMSAK, R.id.sched_lbl_imsak, R.id.sched_val_imsak),
+                Triple(PrayerType.GUNES, R.id.sched_lbl_gunes, R.id.sched_val_gunes),
+                Triple(PrayerType.OGLE, R.id.sched_lbl_ogle, R.id.sched_val_ogle),
+                Triple(PrayerType.IKINDI, R.id.sched_lbl_ikindi, R.id.sched_val_ikindi),
+                Triple(PrayerType.AKSAM, R.id.sched_lbl_aksam, R.id.sched_val_aksam),
+                Triple(PrayerType.YATSI, R.id.sched_lbl_yatsi, R.id.sched_val_yatsi)
+            )
+            for ((type, lblId, valId) in slots) {
+                val isNext = type == nextPrayer
+                setTextViewText(valId, today.timeFor(type))
+                setTextColor(lblId, if (isNext) accentColor else secondaryColor)
+                setTextColor(valId, if (isNext) accentColor else primaryColor)
+            }
+        }
+    }
+
+    private fun shortPrayerAbbr(type: PrayerType): String = when (type) {
+        PrayerType.IMSAK -> "İms"
+        PrayerType.GUNES -> "Gün"
+        PrayerType.OGLE -> "Öğl"
+        PrayerType.IKINDI -> "İkn"
+        PrayerType.AKSAM -> "Akş"
+        PrayerType.YATSI -> "Yat"
     }
 
     fun cancel(context: Context) {
@@ -218,21 +547,42 @@ object LiveCountdownNotificationHelper {
         }
     }
 
-    private fun ensureChannel(context: Context) {
+    private fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
-        if (manager.getNotificationChannel(CHANNEL_LIVE_COUNTDOWN) != null) return
-        val channel = NotificationChannel(
-            CHANNEL_LIVE_COUNTDOWN,
-            context.getString(R.string.notif_channel_live_countdown_name),
-            NotificationManager.IMPORTANCE_LOW
-        ).apply {
-            description = context.getString(R.string.notif_channel_live_countdown_desc)
-            setSound(null, null)
-            enableVibration(false)
-            setShowBadge(false)
-            lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
+
+        if (manager.getNotificationChannel(CHANNEL_LIVE_COUNTDOWN) == null) {
+            val lowChannel = NotificationChannel(
+                CHANNEL_LIVE_COUNTDOWN,
+                context.getString(R.string.notif_channel_live_countdown_name),
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = context.getString(R.string.notif_channel_live_countdown_desc)
+                setSound(null, null)
+                enableVibration(false)
+                setShowBadge(false)
+                lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
+            }
+            manager.createNotificationChannel(lowChannel)
         }
-        manager.createNotificationChannel(channel)
+
+        if (manager.getNotificationChannel(CHANNEL_LIVE_UPDATE_PROMOTED) == null) {
+            // IMPORTANCE_DEFAULT with null sound & disabled vibration qualifies for Android 16
+            // promoted Live Updates while remaining 100% silent.
+            val promotedChannel = NotificationChannel(
+                CHANNEL_LIVE_UPDATE_PROMOTED,
+                context.getString(R.string.notif_channel_live_update_name),
+                NotificationManager.IMPORTANCE_DEFAULT
+            ).apply {
+                description = context.getString(R.string.notif_channel_live_update_desc)
+                setSound(null, null)
+                enableVibration(false)
+                enableLights(false)
+                lightColor = Color.TRANSPARENT
+                setShowBadge(false)
+                lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
+            }
+            manager.createNotificationChannel(promotedChannel)
+        }
     }
 }

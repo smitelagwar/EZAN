@@ -210,6 +210,18 @@ object EzanHealthChecker {
                 )
             }
 
+            state.preferences.isTimedMuteActive() -> {
+                val badge = state.preferences.activeMuteShortBadge(state.todayIso) ?: "Geçici sessiz"
+                checks += EzanHealthCheckItem(
+                    id = "app_silence",
+                    title = "Geçici Susturma Açık ($badge)",
+                    detail = "Süre dolunca tüm vakit sesleri otomatik devam eder.",
+                    severity = EzanHealthSeverity.WARNING,
+                    action = EzanHealthAction.UNMUTE_TODAY,
+                    actionLabel = "Sesi Aç"
+                )
+            }
+
             activeOnTimeCount == 0 && activePreCount == 0 -> {
                 checks += EzanHealthCheckItem(
                     id = "app_silence",

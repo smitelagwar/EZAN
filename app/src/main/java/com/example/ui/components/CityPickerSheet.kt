@@ -1,12 +1,12 @@
 package com.example.ui.components
 
+import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -85,6 +85,7 @@ import com.example.model.PlaceSearchResult
 import com.example.model.TurkishCity
 import com.example.ui.theme.LocalAnimationLevel
 import com.example.ui.theme.TabularTimeStyle
+import com.example.ui.util.SyncDialogWindowBrightness
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -133,10 +134,6 @@ fun CityPickerSheet(
     val isDarkSurface = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val isSearching = searchQuery.trim().length >= 2
 
-    var selectedLocalityFilter by remember(pickerDistrict?.name, pickerProvince?.plateCode) {
-        mutableStateOf<LocalityKind?>(null)
-    }
-
     val stageKey = remember(isSearching, pickerProvince?.id, pickerDistrict?.name) {
         when {
             isSearching -> SheetStageKey(3, "search")
@@ -159,18 +156,33 @@ fun CityPickerSheet(
         else -> "Konum"
     }
 
-    val neighborhoodCount = remember(pickerLocalities) {
-        pickerLocalities.count { it.kind == LocalityKind.NEIGHBORHOOD }
+    val centerLocalities = remember(pickerLocalities) {
+        pickerLocalities.filter { it.kind == LocalityKind.CENTER }
     }
-    val townCount = remember(pickerLocalities) {
-        pickerLocalities.count { it.kind == LocalityKind.TOWN }
+    val otherLocalities = remember(pickerLocalities) {
+        pickerLocalities
+            .filter { it.kind != LocalityKind.CENTER }
+            .sortedWith(
+                compareBy<LocalityOption> {
+                    when (it.kind) {
+                        LocalityKind.NEIGHBORHOOD -> 0
+                        LocalityKind.TOWN -> 1
+                        LocalityKind.VILLAGE -> 2
+                        LocalityKind.CENTER -> -1
+                    }
+                }.thenBy { it.name.lowercase(java.util.Locale("tr", "TR")) }
+            )
     }
-    val villageCount = remember(pickerLocalities) {
-        pickerLocalities.count { it.kind == LocalityKind.VILLAGE }
+
+    val hasInnerBackStep = searchQuery.isNotBlank() || pickerDistrict != null || pickerProvince != null
+
+    fun handleSheetBackStep() {
+        when {
+            searchQuery.isNotBlank() -> onSearchQueryChange("")
+            pickerDistrict != null -> onBackToDistricts()
+            pickerProvince != null -> onBackToProvinces()
+        }
     }
-    val showLocalityCategoryChips = !isSearching &&
-        stageKey.depth == 2 &&
-        (neighborhoodCount > 0 || townCount > 0 || villageCount > 0)
 
     ModalBottomSheet(
         onDismissRequest = {
@@ -182,6 +194,13 @@ fun CityPickerSheet(
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.background
     ) {
+        SyncDialogWindowBrightness()
+        // Step back one drilldown level on Android Back button / gesture instead of closing the sheet!
+        // Locality -> Districts -> Provinces -> (then dismisses sheet on root)
+        BackHandler(enabled = !isSavingLocation && hasInnerBackStep) {
+            handleSheetBackStep()
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -208,7 +227,7 @@ fun CityPickerSheet(
                     )
                 }
             } else {
-                // 1. Fixed-Height Animated Minimal Header + Tactile GPS Pill
+                // 1. Fixed-Height Animated Minimal Header + Back Step Arrow + Tactile GPS Pill
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -216,17 +235,31 @@ fun CityPickerSheet(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
+                    if (hasInnerBackStep) {
+                        IconButton(
+                            onClick = { handleSheetBackStep() },
+                            modifier = Modifier.testTag("sheet_header_back_btn")
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_vakit_arrow_back),
+                                contentDescription = "Önceki adıma dön",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+
                     AnimatedContent(
                         targetState = headerTitle,
                         transitionSpec = {
                             if (!animLevel.allowsMotion) {
                                 EnterTransition.None togetherWith ExitTransition.None
                             } else if (!animLevel.allowsRichMotion) {
-                                fadeIn(tween(110)) togetherWith fadeOut(tween(80))
+                                fadeIn(tween(100)) togetherWith fadeOut(tween(75))
                             } else {
-                                (slideInVertically(tween(200, easing = VakitMotionEase)) { it / 2 } +
-                                    fadeIn(tween(180))) togetherWith
-                                    (slideOutVertically(tween(140)) { -it / 2 } + fadeOut(tween(120)))
+                                (slideInVertically(tween(160, easing = VakitMotionEase)) { it / 2 } +
+                                    fadeIn(tween(140))) togetherWith
+                                    (slideOutVertically(tween(110)) { -it / 2 } + fadeOut(tween(90)))
                             }
                         },
                         modifier = Modifier.weight(1f),
@@ -278,7 +311,7 @@ fun CityPickerSheet(
 
                 Spacer(modifier = Modifier.height(8.dp))
 
-                // 2. Fixed-Height Live Interactive Turkey Map (never grows or shrinks)
+                // 2. Fixed-Height Read-Only Turkey Preview Map
                 val sheetMapTarget = remember(
                     selectedCity,
                     pickerProvince,
@@ -306,8 +339,6 @@ fun CityPickerSheet(
                 InteractiveTurkeyMap(
                     target = sheetMapTarget,
                     isDarkMap = isDarkSurface,
-                    onTapProvince = onSelectProvince,
-                    onResetToTurkey = onBackToProvinces,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(184.dp)
@@ -367,166 +398,25 @@ fun CityPickerSheet(
                         .testTag("city_search_input")
                 )
 
-                // 3. Smooth Animated Breadcrumb Back Chips
-                AnimatedVisibility(
-                    visible = !isSearching && (pickerProvince != null || pickerDistrict != null),
-                    enter = if (animLevel.allowsMotion) {
-                        expandVertically(tween(animLevel.duration(200, 100), easing = VakitMotionEase)) +
-                            fadeIn(tween(animLevel.duration(180, 90)))
-                    } else EnterTransition.None,
-                    exit = if (animLevel.allowsMotion) {
-                        shrinkVertically(tween(animLevel.duration(150, 80))) +
-                            fadeOut(tween(animLevel.duration(120, 60)))
-                    } else ExitTransition.None
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (pickerProvince != null) {
-                            VakitTactilePill(
-                                onClick = onBackToProvinces,
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                borderColor = MaterialTheme.colorScheme.outlineVariant,
-                                testTag = "sheet_back_button"
-                            ) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_vakit_arrow_back),
-                                    contentDescription = "İllere dön",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Spacer(modifier = Modifier.width(5.dp))
-                                Text(
-                                    text = "İller",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                        }
-                        if (pickerDistrict != null) {
-                            VakitTactilePill(
-                                onClick = onBackToDistricts,
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                borderColor = MaterialTheme.colorScheme.outlineVariant,
-                                testTag = "sheet_back_districts_chip"
-                            ) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_vakit_arrow_back),
-                                    contentDescription = "İlçelere dön",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Spacer(modifier = Modifier.width(5.dp))
-                                Text(
-                                    text = pickerProvince?.province ?: "İlçeler",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // 4. Color-Coded Category Legend & Quick Filter Chips
-                AnimatedVisibility(
-                    visible = showLocalityCategoryChips,
-                    enter = expandVertically(tween(200, easing = VakitMotionEase)) + fadeIn(tween(170)),
-                    exit = shrinkVertically(tween(140)) + fadeOut(tween(110))
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 10.dp)
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        SheetLocalityFilterChip(
-                            label = "Tümü",
-                            dotColor = null,
-                            selected = selectedLocalityFilter == null,
-                            onClick = { selectedLocalityFilter = null },
-                            testTag = "sheet_filter_all"
-                        )
-                        if (neighborhoodCount > 0) {
-                            val vis = locationCategoryVisual(kind = LocalityKind.NEIGHBORHOOD, isDark = isDarkSurface)
-                            SheetLocalityFilterChip(
-                                label = "Mahalle ($neighborhoodCount)",
-                                dotColor = vis.accent,
-                                selected = selectedLocalityFilter == LocalityKind.NEIGHBORHOOD,
-                                onClick = {
-                                    selectedLocalityFilter = if (selectedLocalityFilter == LocalityKind.NEIGHBORHOOD) {
-                                        null
-                                    } else {
-                                        LocalityKind.NEIGHBORHOOD
-                                    }
-                                },
-                                testTag = "sheet_filter_neighborhood"
-                            )
-                        }
-                        if (townCount > 0) {
-                            val vis = locationCategoryVisual(kind = LocalityKind.TOWN, isDark = isDarkSurface)
-                            SheetLocalityFilterChip(
-                                label = "Belde ($townCount)",
-                                dotColor = vis.accent,
-                                selected = selectedLocalityFilter == LocalityKind.TOWN,
-                                onClick = {
-                                    selectedLocalityFilter = if (selectedLocalityFilter == LocalityKind.TOWN) {
-                                        null
-                                    } else {
-                                        LocalityKind.TOWN
-                                    }
-                                },
-                                testTag = "sheet_filter_town"
-                            )
-                        }
-                        if (villageCount > 0) {
-                            val vis = locationCategoryVisual(kind = LocalityKind.VILLAGE, isDark = isDarkSurface)
-                            SheetLocalityFilterChip(
-                                label = "Köy ($villageCount)",
-                                dotColor = vis.accent,
-                                selected = selectedLocalityFilter == LocalityKind.VILLAGE,
-                                onClick = {
-                                    selectedLocalityFilter = if (selectedLocalityFilter == LocalityKind.VILLAGE) {
-                                        null
-                                    } else {
-                                        LocalityKind.VILLAGE
-                                    }
-                                },
-                                testTag = "sheet_filter_village"
-                            )
-                        }
-                    }
-                }
-
                 Spacer(modifier = Modifier.height(10.dp))
 
-                // 5. Silky 60 FPS GPU-Accelerated Drilldown Transitions
+                // 4. Clean Drilldown List (İl -> İlçe -> Merkez / Mahalle / Köy)
                 AnimatedContent(
                     targetState = stageKey,
                     transitionSpec = {
                         if (!animLevel.allowsMotion) {
                             EnterTransition.None togetherWith ExitTransition.None
                         } else if (!animLevel.allowsRichMotion || targetState.depth == 3 || initialState.depth == 3) {
-                            fadeIn(tween(animLevel.duration(160, 100))) togetherWith fadeOut(tween(animLevel.duration(120, 70)))
+                            fadeIn(tween(animLevel.duration(120, 80))) togetherWith fadeOut(tween(animLevel.duration(90, 60)))
                         } else {
                             val forward = targetState.depth >= initialState.depth
                             val enterSlide = slideInHorizontally(
-                                animationSpec = tween(240, easing = VakitMotionEase)
-                            ) { w -> if (forward) (w * 0.24f).toInt() else -(w * 0.24f).toInt() }
+                                animationSpec = tween(170, easing = VakitMotionEase)
+                            ) { w -> if (forward) (w * 0.20f).toInt() else -(w * 0.20f).toInt() }
                             val exitSlide = slideOutHorizontally(
-                                animationSpec = tween(170, easing = FastOutSlowInEasing)
-                            ) { w -> if (forward) -(w * 0.16f).toInt() else (w * 0.16f).toInt() }
-                            (enterSlide + scaleIn(
-                                initialScale = 0.975f,
-                                animationSpec = tween(240, easing = VakitMotionEase)
-                            ) + fadeIn(tween(200))) togetherWith (exitSlide + fadeOut(tween(130)))
+                                animationSpec = tween(115, easing = FastOutSlowInEasing)
+                            ) { w -> if (forward) -(w * 0.14f).toInt() else (w * 0.14f).toInt() }
+                            (enterSlide + fadeIn(tween(140))) togetherWith (exitSlide + fadeOut(tween(95)))
                         }
                     },
                     modifier = Modifier
@@ -579,20 +469,12 @@ fun CityPickerSheet(
                                     itemsIndexed(
                                         items = searchResults,
                                         key = { index, place -> "sheet_place_${index}_${place.id}" }
-                                    ) { index, place ->
-                                        val visual = locationCategoryVisual(badgeLabel = place.badgeLabel, isDark = isDarkSurface)
+                                    ) { _, place ->
                                         AnimatedSheetLocationRow(
-                                            index = index,
-                                            badgeText = null,
-                                            iconRes = if (place.localityName != null) {
-                                                R.drawable.ic_vakit_village
-                                            } else {
-                                                R.drawable.ic_vakit_pin
-                                            },
-                                            categoryVisual = visual,
+                                            leadingBadge = null,
                                             title = place.title,
                                             caption = place.subtitle,
-                                            trailingTag = place.badgeLabel,
+                                            isPrimaryHighlight = false,
                                             isSelected = false,
                                             showChevron = place.isProvinceDrilldown || place.isDistrictDrilldown,
                                             onClick = { onConfirmPlaceResult(place) },
@@ -604,35 +486,24 @@ fun CityPickerSheet(
                             }
 
                             2 -> {
-                                val centerItems = pickerLocalities.filter { it.kind == LocalityKind.CENTER }
-                                val neighborhoods = pickerLocalities.filter { it.kind == LocalityKind.NEIGHBORHOOD }
-                                val towns = pickerLocalities.filter { it.kind == LocalityKind.TOWN }
-                                val villages = pickerLocalities.filter { it.kind == LocalityKind.VILLAGE }
-
-                                if (selectedLocalityFilter == null) {
-                                    itemsIndexed(
-                                        items = centerItems,
-                                        key = { index, loc -> "sheet_center_${index}_${loc.id}" }
-                                    ) { index, loc ->
-                                        val isCurrentLoc = selectedCity.locality == null &&
-                                            selectedCity.diyanetIlceId != null &&
-                                            selectedCity.diyanetIlceId == pickerDistrict?.ilceId
-                                        val vis = locationCategoryVisual(kind = LocalityKind.CENTER, isDark = isDarkSurface)
-                                        AnimatedSheetLocationRow(
-                                            index = index,
-                                            badgeText = null,
-                                            iconRes = R.drawable.ic_vakit_pin,
-                                            categoryVisual = vis,
-                                            title = loc.name,
-                                            caption = "İlçe merkezi için doğrudan seç",
-                                            trailingTag = "Merkez",
-                                            isSelected = isCurrentLoc,
-                                            showChevron = false,
-                                            onClick = { onConfirmLocality(loc) },
-                                            testTag = "sheet_district_center_${pickerDistrict?.name}",
-                                            modifier = Modifier.animateItem()
-                                        )
-                                    }
+                                itemsIndexed(
+                                    items = centerLocalities,
+                                    key = { index, loc -> "sheet_center_${index}_${loc.id}" }
+                                ) { _, loc ->
+                                    val isCurrentLoc = selectedCity.locality == null &&
+                                        selectedCity.diyanetIlceId != null &&
+                                        selectedCity.diyanetIlceId == pickerDistrict?.ilceId
+                                    AnimatedSheetLocationRow(
+                                        leadingBadge = null,
+                                        title = loc.name,
+                                        caption = "İlçe merkezi",
+                                        isPrimaryHighlight = true,
+                                        isSelected = isCurrentLoc,
+                                        showChevron = false,
+                                        onClick = { onConfirmLocality(loc) },
+                                        testTag = "sheet_district_center_${pickerDistrict?.name}",
+                                        modifier = Modifier.animateItem()
+                                    )
                                 }
 
                                 if (isLoadingLocalities && pickerLocalities.size <= 1) {
@@ -651,7 +522,7 @@ fun CityPickerSheet(
                                             )
                                             Spacer(modifier = Modifier.width(8.dp))
                                             Text(
-                                                text = "Mahalle ve köyler yükleniyor...",
+                                                text = "Yükleniyor...",
                                                 style = MaterialTheme.typography.labelMedium,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
@@ -659,91 +530,22 @@ fun CityPickerSheet(
                                     }
                                 }
 
-                                if (neighborhoods.isNotEmpty() &&
-                                    (selectedLocalityFilter == null || selectedLocalityFilter == LocalityKind.NEIGHBORHOOD)
-                                ) {
-                                    val vis = locationCategoryVisual(kind = LocalityKind.NEIGHBORHOOD, isDark = isDarkSurface)
-                                    item(key = "sheet_hdr_neighborhoods") {
-                                        SheetLocalitySectionHeader("MAHALLELER", neighborhoods.size, vis.accent)
-                                    }
-                                    itemsIndexed(
-                                        items = neighborhoods,
-                                        key = { index, loc -> "sheet_mh_${index}_${loc.id}" }
-                                    ) { index, loc ->
-                                        val isCurrentLoc = selectedCity.locality.equals(loc.name, ignoreCase = true)
-                                        AnimatedSheetLocationRow(
-                                            index = index + 1,
-                                            badgeText = vis.shortCode,
-                                            iconRes = null,
-                                            categoryVisual = vis,
-                                            title = loc.name,
-                                            caption = null,
-                                            trailingTag = vis.label,
-                                            isSelected = isCurrentLoc,
-                                            showChevron = false,
-                                            onClick = { onConfirmLocality(loc) },
-                                            testTag = "sheet_locality_${loc.id}",
-                                            modifier = Modifier.animateItem()
-                                        )
-                                    }
-                                }
-
-                                if (towns.isNotEmpty() &&
-                                    (selectedLocalityFilter == null || selectedLocalityFilter == LocalityKind.TOWN)
-                                ) {
-                                    val vis = locationCategoryVisual(kind = LocalityKind.TOWN, isDark = isDarkSurface)
-                                    item(key = "sheet_hdr_towns") {
-                                        SheetLocalitySectionHeader("BELDELER", towns.size, vis.accent)
-                                    }
-                                    itemsIndexed(
-                                        items = towns,
-                                        key = { index, loc -> "sheet_bl_${index}_${loc.id}" }
-                                    ) { index, loc ->
-                                        val isCurrentLoc = selectedCity.locality.equals(loc.name, ignoreCase = true)
-                                        AnimatedSheetLocationRow(
-                                            index = index + 1,
-                                            badgeText = vis.shortCode,
-                                            iconRes = null,
-                                            categoryVisual = vis,
-                                            title = loc.name,
-                                            caption = null,
-                                            trailingTag = vis.label,
-                                            isSelected = isCurrentLoc,
-                                            showChevron = false,
-                                            onClick = { onConfirmLocality(loc) },
-                                            testTag = "sheet_locality_${loc.id}",
-                                            modifier = Modifier.animateItem()
-                                        )
-                                    }
-                                }
-
-                                if (villages.isNotEmpty() &&
-                                    (selectedLocalityFilter == null || selectedLocalityFilter == LocalityKind.VILLAGE)
-                                ) {
-                                    val vis = locationCategoryVisual(kind = LocalityKind.VILLAGE, isDark = isDarkSurface)
-                                    item(key = "sheet_hdr_villages") {
-                                        SheetLocalitySectionHeader("KÖYLER", villages.size, vis.accent)
-                                    }
-                                    itemsIndexed(
-                                        items = villages,
-                                        key = { index, loc -> "sheet_ky_${index}_${loc.id}" }
-                                    ) { index, loc ->
-                                        val isCurrentLoc = selectedCity.locality.equals(loc.name, ignoreCase = true)
-                                        AnimatedSheetLocationRow(
-                                            index = index + 1,
-                                            badgeText = vis.shortCode,
-                                            iconRes = null,
-                                            categoryVisual = vis,
-                                            title = loc.name,
-                                            caption = null,
-                                            trailingTag = vis.label,
-                                            isSelected = isCurrentLoc,
-                                            showChevron = false,
-                                            onClick = { onConfirmLocality(loc) },
-                                            testTag = "sheet_locality_${loc.id}",
-                                            modifier = Modifier.animateItem()
-                                        )
-                                    }
+                                itemsIndexed(
+                                    items = otherLocalities,
+                                    key = { index, loc -> "sheet_loc_${index}_${loc.id}" }
+                                ) { _, loc ->
+                                    val isCurrentLoc = selectedCity.locality.equals(loc.name, ignoreCase = true)
+                                    AnimatedSheetLocationRow(
+                                        leadingBadge = null,
+                                        title = loc.name,
+                                        caption = loc.kind.badgeLabel,
+                                        isPrimaryHighlight = false,
+                                        isSelected = isCurrentLoc,
+                                        showChevron = false,
+                                        onClick = { onConfirmLocality(loc) },
+                                        testTag = "sheet_locality_${loc.id}",
+                                        modifier = Modifier.animateItem()
+                                    )
                                 }
                             }
 
@@ -767,24 +569,16 @@ fun CityPickerSheet(
                                     itemsIndexed(
                                         items = pickerDistricts,
                                         key = { index, d -> "sheet_dist_${index}_${d.province.plateCode}_${d.name}" }
-                                    ) { index, district ->
+                                    ) { _, district ->
                                         val isMerkez = district.name.equals("Merkez", ignoreCase = true)
-                                        val visual = if (isMerkez) {
-                                            locationCategoryVisual(kind = LocalityKind.CENTER, isDark = isDarkSurface)
-                                        } else {
-                                            locationCategoryVisual(badgeLabel = "İlçe", isDark = isDarkSurface)
-                                        }
                                         val isCurrent = !district.ilceId.isNullOrBlank() &&
                                             district.ilceId == selectedCity.diyanetIlceId &&
                                             selectedCity.district.equals(district.name, ignoreCase = true)
                                         AnimatedSheetLocationRow(
-                                            index = index,
-                                            badgeText = null,
-                                            iconRes = if (isMerkez) R.drawable.ic_vakit_pin else R.drawable.ic_vakit_district,
-                                            categoryVisual = visual,
+                                            leadingBadge = null,
                                             title = district.name,
                                             caption = if (isMerkez) "${district.province.province} il merkezi" else null,
-                                            trailingTag = if (isMerkez) "Merkez" else null,
+                                            isPrimaryHighlight = isMerkez,
                                             isSelected = isCurrent,
                                             showChevron = true,
                                             onClick = { onSelectDistrict(district) },
@@ -799,16 +593,13 @@ fun CityPickerSheet(
                                 itemsIndexed(
                                     items = TurkeyCitiesData.provinces81,
                                     key = { index, province -> "sheet_prov_${index}_${province.id}" }
-                                ) { index, province ->
+                                ) { _, province ->
                                     val isCurrent = province.plateCode == selectedCity.plateCode
                                     AnimatedSheetLocationRow(
-                                        index = index,
-                                        badgeText = String.format(java.util.Locale.US, "%02d", province.plateCode),
-                                        iconRes = null,
-                                        categoryVisual = null,
+                                        leadingBadge = String.format(java.util.Locale.US, "%02d", province.plateCode),
                                         title = province.province,
                                         caption = null,
-                                        trailingTag = null,
+                                        isPrimaryHighlight = false,
                                         isSelected = isCurrent,
                                         showChevron = true,
                                         onClick = { onSelectProvince(province) },
@@ -827,104 +618,11 @@ fun CityPickerSheet(
 }
 
 @Composable
-private fun SheetLocalitySectionHeader(
-    title: String,
-    count: Int,
-    accentColor: Color
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 8.dp, bottom = 2.dp, start = 4.dp, end = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(8.dp)
-                .background(accentColor, CircleShape)
-        )
-        Text(
-            text = title,
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.8.sp
-            ),
-            color = accentColor
-        )
-        Text(
-            text = "· $count",
-            style = TabularTimeStyle.copy(
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.Medium
-            ),
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-    }
-}
-
-@Composable
-private fun SheetLocalityFilterChip(
-    label: String,
-    dotColor: Color?,
-    selected: Boolean,
-    onClick: () -> Unit,
-    testTag: String
-) {
-    val activeAccent = dotColor ?: vakitSuccessGreen()
-    val bgColor by animateColorAsState(
-        targetValue = if (selected) activeAccent.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceContainer,
-        animationSpec = tween(170),
-        label = "sheet_chip_bg_$testTag"
-    )
-    val borderColor by animateColorAsState(
-        targetValue = if (selected) activeAccent.copy(alpha = 0.7f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
-        animationSpec = tween(170),
-        label = "sheet_chip_border_$testTag"
-    )
-
-    Surface(
-        shape = CircleShape,
-        color = bgColor,
-        border = BorderStroke(1.dp, borderColor),
-        modifier = Modifier
-            .heightIn(min = 48.dp)
-            .clip(CircleShape)
-            .clickable(onClick = onClick)
-            .testTag(testTag)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            if (dotColor != null) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .background(dotColor, CircleShape)
-                )
-            }
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                ),
-                color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
-}
-
-@Composable
 private fun AnimatedSheetLocationRow(
-    index: Int,
-    badgeText: String?,
-    @DrawableRes iconRes: Int?,
-    categoryVisual: LocationCategoryVisual?,
+    leadingBadge: String?,
     title: String,
     caption: String?,
-    trailingTag: String?,
+    isPrimaryHighlight: Boolean,
     isSelected: Boolean,
     showChevron: Boolean,
     onClick: () -> Unit,
@@ -948,51 +646,25 @@ private fun AnimatedSheetLocationRow(
         label = "sheet_row_press"
     )
 
-    val shouldStagger = animLevel.allowsRichMotion && index < 7
-    val enterAlpha = remember { Animatable(if (shouldStagger) 0f else 1f) }
-    val enterOffsetY = remember { Animatable(if (shouldStagger) 12f else 0f) }
-
-    LaunchedEffect(shouldStagger) {
-        if (!shouldStagger) {
-            enterAlpha.snapTo(1f)
-            enterOffsetY.snapTo(0f)
-            return@LaunchedEffect
-        }
-        delay(index * 10L)
-        coroutineScope {
-            launch { enterAlpha.animateTo(1f, tween(150, easing = FastOutSlowInEasing)) }
-            launch { enterOffsetY.animateTo(0f, tween(180, easing = VakitMotionEase)) }
-        }
-    }
-
-    val leadingBoxBg = when {
-        isSelected -> green.copy(alpha = 0.18f)
-        categoryVisual != null -> categoryVisual.softContainer
-        else -> MaterialTheme.colorScheme.surfaceContainerHigh
-    }
-    val leadingTint = when {
-        isSelected -> green
-        categoryVisual != null -> categoryVisual.accent
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
-
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = if (isSelected) green.copy(alpha = 0.11f) else MaterialTheme.colorScheme.surfaceContainer,
+        color = when {
+            isSelected -> green.copy(alpha = 0.12f)
+            isPrimaryHighlight -> green.copy(alpha = 0.08f)
+            else -> MaterialTheme.colorScheme.surfaceContainer
+        },
         border = BorderStroke(
             width = if (isSelected) 1.2.dp else 0.9.dp,
             color = when {
                 isSelected -> green.copy(alpha = 0.65f)
-                categoryVisual != null -> categoryVisual.accent.copy(alpha = 0.24f)
+                isPrimaryHighlight -> green.copy(alpha = 0.34f)
                 else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
             }
         ),
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 58.dp)
+            .heightIn(min = 56.dp)
             .graphicsLayer {
-                alpha = enterAlpha.value
-                translationY = enterOffsetY.value
                 scaleX = pressScale
                 scaleY = pressScale
             }
@@ -1007,66 +679,49 @@ private fun AnimatedSheetLocationRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 10.dp, end = 14.dp, top = 11.dp, bottom = 11.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (categoryVisual != null) {
+            if (leadingBadge != null) {
                 Box(
                     modifier = Modifier
-                        .width(4.dp)
-                        .height(30.dp)
-                        .clip(CircleShape)
-                        .background(if (isSelected) green else categoryVisual.accent)
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-            } else {
-                Spacer(modifier = Modifier.width(4.dp))
-            }
-
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .background(leadingBoxBg, RoundedCornerShape(10.dp)),
-                contentAlignment = Alignment.Center
-            ) {
-                if (badgeText != null) {
-                    Text(
-                        text = badgeText,
-                        style = TabularTimeStyle.copy(
-                            fontSize = if (badgeText.length > 2) 11.sp else 12.5.sp,
-                            fontWeight = FontWeight.Bold
+                        .size(34.dp)
+                        .background(
+                            if (isSelected) green.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            RoundedCornerShape(10.dp)
                         ),
-                        color = leadingTint,
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = leadingBadge,
+                        style = TabularTimeStyle.copy(
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = if (isSelected) green else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1
                     )
-                } else if (iconRes != null) {
-                    Icon(
-                        painter = painterResource(iconRes),
-                        contentDescription = null,
-                        tint = leadingTint,
-                        modifier = Modifier.size(18.dp)
-                    )
                 }
+                Spacer(modifier = Modifier.width(12.dp))
             }
-
-            Spacer(modifier = Modifier.width(12.dp))
 
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleSmall.copy(
                         fontSize = 15.5.sp,
-                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
+                        fontWeight = if (isSelected || isPrimaryHighlight) FontWeight.SemiBold else FontWeight.Medium
                     ),
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 if (!caption.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = caption,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (isPrimaryHighlight) green else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -1076,23 +731,10 @@ private fun AnimatedSheetLocationRow(
             if (isSelected) {
                 Spacer(modifier = Modifier.width(8.dp))
                 VakitGreenCheckCircle(visible = true, size = 20.dp)
-            } else if (!trailingTag.isNullOrBlank()) {
-                Spacer(modifier = Modifier.width(8.dp))
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = categoryVisual?.softContainer ?: MaterialTheme.colorScheme.surfaceContainerHigh
-                ) {
-                    Text(
-                        text = trailingTag,
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = categoryVisual?.accent ?: MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
             }
 
             if (showChevron) {
-                Spacer(modifier = Modifier.width(6.dp))
+                Spacer(modifier = Modifier.width(8.dp))
                 Icon(
                     painter = painterResource(R.drawable.ic_vakit_chevron_right),
                     contentDescription = null,

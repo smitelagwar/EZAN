@@ -1,6 +1,9 @@
 package com.example
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -45,6 +48,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -93,8 +97,15 @@ import com.example.ui.screens.OnboardingWizardScreen
 import com.example.ui.screens.QiblaScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.VakitlerScreen
+import com.example.alarm.LiveCountdownNotificationHelper
+import com.example.shortcuts.AppShortcutManager
 import com.example.ui.theme.VakitTheme
+import com.example.ui.util.AppBrightnessController
+import com.example.ui.util.LocalAppBrightnessOverride
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 private enum class VakitDestination(
     val route: String,
@@ -108,14 +119,50 @@ private enum class VakitDestination(
 }
 
 class MainActivity : ComponentActivity() {
+    private val _shortcutActionFlow = MutableStateFlow<String?>(null)
+    private val shortcutActionFlow: StateFlow<String?> = _shortcutActionFlow.asStateFlow()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AppBrightnessController.applyCachedToWindow(this, window, force = true)
         enableEdgeToEdge()
+        if (savedInstanceState == null) {
+            dispatchShortcutIntent(intent)
+        }
         setContent {
             val viewModel: VakitViewModel = viewModel(
                 factory = VakitViewModel.Factory(application)
             )
-            VakitAppRoot(viewModel = viewModel)
+            VakitAppRoot(
+                viewModel = viewModel,
+                shortcutActionFlow = shortcutActionFlow,
+                onConsumeShortcutAction = { _shortcutActionFlow.value = null }
+            )
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        AppBrightnessController.applyCachedToWindow(this, window, force = true)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            AppBrightnessController.applyCachedToWindow(this, window, force = true)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        dispatchShortcutIntent(intent)
+    }
+
+    private fun dispatchShortcutIntent(intent: Intent?) {
+        val action = intent?.action ?: return
+        if (AppShortcutManager.isSupportedShortcutAction(action)) {
+            _shortcutActionFlow.value = action
         }
     }
 
@@ -130,14 +177,20 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun VakitAppRoot(viewModel: VakitViewModel) {
+private fun VakitAppRoot(
+    viewModel: VakitViewModel,
+    shortcutActionFlow: StateFlow<String?>,
+    onConsumeShortcutAction: () -> Unit
+) {
     val context = LocalContext.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val pendingShortcutAction by shortcutActionFlow.collectAsStateWithLifecycle()
     val activePlayback by EzanAudioFocusPlayer.activePlayback.collectAsStateWithLifecycle()
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
 
     var showCityPicker by remember { mutableStateOf(false) }
+    var showMuteDurationSheet by remember { mutableStateOf(false) }
     var editingPrayerType by remember { mutableStateOf<PrayerType?>(null) }
     var editingPrayerTab by remember { mutableStateOf(PrayerAlertSheetTab.ON_TIME) }
     // Mode C — Cold Launch fast #26 splash (runs once on returning cold launch, never repeats on task-switch)
@@ -150,9 +203,90 @@ private fun VakitAppRoot(viewModel: VakitViewModel) {
     var suppressNextResumeSplash by remember { mutableStateOf(false) }
 
     val darkTheme = state.preferences.themeMode.resolveDarkTheme(isSystemInDarkTheme())
+    var livePreviewBrightnessPercent by remember { mutableStateOf<Int?>(null) }
+
+    val effectiveWindowBrightness = remember(
+        state.isPreferencesLoaded,
+        state.preferences.appBrightnessEnabled,
+        state.preferences.appBrightnessPercent,
+        livePreviewBrightnessPercent
+    ) {
+        if (!state.isPreferencesLoaded) {
+            val mirror = AppBrightnessController.readMirror(context)
+            AppBrightnessController.resolveWindowBrightness(mirror.enabled, mirror.percent)
+        } else {
+            val preview = livePreviewBrightnessPercent
+            if (preview != null && state.preferences.appBrightnessEnabled) {
+                AppBrightnessController.resolveWindowBrightness(enabled = true, percent = preview)
+            } else {
+                AppBrightnessController.resolveWindowBrightness(
+                    enabled = state.preferences.appBrightnessEnabled,
+                    percent = state.preferences.appBrightnessPercent
+                )
+            }
+        }
+    }
+
+    LaunchedEffect(
+        state.isPreferencesLoaded,
+        state.preferences.appBrightnessEnabled,
+        state.preferences.appBrightnessPercent
+    ) {
+        if (state.isPreferencesLoaded) {
+            if (!state.preferences.appBrightnessEnabled) {
+                livePreviewBrightnessPercent = null
+            }
+            AppBrightnessController.writeMirror(
+                context = context,
+                enabled = state.preferences.appBrightnessEnabled,
+                percent = state.preferences.appBrightnessPercent
+            )
+        }
+    }
+
+    LaunchedEffect(effectiveWindowBrightness) {
+        AppBrightnessController.applyRawToWindow(
+            window = context.findHostActivity()?.window,
+            targetBrightness = effectiveWindowBrightness,
+            force = true
+        )
+    }
+
+    var pendingLocationAction by remember { mutableStateOf<String?>(null) }
+    var pendingShortcutDestination by remember { mutableStateOf<VakitDestination?>(null) }
+
+    LaunchedEffect(pendingShortcutAction, state.isPreferencesLoaded) {
+        val action = pendingShortcutAction ?: return@LaunchedEffect
+        if (!state.isPreferencesLoaded) return@LaunchedEffect
+        showReturningFastSplash = false
+        onConsumeShortcutAction()
+        when (action) {
+            AppShortcutManager.ACTION_SHORTCUT_TOGGLE_MUTE_TODAY -> {
+                viewModel.toggleMuteToday()
+                AppShortcutManager.reportShortcutUsed(context, AppShortcutManager.SHORTCUT_ID_MUTE_TODAY)
+                if (state.preferences.hasCompletedSetup) {
+                    pendingShortcutDestination = VakitDestination.VAKITLER
+                }
+            }
+            AppShortcutManager.ACTION_SHORTCUT_UNMUTE_TODAY -> {
+                viewModel.unmuteAllTemporary()
+                AppShortcutManager.reportShortcutUsed(context, AppShortcutManager.SHORTCUT_ID_UNMUTE_TODAY)
+                if (state.preferences.hasCompletedSetup) {
+                    pendingShortcutDestination = VakitDestination.VAKITLER
+                }
+            }
+            AppShortcutManager.ACTION_SHORTCUT_OPEN_QIBLA -> {
+                AppShortcutManager.reportShortcutUsed(context, AppShortcutManager.SHORTCUT_ID_QIBLA)
+                if (state.preferences.hasCompletedSetup) {
+                    pendingShortcutDestination = VakitDestination.QIBLA
+                }
+            }
+        }
+    }
 
     LifecycleEventEffect(Lifecycle.Event.ON_START) {
         viewModel.setAppInForeground(true)
+        viewModel.checkTravelLocationOnForeground()
         suppressNextResumeSplash = false
     }
 
@@ -183,14 +317,20 @@ private fun VakitAppRoot(viewModel: VakitViewModel) {
     ) { grants ->
         val granted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
             grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        val action = pendingLocationAction
+        pendingLocationAction = null
         if (granted) {
-            viewModel.detectLocationAndOpenDistricts()
+            when (action) {
+                "quick_refresh" -> viewModel.quickRefreshLocationFromGps(isAutomaticTravelCheck = false)
+                "enable_travel" -> viewModel.setTravelAutoLocationEnabled(true)
+                else -> viewModel.detectLocationAndOpenDistricts()
+            }
         } else {
             viewModel.reportLocationPermissionDenied()
         }
     }
 
-    fun requestCurrentLocation() {
+    fun hasLocationPermission(): Boolean {
         val hasFine = androidx.core.content.ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.ACCESS_FINE_LOCATION
@@ -199,16 +339,41 @@ private fun VakitAppRoot(viewModel: VakitViewModel) {
             context,
             Manifest.permission.ACCESS_COARSE_LOCATION
         ) == android.content.pm.PackageManager.PERMISSION_GRANTED
-        if (hasFine || hasCoarse) {
+        return hasFine || hasCoarse
+    }
+
+    fun launchLocationPermission(action: String) {
+        pendingLocationAction = action
+        suppressNextResumeSplash = true
+        locationPermissionLauncher.launch(
+            arrayOf(
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION
+            )
+        )
+    }
+
+    fun requestCurrentLocation() {
+        if (hasLocationPermission()) {
             viewModel.detectLocationAndOpenDistricts()
         } else {
-            suppressNextResumeSplash = true
-            locationPermissionLauncher.launch(
-                arrayOf(
-                    Manifest.permission.ACCESS_FINE_LOCATION,
-                    Manifest.permission.ACCESS_COARSE_LOCATION
-                )
-            )
+            launchLocationPermission("picker")
+        }
+    }
+
+    fun requestQuickLocationRefresh() {
+        if (hasLocationPermission()) {
+            viewModel.quickRefreshLocationFromGps(isAutomaticTravelCheck = false)
+        } else {
+            launchLocationPermission("quick_refresh")
+        }
+    }
+
+    fun requestToggleTravelAutoLocation(enabled: Boolean) {
+        if (enabled && !hasLocationPermission()) {
+            launchLocationPermission("enable_travel")
+        } else {
+            viewModel.setTravelAutoLocationEnabled(enabled)
         }
     }
 
@@ -240,6 +405,7 @@ private fun VakitAppRoot(viewModel: VakitViewModel) {
         runCatching { context.startActivity(intent) }
     }
 
+    CompositionLocalProvider(LocalAppBrightnessOverride provides effectiveWindowBrightness) {
     VakitTheme(
         darkTheme = darkTheme,
         elderlyReadingMode = state.preferences.elderlyReadingMode,
@@ -283,6 +449,7 @@ private fun VakitAppRoot(viewModel: VakitViewModel) {
                     onBackToProvinces = { viewModel.clearSelectedProvinceInPicker() },
                     onBackToDistricts = { viewModel.clearSelectedDistrictInPicker() },
                     onResetSelectedLocation = { viewModel.resetOnboardingLocationConfirmed() },
+                    onStepBackFromConfirmedLocation = { viewModel.stepBackFromOnboardingLocationConfirmed() },
                     onRequestGpsHelp = { requestCurrentLocation() },
                     onToggleBuiltInPreview = { viewModel.toggleBuiltInPreview(it) },
                     onApplyBuiltInToAll = { id, title -> viewModel.applyBuiltInSoundToAll(id, title) },
@@ -361,6 +528,12 @@ private fun VakitAppRoot(viewModel: VakitViewModel) {
                 launchSingleTop = true
                 restoreState = true
             }
+        }
+
+        LaunchedEffect(pendingShortcutDestination) {
+            val target = pendingShortcutDestination ?: return@LaunchedEffect
+            pendingShortcutDestination = null
+            navigateTo(target)
         }
 
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -525,6 +698,8 @@ private fun VakitAppRoot(viewModel: VakitViewModel) {
                                         editingPrayerType = it
                                     },
                                     onToggleMuteToday = { viewModel.toggleMuteToday() },
+                                    onOpenMuteMenu = { showMuteDurationSheet = true },
+                                    onSelectHomeDayOffset = { viewModel.setHomeDayOffset(it) },
                                     onToggleFastingQuickView = { viewModel.toggleFastingQuickView() },
                                     staggerRevealNonce = homeStaggerRevealNonce
                                 )
@@ -539,7 +714,13 @@ private fun VakitAppRoot(viewModel: VakitViewModel) {
                             composable(VakitDestination.QIBLA.route) {
                                 QiblaScreen(
                                     city = state.selectedCity,
-                                    compassFlow = viewModel.observeCompass()
+                                    compassFlow = viewModel.observeCompass(),
+                                    isDetectingLocation = state.isDetectingLocation,
+                                    onOpenCityPicker = {
+                                        viewModel.clearSelectedProvinceInPicker()
+                                        showCityPicker = true
+                                    },
+                                    onQuickRefreshLocation = { requestQuickLocationRefresh() }
                                 )
                             }
                             composable(VakitDestination.SETTINGS.route) {
@@ -549,6 +730,8 @@ private fun VakitAppRoot(viewModel: VakitViewModel) {
                                         viewModel.clearSelectedProvinceInPicker()
                                         showCityPicker = true
                                     },
+                                    onQuickRefreshLocation = { requestQuickLocationRefresh() },
+                                    onToggleTravelAutoLocation = { requestToggleTravelAutoLocation(it) },
                                     onSync30Days = { viewModel.syncDiyanet30Days(userInitiated = true) },
                                     onSyncAnnualCache = { viewModel.syncAnnualDiyanetCache() },
                                     onCancelAnnualCache = { viewModel.cancelAnnualDiyanetSync() },
@@ -556,6 +739,15 @@ private fun VakitAppRoot(viewModel: VakitViewModel) {
                                     onToggleBackgroundAutoRefresh = { viewModel.setBackgroundAutoRefreshEnabled(it) },
                                     onPinHomeWidget = { viewModel.requestPinHomeWidget() },
                                     onToggleElderlyReadingMode = { viewModel.setElderlyReadingMode(it) },
+                                    onToggleAppBrightness = {
+                                        livePreviewBrightnessPercent = null
+                                        viewModel.setAppBrightnessEnabled(it)
+                                    },
+                                    onChangeAppBrightnessPercent = {
+                                        livePreviewBrightnessPercent = null
+                                        viewModel.setAppBrightnessPercent(it)
+                                    },
+                                    onPreviewAppBrightnessPercent = { livePreviewBrightnessPercent = it },
                                     onChangeEzanVolumePercent = { viewModel.setEzanVolumePercent(it) },
                                     onPreviewCurrentEzanVolume = { viewModel.previewCurrentEzanVolume() },
                                     onToggleFadeInEzan = { viewModel.setFadeInEzanEnabled(it) },
@@ -648,6 +840,17 @@ private fun VakitAppRoot(viewModel: VakitViewModel) {
                                             viewModel.setLiveCountdownNotificationEnabled(enabled)
                                         }
                                     },
+                                    onSelectLiveNotificationStyle = { viewModel.setLiveNotificationStyle(it) },
+                                    onToggleLiveNotificationPromoted = { viewModel.setLiveNotificationPromotedEnabled(it) },
+                                    onToggleLiveNotificationShowCity = { viewModel.setLiveNotificationShowCity(it) },
+                                    onToggleLiveNotificationShowNextTime = { viewModel.setLiveNotificationShowNextTime(it) },
+                                    onToggleLiveNotificationShowQuickActions = { viewModel.setLiveNotificationShowQuickActions(it) },
+                                    onToggleLiveNotificationShowOnLockScreen = { viewModel.setLiveNotificationShowOnLockScreen(it) },
+                                    onOpenLiveUpdateSettings = {
+                                        suppressNextResumeSplash = true
+                                        LiveCountdownNotificationHelper.openLiveUpdateSettings(context)
+                                    },
+                                    onPinMuteShortcut = { viewModel.requestPinMuteShortcut() },
                                     onToggleMuteToday = { viewModel.toggleMuteToday() },
                                     onSelectFastingViewMode = { viewModel.setFastingViewMode(it) },
                                     onToggleSahurAlarm = { enabled ->
@@ -718,12 +921,36 @@ private fun VakitAppRoot(viewModel: VakitViewModel) {
                 )
             }
 
+            if (showMuteDurationSheet) {
+                com.example.ui.components.MuteDurationSheet(
+                    nextPrayer = state.countdown.nextPrayer,
+                    nextPrayerTime = state.countdown.nextPrayerTime,
+                    activeMuteBadge = state.activeMuteBadgeLabel,
+                    hasAnyTemporaryMute = state.hasAnyTemporaryMute,
+                    isMutedToday = state.isMutedToday,
+                    isTimedMuteActive = state.preferences.isTimedMuteActive(),
+                    isNextPrayerSkipped = state.preferences.isPrayerSkippedToday(
+                        state.countdown.nextPrayer,
+                        state.todayIso
+                    ),
+                    onMuteNextPrayer = { viewModel.muteNextPrayerOnly() },
+                    onMuteTwoHours = { viewModel.muteForHours(2) },
+                    onMuteToday = {
+                        if (!state.isMutedToday) {
+                            viewModel.toggleMuteToday()
+                        }
+                    },
+                    onUnmuteAll = { viewModel.unmuteAllTemporary() },
+                    onDismiss = { showMuteDurationSheet = false }
+                )
+            }
+
             val prayerToEdit = editingPrayerType
             if (prayerToEdit != null) {
                 val cfg = state.preferences.alertConfigs[prayerToEdit] ?: PrayerAlertConfig(prayerToEdit)
                 PrayerAlertSheet(
                     initialConfig = cfg,
-                    prayerTimeDisplay = state.todayTimes.timeFor(prayerToEdit),
+                    prayerTimeDisplay = state.displayedHomeTimes.timeFor(prayerToEdit),
                     playingSoundId = state.playingSoundId,
                     onToggleBuiltInPreview = { viewModel.toggleBuiltInPreview(it) },
                     onSave = { updated ->
@@ -735,7 +962,9 @@ private fun VakitAppRoot(viewModel: VakitViewModel) {
                         editingPrayerType = null
                     },
                     initialTab = editingPrayerTab,
-                    isFridayOgleSuppressed = state.preferences.shouldSuppressFridayOgleAlert
+                    isFridayOgleSuppressed = state.preferences.shouldSuppressFridayOgleAlert,
+                    isSkippedToday = state.preferences.isPrayerSkippedToday(prayerToEdit, state.todayIso),
+                    onToggleSkipToday = { viewModel.toggleSkipPrayerToday(prayerToEdit) }
                 )
             }
             ActivePlaybackSilenceOverlay(
@@ -779,4 +1008,11 @@ private fun VakitAppRoot(viewModel: VakitViewModel) {
             }
         }
     }
+    }
+}
+
+private tailrec fun Context.findHostActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findHostActivity()
+    else -> null
 }

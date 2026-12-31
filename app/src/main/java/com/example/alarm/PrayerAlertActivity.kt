@@ -27,6 +27,7 @@ import com.example.model.ThemeMode
 import com.example.model.UserPreferences
 import com.example.ui.components.GiantSilenceScreenContent
 import com.example.ui.theme.VakitTheme
+import com.example.ui.util.AppBrightnessController
 import kotlinx.coroutines.delay
 
 /**
@@ -46,6 +47,7 @@ class PrayerAlertActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         applyLockScreenWindowFlags()
+        AppBrightnessController.applyCachedToWindow(this, window, force = true)
         enableEdgeToEdge()
         val fallbackOnCreate = parseFallbackPlayback(intent)
         intentFallbackPlayback.value = fallbackOnCreate
@@ -137,6 +139,13 @@ class PrayerAlertActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         intentFallbackPlayback.value = parseFallbackPlayback(intent)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            AppBrightnessController.applyCachedToWindow(this, window, force = true)
+        }
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {

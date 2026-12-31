@@ -4,52 +4,134 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import com.example.VakitApplication
+import com.example.audio.EzanAudioFocusPlayer
 import com.example.data.TurkeyCitiesData
 import com.example.domain.DiyanetPrayerCalculator
+import com.example.shortcuts.AppShortcutManager
+import com.example.widget.VakitWidgetProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import java.util.Calendar
 
+/**
+ * Handles periodic live notification refreshes, 1-tap background "Bugünlük Sustur" / "Sesleri Aç"
+ * actions straight from the notification shade/lock screen, Unpin, and Android 16 dismissal respect.
+ */
 class LiveCountdownReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != LiveCountdownNotificationHelper.ACTION_REFRESH_LIVE_COUNTDOWN) return
+        val action = intent.action ?: return
+        val isSupported = action == LiveCountdownNotificationHelper.ACTION_REFRESH_LIVE_COUNTDOWN ||
+            action == LiveCountdownNotificationHelper.ACTION_TOGGLE_MUTE_FROM_NOTIFICATION ||
+            action == LiveCountdownNotificationHelper.ACTION_UNPIN_LIVE_NOTIFICATION ||
+            action == LiveCountdownNotificationHelper.ACTION_DISMISSED_LIVE_NOTIFICATION
+        if (!isSupported) return
+
         val pendingResult = goAsync()
         val app = context.applicationContext as? VakitApplication
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                if (app != null) {
-                    val container = app.container
-                    val prefs = container.preferencesRepository.getSnapshot()
-                    if (!prefs.liveCountdownNotificationEnabled) {
+                if (app == null) return@launch
+                val container = app.container
+
+                when (action) {
+                    LiveCountdownNotificationHelper.ACTION_UNPIN_LIVE_NOTIFICATION,
+                    LiveCountdownNotificationHelper.ACTION_DISMISSED_LIVE_NOTIFICATION -> {
+                        container.preferencesRepository.setLiveCountdownNotificationEnabled(false)
                         LiveCountdownNotificationHelper.cancel(context)
                         return@launch
                     }
-                    val city = prefs.resolveSelectedCity(TurkeyCitiesData.findById(prefs.selectedCityId))
-                    val now = DiyanetPrayerCalculator.nowInTurkey()
-                    val tomorrow = (now.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 1) }
-                    val todayTimes = container.prayerRepository.getDayImmediate(
-                        city = city,
-                        year = now.get(Calendar.YEAR),
-                        month1Based = now.get(Calendar.MONTH) + 1,
-                        dayOfMonth = now.get(Calendar.DAY_OF_MONTH),
-                        temkinOffsetMinutes = prefs.temkinOffsetMinutes
-                    )
-                    val tomorrowTimes = container.prayerRepository.getDayImmediate(
-                        city = city,
-                        year = tomorrow.get(Calendar.YEAR),
-                        month1Based = tomorrow.get(Calendar.MONTH) + 1,
-                        dayOfMonth = tomorrow.get(Calendar.DAY_OF_MONTH),
-                        temkinOffsetMinutes = prefs.temkinOffsetMinutes
-                    )
-                    LiveCountdownNotificationHelper.syncNotification(
-                        context = context,
-                        prefs = prefs,
-                        today = todayTimes,
-                        tomorrow = tomorrowTimes,
-                        now = now
-                    )
+
+                    LiveCountdownNotificationHelper.ACTION_TOGGLE_MUTE_FROM_NOTIFICATION -> {
+                        val prefsBefore = container.preferencesRepository.getSnapshot()
+                        val now = DiyanetPrayerCalculator.nowInTurkey()
+                        val todayIso = DiyanetPrayerCalculator.formatIsoDate(
+                            now.get(Calendar.YEAR),
+                            now.get(Calendar.MONTH) + 1,
+                            now.get(Calendar.DAY_OF_MONTH)
+                        )
+                        val turningMuteOn = !prefsBefore.isGloballyMuted(todayIso, now.timeInMillis)
+                        if (turningMuteOn) {
+                            EzanAudioFocusPlayer.stop()
+                            container.preferencesRepository.setMutedUntilDateIso(todayIso)
+                        } else {
+                            container.preferencesRepository.clearAllTemporaryMutes()
+                        }
+                        AppShortcutManager.syncDynamicShortcuts(context, isMutedToday = turningMuteOn)
+                        PrayerAlarmScheduler.invalidateScheduleCache()
+
+                        val updatedPrefs = container.preferencesRepository.getSnapshot()
+                        val city = updatedPrefs.resolveSelectedCity(
+                            TurkeyCitiesData.findById(updatedPrefs.selectedCityId)
+                        )
+                        val tomorrow = (now.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 1) }
+                        val todayTimes = container.prayerRepository.getDayImmediate(
+                            city = city,
+                            year = now.get(Calendar.YEAR),
+                            month1Based = now.get(Calendar.MONTH) + 1,
+                            dayOfMonth = now.get(Calendar.DAY_OF_MONTH),
+                            temkinOffsetMinutes = updatedPrefs.temkinOffsetMinutes
+                        )
+                        val tomorrowTimes = container.prayerRepository.getDayImmediate(
+                            city = city,
+                            year = tomorrow.get(Calendar.YEAR),
+                            month1Based = tomorrow.get(Calendar.MONTH) + 1,
+                            dayOfMonth = tomorrow.get(Calendar.DAY_OF_MONTH),
+                            temkinOffsetMinutes = updatedPrefs.temkinOffsetMinutes
+                        )
+                        PrayerAlarmScheduler.scheduleUpcomingAlarms(
+                            context = context,
+                            prefs = updatedPrefs,
+                            today = todayTimes,
+                            tomorrow = tomorrowTimes
+                        )
+                        LiveCountdownNotificationHelper.syncNotification(
+                            context = context,
+                            prefs = updatedPrefs,
+                            today = todayTimes,
+                            tomorrow = tomorrowTimes,
+                            now = now
+                        )
+                        VakitWidgetProvider.requestUpdateAll(context)
+                        return@launch
+                    }
+
+                    LiveCountdownNotificationHelper.ACTION_REFRESH_LIVE_COUNTDOWN -> {
+                        val prefs = container.preferencesRepository.getSnapshot()
+                        if (!prefs.liveCountdownNotificationEnabled) {
+                            LiveCountdownNotificationHelper.cancel(context)
+                            return@launch
+                        }
+                        val city = prefs.resolveSelectedCity(TurkeyCitiesData.findById(prefs.selectedCityId))
+                        val now = DiyanetPrayerCalculator.nowInTurkey()
+                        val tomorrow = (now.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 1) }
+                        val todayTimes = container.prayerRepository.getDayImmediate(
+                            city = city,
+                            year = now.get(Calendar.YEAR),
+                            month1Based = now.get(Calendar.MONTH) + 1,
+                            dayOfMonth = now.get(Calendar.DAY_OF_MONTH),
+                            temkinOffsetMinutes = prefs.temkinOffsetMinutes
+                        )
+                        val tomorrowTimes = container.prayerRepository.getDayImmediate(
+                            city = city,
+                            year = tomorrow.get(Calendar.YEAR),
+                            month1Based = tomorrow.get(Calendar.MONTH) + 1,
+                            dayOfMonth = tomorrow.get(Calendar.DAY_OF_MONTH),
+                            temkinOffsetMinutes = prefs.temkinOffsetMinutes
+                        )
+                        LiveCountdownNotificationHelper.syncNotification(
+                            context = context,
+                            prefs = prefs,
+                            today = todayTimes,
+                            tomorrow = tomorrowTimes,
+                            now = now
+                        )
+                        AppShortcutManager.syncDynamicShortcuts(
+                            context = context,
+                            isMutedToday = prefs.isGloballyMuted(todayTimes.dateIso, now.timeInMillis)
+                        )
+                    }
                 }
             } finally {
                 pendingResult.finish()

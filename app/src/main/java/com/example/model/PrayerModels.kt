@@ -89,6 +89,33 @@ enum class AnimationLevel(val key: String, val label: String) {
     }
 }
 
+enum class LiveNotificationStyle(
+    val key: String,
+    val label: String,
+    val description: String
+) {
+    PROGRESS(
+        key = "progress",
+        label = "Canlı İlerleme",
+        description = "Android 16 Canlı Güncelleme, durum çubuğu çipi ve ilerleme çubuğu"
+    ),
+    COMPACT(
+        key = "compact",
+        label = "Sade",
+        description = "Yalnızca vakit adı ve büyük geri sayım"
+    ),
+    DAILY_SCHEDULE(
+        key = "daily_schedule",
+        label = "Günlük Vakitler",
+        description = "Canlı geri sayım ve günün tüm 6 namaz vakti"
+    );
+
+    companion object {
+        fun fromKey(key: String?): LiveNotificationStyle =
+            entries.firstOrNull { it.key == key } ?: PROGRESS
+    }
+}
+
 enum class PrayerDataSource(val key: String, val shortLabel: String) {
     DIYANET_OFFICIAL("diyanet_official", "Diyanet Resmi"),
     ALADHAN_DIYANET("aladhan_diyanet", "Diyanet Önbellek"),
@@ -404,6 +431,8 @@ data class UserPreferences(
     val selectedIlceId: String? = "9541",
     val themeMode: ThemeMode = ThemeMode.DYNAMIC,
     val elderlyReadingMode: Boolean = false,
+    val appBrightnessEnabled: Boolean = false,
+    val appBrightnessPercent: Int = APP_BRIGHTNESS_DEFAULT,
     val ezanVolumePercent: Int = 85,
     val fadeInEzanEnabled: Boolean = false,
     val fadeInDurationSeconds: Int = 8,
@@ -415,6 +444,8 @@ data class UserPreferences(
     val silenceEzanOnVolumeKey: Boolean = true,
     val backgroundAutoRefreshEnabled: Boolean = true,
     val lastBackgroundSyncMillis: Long = 0L,
+    val travelAutoLocationEnabled: Boolean = false,
+    val lastTravelLocationCheckMillis: Long = 0L,
     val temkinOffsetMinutes: Int = 0,
     val autoSilentEnabled: Boolean = false,
     val autoSilentDurationMinutes: Int = 15,
@@ -428,7 +459,16 @@ data class UserPreferences(
     val fridayAutoSilentEnabled: Boolean = false,
     val fridayAutoSilentDurationMinutes: Int = 45,
     val liveCountdownNotificationEnabled: Boolean = false,
+    val liveNotificationStyle: LiveNotificationStyle = LiveNotificationStyle.PROGRESS,
+    val liveNotificationPromotedEnabled: Boolean = true,
+    val liveNotificationShowCity: Boolean = false,
+    val liveNotificationShowNextTime: Boolean = true,
+    val liveNotificationShowQuickActions: Boolean = true,
+    val liveNotificationShowOnLockScreen: Boolean = true,
     val mutedUntilDateIso: String? = null,
+    val mutedUntilEpochMillis: Long = 0L,
+    val skippedPrayersDateIso: String? = null,
+    val skippedPrayersToday: Set<PrayerType> = emptySet(),
     val fastingViewMode: FastingViewMode = FastingViewMode.AUTO,
     val sahurAlarmEnabled: Boolean = false,
     val sahurAlarmMinutesBeforeImsak: Int = 45,
@@ -448,6 +488,10 @@ data class UserPreferences(
         val FADE_IN_DURATION_OPTIONS: List<Int> = listOf(5, 8, 12, 15)
         const val EZAN_VOLUME_MIN: Int = 1
         const val EZAN_VOLUME_MAX: Int = 100
+        const val APP_BRIGHTNESS_MIN: Int = 25
+        const val APP_BRIGHTNESS_MAX: Int = 100
+        const val APP_BRIGHTNESS_DEFAULT: Int = 85
+        val APP_BRIGHTNESS_PRESETS: List<Int> = listOf(60, 80, 90, 100)
     }
 
     val shouldSuppressFridayOgleAlert: Boolean
@@ -474,6 +518,61 @@ data class UserPreferences(
 
     fun isMutedToday(todayIso: String): Boolean =
         !mutedUntilDateIso.isNullOrBlank() && mutedUntilDateIso == todayIso
+
+    fun isTimedMuteActive(nowMillis: Long = System.currentTimeMillis()): Boolean =
+        mutedUntilEpochMillis > nowMillis
+
+    fun isGloballyMuted(todayIso: String, nowMillis: Long = System.currentTimeMillis()): Boolean =
+        isMutedToday(todayIso) || isTimedMuteActive(nowMillis)
+
+    fun effectiveSkippedPrayers(todayIso: String): Set<PrayerType> =
+        if (!skippedPrayersDateIso.isNullOrBlank() && skippedPrayersDateIso == todayIso) {
+            skippedPrayersToday
+        } else {
+            emptySet()
+        }
+
+    fun isPrayerSkippedToday(type: PrayerType, todayIso: String): Boolean =
+        type in effectiveSkippedPrayers(todayIso)
+
+    fun hasAnyTemporaryMute(todayIso: String, nowMillis: Long = System.currentTimeMillis()): Boolean =
+        isGloballyMuted(todayIso, nowMillis) || effectiveSkippedPrayers(todayIso).isNotEmpty()
+
+    /**
+     * True when a prayer alarm firing at [triggerMillis] on [triggerDateIso] should be suppressed
+     * because of "Bugünlük Sustur", timed mute (e.g. 2 hours), or per-prayer skip-today.
+     */
+    fun isPrayerSuppressedAt(
+        type: PrayerType,
+        triggerDateIso: String,
+        triggerMillis: Long,
+        todayIso: String
+    ): Boolean {
+        if (triggerDateIso == todayIso && isMutedToday(todayIso)) return true
+        if (mutedUntilEpochMillis > 0L && triggerMillis <= mutedUntilEpochMillis) return true
+        if (triggerDateIso == todayIso && isPrayerSkippedToday(type, todayIso)) return true
+        return false
+    }
+
+    fun activeMuteShortBadge(todayIso: String, nowMillis: Long = System.currentTimeMillis()): String? {
+        if (isMutedToday(todayIso)) return "Bugün sessiz"
+        if (mutedUntilEpochMillis > nowMillis) {
+            val remMinutes = ((mutedUntilEpochMillis - nowMillis + 59_999L) / 60_000L).toInt().coerceAtLeast(1)
+            val hours = remMinutes / 60
+            val mins = remMinutes % 60
+            return when {
+                hours > 0 && mins > 0 -> "$hours sa $mins dk sessiz"
+                hours > 0 -> "$hours sa sessiz"
+                else -> "$mins dk sessiz"
+            }
+        }
+        val skipped = effectiveSkippedPrayers(todayIso)
+        return when {
+            skipped.size == 1 -> "${skipped.first().turkishName} atlandı"
+            skipped.size > 1 -> "${skipped.size} vakit atlandı"
+            else -> null
+        }
+    }
 
     fun isFastingViewActive(isRamadanToday: Boolean): Boolean = when (fastingViewMode) {
         FastingViewMode.AUTO -> isRamadanToday

@@ -236,6 +236,8 @@ class LocationAppearanceUiRobolectricTest {
         composeTestRule.waitForIdle()
         assertTrue(syncAnnualClicked)
         composeTestRule.onNodeWithTag("annual_sync_progress_label").assertTextContains("4 / 12 ay", substring = true)
+        composeTestRule.onNodeWithTag("settings_location_appearance_page")
+            .performScrollToNode(hasTestTag("cancel_annual_sync_button"))
         composeTestRule.onNodeWithTag("cancel_annual_sync_button").performClick()
         composeTestRule.waitForIdle()
         assertTrue(cancelAnnualClicked)

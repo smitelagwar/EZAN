@@ -2,15 +2,11 @@ package com.example.ui.screens
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -20,103 +16,149 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import com.example.ui.branding.logo_morph.PathMorphEngine
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.domain.DiyanetPrayerCalculator
 import com.example.model.AlertMode
+import com.example.model.DailyPrayerTimes
 import com.example.model.PrayerAlertConfig
 import com.example.model.PrayerType
 import com.example.ui.VakitUiState
+import com.example.ui.branding.logo_morph.PathMorphEngine
 import com.example.ui.components.HeroDensity
+import com.example.ui.components.VakitBrandColors
 import com.example.ui.components.VakitHeroCard
 import com.example.ui.components.prayerIconRes
 import com.example.ui.components.vakitSuccessGreen
 import com.example.ui.theme.LocalAnimationLevel
 import com.example.ui.theme.LocalElderlyReadingMode
+import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.TabularTimeStyle
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.util.Calendar
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun VakitlerScreen(
     state: VakitUiState,
     onOpenCityPicker: () -> Unit,
     onSyncNow: () -> Unit,
     onToggleMuteToday: () -> Unit,
+    onOpenMuteMenu: () -> Unit = onToggleMuteToday,
+    onSelectHomeDayOffset: (Int) -> Unit = {},
     onToggleFastingQuickView: () -> Unit,
     onCycleAlertMode: (PrayerType) -> Unit,
     onConfigurePrayer: (PrayerType) -> Unit,
     staggerRevealNonce: Int = 0,
     modifier: Modifier = Modifier
 ) {
-    val entries = state.todayTimes.orderedEntries()
-    val preReminderEnabled = state.preferences.preReminderEnabled
     val elderlyMode = LocalElderlyReadingMode.current
     val animLevel = LocalAnimationLevel.current
-    val isFridayToday = com.example.domain.DiyanetPrayerCalculator.nowInTurkey()
-        .get(java.util.Calendar.DAY_OF_WEEK) == java.util.Calendar.FRIDAY
+    val isFridayToday = DiyanetPrayerCalculator.nowInTurkey()
+        .get(Calendar.DAY_OF_WEEK) == Calendar.FRIDAY
 
-    // Phase 4C Staggered Lift after Grand Finale curtain reveal (Section 5.2):
-    // 220ms Hero Card, 360ms + index*30ms for 6 prayer rows (+20dp -> 0, alpha 0 -> 1)
-    val heroReveal = remember { Animatable(if (staggerRevealNonce > 0 && animLevel.allowsRichMotion) 0f else 1f) }
-    val rowReveals = remember {
-        List(PrayerType.entries.size) {
-            Animatable(if (staggerRevealNonce > 0 && animLevel.allowsRichMotion) 0f else 1f)
+    val pagerState = rememberPagerState(
+        initialPage = (state.selectedHomeDayOffset + 1).coerceIn(0, 2),
+        pageCount = { 3 }
+    )
+
+    // Sync external offset changes (e.g. tapping Dün / Bugün / Yarın pill) -> HorizontalPager
+    LaunchedEffect(state.selectedHomeDayOffset) {
+        val targetPage = (state.selectedHomeDayOffset + 1).coerceIn(0, 2)
+        if (pagerState.currentPage != targetPage) {
+            if (animLevel.allowsMotion) {
+                pagerState.animateScrollToPage(targetPage)
+            } else {
+                pagerState.scrollToPage(targetPage)
+            }
         }
     }
+
+    // Sync physical swipe gestures -> ViewModel offset
+    LaunchedEffect(pagerState.settledPage) {
+        val newOffset = pagerState.settledPage - 1
+        if (newOffset != state.selectedHomeDayOffset) {
+            onSelectHomeDayOffset(newOffset)
+        }
+    }
+
+    // Subtle whisper highlight when user casually single-taps a row
+    var emphasizeLongPressHint by remember { mutableStateOf(false) }
+    LaunchedEffect(emphasizeLongPressHint) {
+        if (emphasizeLongPressHint) {
+            delay(1800L)
+            emphasizeLongPressHint = false
+        }
+    }
+
+    // Staggered reveal after onboarding curtain
+    val heroReveal = remember { Animatable(if (staggerRevealNonce > 0 && animLevel.allowsRichMotion) 0f else 1f) }
+    val listReveal = remember { Animatable(if (staggerRevealNonce > 0 && animLevel.allowsRichMotion) 0f else 1f) }
 
     LaunchedEffect(staggerRevealNonce, animLevel) {
         if (staggerRevealNonce <= 0 || !animLevel.allowsRichMotion) {
             heroReveal.snapTo(1f)
-            rowReveals.forEach { it.snapTo(1f) }
+            listReveal.snapTo(1f)
             return@LaunchedEffect
         }
         heroReveal.snapTo(0f)
-        rowReveals.forEach { it.snapTo(0f) }
-
+        listReveal.snapTo(0f)
         launch {
-            delay(220L)
-            heroReveal.animateTo(1f, tween(durationMillis = 300, easing = PathMorphEngine.FinalSealEasing))
+            delay(180L)
+            heroReveal.animateTo(1f, tween(durationMillis = 280, easing = PathMorphEngine.FinalSealEasing))
         }
-        rowReveals.forEachIndexed { idx, anim ->
-            launch {
-                delay(360L + idx * 30L)
-                anim.animateTo(1f, tween(durationMillis = 260, easing = PathMorphEngine.FinalSealEasing))
-            }
+        launch {
+            delay(300L)
+            listReveal.animateTo(1f, tween(durationMillis = 280, easing = PathMorphEngine.FinalSealEasing))
         }
     }
 
     fun Modifier.staggeredLift(progress: Float): Modifier = graphicsLayer {
         val p = progress.coerceIn(0f, 1f)
         alpha = p
-        translationY = 20.dp.toPx() * (1f - p)
+        translationY = 18.dp.toPx() * (1f - p)
+    }
+
+    fun dayTimesForPage(page: Int): DailyPrayerTimes = when (page) {
+        0 -> state.yesterdayTimes
+        2 -> state.tomorrowTimes
+        else -> state.todayTimes
     }
 
     BoxWithConstraints(
@@ -127,17 +169,18 @@ fun VakitlerScreen(
         val availWidth = maxWidth
         val availHeight = maxHeight
 
-        // Wide / Landscape / Foldable / Tablet -> Side-by-side zero-scroll two-pane layout
         val isTwoPaneLandscape = (availWidth >= 600.dp && availWidth > availHeight) ||
             (availWidth >= 540.dp && availHeight < 500.dp)
 
         if (elderlyMode) {
             ElderlyVakitlerView(
                 state = state,
-                entries = entries,
-                isFridayToday = isFridayToday,
+                entries = state.displayedHomeTimes.orderedEntries(),
+                isFridayToday = isFridayToday && state.selectedHomeDayOffset == 0,
                 onOpenCityPicker = onOpenCityPicker,
                 onToggleMuteToday = onToggleMuteToday,
+                onOpenMuteMenu = onOpenMuteMenu,
+                onSelectHomeDayOffset = onSelectHomeDayOffset,
                 onCycleAlertMode = onCycleAlertMode,
                 onConfigurePrayer = onConfigurePrayer,
                 modifier = Modifier.fillMaxSize()
@@ -145,7 +188,6 @@ fun VakitlerScreen(
         } else if (isTwoPaneLandscape) {
             val heroDensity = if (availHeight < 420.dp) HeroDensity.COMPACT else HeroDensity.STANDARD
             val rowCompact = availHeight < 440.dp
-            val rowGap = if (rowCompact) 5.dp else 7.dp
 
             Row(
                 modifier = Modifier
@@ -157,13 +199,17 @@ fun VakitlerScreen(
                 VakitHeroCard(
                     city = state.selectedCity,
                     todayTimes = state.todayTimes,
+                    displayedTimes = state.displayedHomeTimes,
+                    selectedDayOffset = state.selectedHomeDayOffset,
+                    onSelectDayOffset = onSelectHomeDayOffset,
                     countdown = state.countdown,
                     cachedOfflineDaysCount = state.cachedOfflineDaysCount,
                     isSyncing = state.isSyncing,
                     onSelectCityClick = onOpenCityPicker,
                     onSyncClick = onSyncNow,
-                    isMutedToday = state.isMutedToday,
-                    onToggleMuteToday = onToggleMuteToday,
+                    isMutedToday = state.isGloballyMuted,
+                    activeMuteBadgeLabel = state.activeMuteBadgeLabel,
+                    onToggleMuteToday = onOpenMuteMenu,
                     isRamadanToday = state.isRamadanToday,
                     isFastingViewActive = state.isFastingViewActive,
                     fastingCountdown = state.fastingCountdown,
@@ -176,39 +222,31 @@ fun VakitlerScreen(
                         .staggeredLift(heroReveal.value)
                 )
 
-                Column(
+                HorizontalPager(
+                    state = pagerState,
+                    pageSpacing = 12.dp,
                     modifier = Modifier
                         .weight(0.53f)
-                        .fillMaxHeight(),
-                    verticalArrangement = Arrangement.spacedBy(rowGap)
-                ) {
-                    entries.forEachIndexed { index, (type, timeStr) ->
-                        val config = state.preferences.alertConfigs[type] ?: PrayerAlertConfig(type)
-                        val rowProg = rowReveals.getOrNull(index)?.value ?: 1f
-                        PrayerTimeRowCard(
-                            prayerType = type,
-                            timeDisplay = timeStr,
-                            config = config,
-                            preReminderEnabled = preReminderEnabled,
-                            isMutedToday = state.isMutedToday,
-                            isFastingViewActive = state.isFastingViewActive,
-                            isFridayBadge = isFridayToday && type == PrayerType.OGLE,
-                            isNext = state.countdown.nextPrayer == type,
-                            isCurrent = state.countdown.currentPeriod == type,
-                            compact = rowCompact,
-                            onClick = { onConfigurePrayer(type) },
-                            onQuickToggleAlert = { onCycleAlertMode(type) },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f)
-                                .staggeredLift(rowProg)
-                        )
-                    }
+                        .fillMaxHeight()
+                        .staggeredLift(listReveal.value)
+                        .testTag("home_day_pager")
+                ) { page ->
+                    val isTodayPage = page == 1
+                    IosGroupedPrayerCard(
+                        dayTimes = dayTimesForPage(page),
+                        state = state,
+                        isTodayPage = isTodayPage,
+                        isFridayBadgeDay = isTodayPage && isFridayToday,
+                        compact = rowCompact,
+                        fillHeight = true,
+                        onRowSingleTap = { emphasizeLongPressHint = true },
+                        onRowLongPress = onConfigurePrayer,
+                        modifier = Modifier.fillMaxSize()
+                    )
                 }
             }
         } else {
             val heroDensity = when {
-                elderlyMode && availHeight < 760.dp -> HeroDensity.COMPACT
                 availHeight < 630.dp -> HeroDensity.COMPACT
                 availHeight < 790.dp -> HeroDensity.STANDARD
                 else -> HeroDensity.SPACIOUS
@@ -216,11 +254,6 @@ fun VakitlerScreen(
             val rowCompact = availHeight < 670.dp
             val outerVerticalPad = if (availHeight < 630.dp) 8.dp else 12.dp
             val outerHorizontalPad = if (availWidth < 360.dp) 12.dp else 16.dp
-            val rowGap = when {
-                availHeight < 610.dp -> 5.dp
-                availHeight < 730.dp -> 6.dp
-                else -> 7.dp
-            }
             val requiresTinyWindowFallback = availHeight < 500.dp
 
             if (requiresTinyWindowFallback) {
@@ -229,60 +262,61 @@ fun VakitlerScreen(
                         .fillMaxSize()
                         .verticalScroll(rememberScrollState())
                         .padding(horizontal = outerHorizontalPad, vertical = outerVerticalPad),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     VakitHeroCard(
                         city = state.selectedCity,
                         todayTimes = state.todayTimes,
+                        displayedTimes = state.displayedHomeTimes,
+                        selectedDayOffset = state.selectedHomeDayOffset,
+                        onSelectDayOffset = onSelectHomeDayOffset,
                         countdown = state.countdown,
                         cachedOfflineDaysCount = state.cachedOfflineDaysCount,
                         isSyncing = state.isSyncing,
                         onSelectCityClick = onOpenCityPicker,
                         onSyncClick = onSyncNow,
-                        isMutedToday = state.isMutedToday,
-                        onToggleMuteToday = onToggleMuteToday,
+                        isMutedToday = state.isGloballyMuted,
+                        activeMuteBadgeLabel = state.activeMuteBadgeLabel,
+                        onToggleMuteToday = onOpenMuteMenu,
                         isRamadanToday = state.isRamadanToday,
                         isFastingViewActive = state.isFastingViewActive,
                         fastingCountdown = state.fastingCountdown,
                         onToggleFastingQuickView = onToggleFastingQuickView,
                         density = HeroDensity.COMPACT
                     )
-                    entries.forEach { (type, timeStr) ->
-                        val config = state.preferences.alertConfigs[type] ?: PrayerAlertConfig(type)
-                        PrayerTimeRowCard(
-                            prayerType = type,
-                            timeDisplay = timeStr,
-                            config = config,
-                            preReminderEnabled = preReminderEnabled,
-                            isMutedToday = state.isMutedToday,
-                            isFastingViewActive = state.isFastingViewActive,
-                            isFridayBadge = isFridayToday && type == PrayerType.OGLE,
-                            isNext = state.countdown.nextPrayer == type,
-                            isCurrent = state.countdown.currentPeriod == type,
-                            compact = true,
-                            onClick = { onConfigurePrayer(type) },
-                            onQuickToggleAlert = { onCycleAlertMode(type) },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
+                    IosGroupedPrayerCard(
+                        dayTimes = state.displayedHomeTimes,
+                        state = state,
+                        isTodayPage = state.selectedHomeDayOffset == 0,
+                        isFridayBadgeDay = state.selectedHomeDayOffset == 0 && isFridayToday,
+                        compact = true,
+                        fillHeight = false,
+                        onRowSingleTap = { emphasizeLongPressHint = true },
+                        onRowLongPress = onConfigurePrayer,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             } else {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(horizontal = outerHorizontalPad, vertical = outerVerticalPad),
-                    verticalArrangement = Arrangement.spacedBy(if (rowCompact) 8.dp else 10.dp)
+                    verticalArrangement = Arrangement.spacedBy(if (rowCompact) 10.dp else 12.dp)
                 ) {
                     VakitHeroCard(
                         city = state.selectedCity,
                         todayTimes = state.todayTimes,
+                        displayedTimes = state.displayedHomeTimes,
+                        selectedDayOffset = state.selectedHomeDayOffset,
+                        onSelectDayOffset = onSelectHomeDayOffset,
                         countdown = state.countdown,
                         cachedOfflineDaysCount = state.cachedOfflineDaysCount,
                         isSyncing = state.isSyncing,
                         onSelectCityClick = onOpenCityPicker,
                         onSyncClick = onSyncNow,
-                        isMutedToday = state.isMutedToday,
-                        onToggleMuteToday = onToggleMuteToday,
+                        isMutedToday = state.isGloballyMuted,
+                        activeMuteBadgeLabel = state.activeMuteBadgeLabel,
+                        onToggleMuteToday = onOpenMuteMenu,
                         isRamadanToday = state.isRamadanToday,
                         isFastingViewActive = state.isFastingViewActive,
                         fastingCountdown = state.fastingCountdown,
@@ -291,273 +325,308 @@ fun VakitlerScreen(
                         modifier = Modifier.staggeredLift(heroReveal.value)
                     )
 
-                    Column(
+                    HorizontalPager(
+                        state = pagerState,
+                        pageSpacing = 12.dp,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(rowGap)
-                    ) {
-                        entries.forEachIndexed { index, (type, timeStr) ->
-                            val config = state.preferences.alertConfigs[type] ?: PrayerAlertConfig(type)
-                            val rowProg = rowReveals.getOrNull(index)?.value ?: 1f
-                            PrayerTimeRowCard(
-                                prayerType = type,
-                                timeDisplay = timeStr,
-                                config = config,
-                                preReminderEnabled = preReminderEnabled,
-                                isMutedToday = state.isMutedToday,
-                                isFastingViewActive = state.isFastingViewActive,
-                                isFridayBadge = isFridayToday && type == PrayerType.OGLE,
-                                isNext = state.countdown.nextPrayer == type,
-                                isCurrent = state.countdown.currentPeriod == type,
-                                compact = rowCompact,
-                                onClick = { onConfigurePrayer(type) },
-                                onQuickToggleAlert = { onCycleAlertMode(type) },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .weight(1f)
-                                    .staggeredLift(rowProg)
-                            )
-                        }
+                            .weight(1f)
+                            .staggeredLift(listReveal.value)
+                            .testTag("home_day_pager")
+                    ) { page ->
+                        val isTodayPage = page == 1
+                        IosGroupedPrayerCard(
+                            dayTimes = dayTimesForPage(page),
+                            state = state,
+                            isTodayPage = isTodayPage,
+                            isFridayBadgeDay = isTodayPage && isFridayToday,
+                            compact = rowCompact,
+                            fillHeight = true,
+                            onRowSingleTap = { emphasizeLongPressHint = true },
+                            onRowLongPress = onConfigurePrayer,
+                            modifier = Modifier.fillMaxSize()
+                        )
                     }
+
+                    val hintColor by animateColorAsState(
+                        targetValue = if (emphasizeLongPressHint) {
+                            vakitSuccessGreen()
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.62f)
+                        },
+                        animationSpec = tween(animLevel.duration(220, 100)),
+                        label = "long_press_hint_color"
+                    )
+                    Text(
+                        text = if (emphasizeLongPressHint) {
+                            "Ayarlar ve bugünlük atlama için vakte basılı tutun"
+                        } else {
+                            "Vakit ayarları için basılı tutun · Dün ve yarın için kaydırın"
+                        },
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 11.5.sp,
+                            fontWeight = if (emphasizeLongPressHint) FontWeight.SemiBold else FontWeight.Normal
+                        ),
+                        color = hintColor,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 2.dp)
+                            .testTag("home_gesture_hint")
+                    )
                 }
             }
         }
     }
 }
 
+/**
+ * Single Apple iOS-style grouped rounded container for all 6 prayer times with hairline inset dividers.
+ * Eliminates visual noise (no stacked borders, no bulky icon boxes, no 6 separate bell buttons).
+ * Long-pressing any row opens the unified PrayerAlertSheet containing ALL quick & sound options together.
+ */
 @Composable
-private fun PrayerTimeRowCard(
+private fun IosGroupedPrayerCard(
+    dayTimes: DailyPrayerTimes,
+    state: VakitUiState,
+    isTodayPage: Boolean,
+    isFridayBadgeDay: Boolean,
+    compact: Boolean,
+    fillHeight: Boolean,
+    onRowSingleTap: (PrayerType) -> Unit,
+    onRowLongPress: (PrayerType) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isDark = LocalIsDarkTheme.current
+    val entries = dayTimes.orderedEntries()
+    val preReminderEnabled = state.preferences.preReminderEnabled
+    val radius = if (compact) 20.dp else 22.dp
+
+    Surface(
+        shape = RoundedCornerShape(radius),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = if (isDark) null else BorderStroke(
+            0.5.dp,
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f)
+        ),
+        modifier = modifier.clip(RoundedCornerShape(radius))
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            entries.forEachIndexed { index, (type, timeStr) ->
+                val config = state.preferences.alertConfigs[type] ?: PrayerAlertConfig(type)
+                val isSkippedToday = isTodayPage && state.preferences.isPrayerSkippedToday(type, state.todayIso)
+                val isGloballyMutedToday = isTodayPage && state.isGloballyMuted
+                val isNext = isTodayPage && state.countdown.nextPrayer == type
+                val isCurrent = isTodayPage && state.countdown.currentPeriod == type
+
+                IosPrayerRow(
+                    prayerType = type,
+                    timeDisplay = timeStr,
+                    config = config,
+                    preReminderEnabled = preReminderEnabled,
+                    isGloballyMuted = isGloballyMutedToday,
+                    isSkippedToday = isSkippedToday,
+                    isFastingViewActive = state.isFastingViewActive,
+                    isFridayBadge = isFridayBadgeDay && type == PrayerType.OGLE,
+                    isNext = isNext,
+                    isCurrent = isCurrent,
+                    compact = compact,
+                    onSingleTap = { onRowSingleTap(type) },
+                    onLongPress = { onRowLongPress(type) },
+                    modifier = if (fillHeight) {
+                        Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    } else {
+                        Modifier.fillMaxWidth()
+                    }
+                )
+
+                if (index < entries.lastIndex) {
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = 52.dp, end = 16.dp),
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.34f)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun IosPrayerRow(
     prayerType: PrayerType,
     timeDisplay: String,
     config: PrayerAlertConfig,
     preReminderEnabled: Boolean,
-    isMutedToday: Boolean,
+    isGloballyMuted: Boolean,
+    isSkippedToday: Boolean,
     isFastingViewActive: Boolean,
     isFridayBadge: Boolean,
     isNext: Boolean,
     isCurrent: Boolean,
     compact: Boolean,
-    onClick: () -> Unit,
-    onQuickToggleAlert: () -> Unit,
+    onSingleTap: () -> Unit,
+    onLongPress: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val elderlyMode = LocalElderlyReadingMode.current
+    val haptic = LocalHapticFeedback.current
     val animLevel = LocalAnimationLevel.current
     val green = vakitSuccessGreen()
+    val suppressed = isGloballyMuted || isSkippedToday
 
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val pressScale by animateFloatAsState(
-        targetValue = if (pressed && animLevel.allowsRichMotion) 0.985f else 1f,
-        animationSpec = if (animLevel.allowsRichMotion) {
-            spring(stiffness = Spring.StiffnessMedium)
+    val rowBg by animateColorAsState(
+        targetValue = if (isNext) {
+            green.copy(alpha = 0.09f)
         } else {
-            tween(0)
+            Color.Transparent
         },
-        label = "prayer_row_press"
+        animationSpec = tween(animLevel.duration(220, 100)),
+        label = "ios_row_bg_${prayerType.key}"
     )
-
-    val containerColor by animateColorAsState(
-        targetValue = when {
-            isNext -> green.copy(alpha = if (elderlyMode) 0.16f else 0.11f)
-            isCurrent -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f)
-            else -> MaterialTheme.colorScheme.surfaceContainer
-        },
-        animationSpec = tween(animLevel.duration(260)),
-        label = "prayer_row_bg"
-    )
-
-    val borderStroke = when {
-        isNext -> BorderStroke(if (elderlyMode) 1.8.dp else 1.25.dp, green.copy(alpha = 0.72f))
-        isCurrent -> BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
-        else -> BorderStroke(
-            if (elderlyMode) 1.1.dp else 0.85.dp,
-            MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (elderlyMode) 0.9f else 0.65f)
-        )
-    }
 
     val preActiveOnly = config.alertMode == AlertMode.SILENT &&
-        preReminderEnabled &&
-        config.preReminderMinutes > 0
-    val alertIconRes = when {
-        isMutedToday -> R.drawable.ic_vakit_bell_off
+        config.isPreReminderActive(preReminderEnabled)
+    val statusIconRes = when {
+        suppressed -> R.drawable.ic_vakit_bell_off
         config.alertMode == AlertMode.SOUND -> R.drawable.ic_vakit_bell
         config.alertMode == AlertMode.VIBRATE -> R.drawable.ic_vakit_vibrate
         preActiveOnly -> R.drawable.ic_vakit_clock
         else -> R.drawable.ic_vakit_bell_off
     }
-    val alertTint by animateColorAsState(
-        targetValue = when {
-            isMutedToday -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-            config.alertMode == AlertMode.SOUND -> green
-            config.alertMode == AlertMode.VIBRATE || preActiveOnly -> MaterialTheme.colorScheme.secondary
-            else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (elderlyMode) 0.7f else 0.45f)
-        },
-        animationSpec = tween(animLevel.duration(200)),
-        label = "prayer_alert_tint"
-    )
-
-    val cornerRadius = if (compact) 15.dp else 18.dp
-    val iconBoxSize = if (compact) 34.dp else 38.dp
-    val iconSize = if (compact) 18.dp else 19.dp
-    val timeFontSize = when {
-        elderlyMode && compact -> 22.sp
-        elderlyMode -> 25.sp
-        compact -> 18.sp
-        else -> 20.sp
+    val statusTint = when {
+        isSkippedToday -> VakitBrandColors.CoralEnd
+        isGloballyMuted -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+        config.alertMode == AlertMode.SOUND -> green.copy(alpha = if (isNext) 1f else 0.80f)
+        config.alertMode == AlertMode.VIBRATE || preActiveOnly -> MaterialTheme.colorScheme.secondary
+        else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
     }
 
-    Surface(
-        shape = RoundedCornerShape(cornerRadius),
-        color = containerColor,
-        border = borderStroke,
+    val displayTitle = when {
+        isFastingViewActive && prayerType == PrayerType.IMSAK -> "${prayerType.turkishName} · Sahur"
+        isFastingViewActive && prayerType == PrayerType.AKSAM -> "${prayerType.turkishName} · İftar"
+        isFridayBadge -> "${prayerType.turkishName} · Cuma"
+        else -> prayerType.turkishName
+    }
+
+    Row(
         modifier = modifier
             .heightIn(min = 48.dp)
-            .graphicsLayer {
-                scaleX = pressScale
-                scaleY = pressScale
-            }
-            .clip(RoundedCornerShape(cornerRadius))
-            .clickable(
-                interactionSource = interactionSource,
-                indication = androidx.compose.material3.ripple(),
-                onClick = onClick
+            .background(rowBg)
+            .combinedClickable(
+                onClick = onSingleTap,
+                onLongClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onLongPress()
+                },
+                onLongClickLabel = "${prayerType.turkishName} seçeneklerini aç"
             )
-            .testTag("prayer_row_${prayerType.key}")
+            .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 4.dp)
+            .testTag("prayer_row_${prayerType.key}"),
+        verticalAlignment = Alignment.CenterVertically
     ) {
+        Icon(
+            painter = painterResource(prayerIconRes(prayerType)),
+            contentDescription = null,
+            tint = when {
+                isNext -> green
+                suppressed -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f)
+            },
+            modifier = Modifier.size(if (compact) 18.dp else 19.dp)
+        )
+
+        Spacer(modifier = Modifier.width(16.dp))
+
         Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+            modifier = Modifier.weight(1f),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier
-                    .size(iconBoxSize)
-                    .background(
-                        color = if (isNext) {
-                            green.copy(alpha = 0.18f)
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerHigh
-                        },
-                        shape = RoundedCornerShape(if (compact) 10.dp else 11.dp)
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    painter = painterResource(prayerIconRes(prayerType)),
-                    contentDescription = null,
-                    tint = if (isNext) green else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
-                    modifier = Modifier.size(iconSize)
-                )
-            }
-
-            Spacer(modifier = Modifier.width(11.dp))
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.Center
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    val displayTitle = when {
-                        isFastingViewActive && prayerType == PrayerType.IMSAK -> "${prayerType.turkishName} · Sahur"
-                        isFastingViewActive && prayerType == PrayerType.AKSAM -> "${prayerType.turkishName} · İftar"
-                        isFridayBadge -> "${prayerType.turkishName} · Cuma"
-                        else -> prayerType.turkishName
-                    }
-                    Text(
-                        text = displayTitle,
-                        style = when {
-                            elderlyMode && compact -> MaterialTheme.typography.titleMedium.copy(
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            elderlyMode -> MaterialTheme.typography.titleLarge.copy(
-                                fontSize = 20.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            compact -> MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp)
-                            else -> MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium)
-                        },
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1
-                    )
-                    if (isNext) {
-                        Spacer(modifier = Modifier.width(7.dp))
-                        Surface(
-                            shape = CircleShape,
-                            color = green
-                        ) {
-                            Text(
-                                text = "Sıradaki",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = if (elderlyMode) 11.sp else 10.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                ),
-                                color = androidx.compose.ui.graphics.Color.White,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
-                            )
-                        }
-                    } else if (isCurrent) {
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Box(
-                            modifier = Modifier
-                                .size(6.dp)
-                                .background(MaterialTheme.colorScheme.secondary, CircleShape)
-                        )
-                    }
-                }
-                Text(
-                    text = if (isMutedToday && config.hasAnyAlert(preReminderEnabled)) {
-                        "Bugünlük sessizde"
-                    } else {
-                        config.summaryLabel(preReminderEnabled)
-                    },
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        fontSize = when {
-                            elderlyMode && compact -> 12.sp
-                            elderlyMode -> 13.sp
-                            compact -> 11.sp
-                            else -> 12.sp
-                        },
-                        lineHeight = when {
-                            elderlyMode && compact -> 14.sp
-                            elderlyMode -> 16.sp
-                            compact -> 13.sp
-                            else -> 15.sp
-                        },
-                        fontWeight = if (elderlyMode) FontWeight.Medium else FontWeight.Normal
-                    ),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            Spacer(modifier = Modifier.width(6.dp))
-
             Text(
-                text = timeDisplay,
-                style = TabularTimeStyle.copy(
-                    fontSize = timeFontSize,
-                    fontWeight = if (elderlyMode || isNext) FontWeight.Bold else FontWeight.SemiBold
+                text = displayTitle,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontSize = if (compact) 15.5.sp else 16.5.sp,
+                    fontWeight = if (isNext) FontWeight.SemiBold else FontWeight.Medium,
+                    letterSpacing = (-0.1).sp
                 ),
-                color = if (isNext) green else MaterialTheme.colorScheme.onSurface,
-                maxLines = 1
+                color = if (suppressed) {
+                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.56f)
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
 
-            IconButton(
-                onClick = onQuickToggleAlert,
-                modifier = Modifier.testTag("toggle_alert_${prayerType.key}")
-            ) {
-                Icon(
-                    painter = painterResource(alertIconRes),
-                    contentDescription = "${prayerType.turkishName} ${stringResource(R.string.toggle_alert_cd)}",
-                    tint = alertTint,
-                    modifier = Modifier.size(if (compact) 19.dp else 20.dp)
+            if (isSkippedToday) {
+                Spacer(modifier = Modifier.width(8.dp))
+                Surface(
+                    shape = CircleShape,
+                    color = VakitBrandColors.CoralStart.copy(alpha = 0.16f)
+                ) {
+                    Text(
+                        text = "Atlandı",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = VakitBrandColors.CoralEnd,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
+                    )
+                }
+            } else if (isNext) {
+                Spacer(modifier = Modifier.width(8.dp))
+                Surface(
+                    shape = CircleShape,
+                    color = green
+                ) {
+                    Text(
+                        text = "Sıradaki",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
+                    )
+                }
+            } else if (isCurrent) {
+                Spacer(modifier = Modifier.width(7.dp))
+                Box(
+                    modifier = Modifier
+                        .size(5.dp)
+                        .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.8f), CircleShape)
                 )
             }
         }
+
+        Spacer(modifier = Modifier.width(10.dp))
+
+        Text(
+            text = timeDisplay,
+            style = TabularTimeStyle.copy(
+                fontSize = if (compact) 18.5.sp else 20.sp,
+                fontWeight = if (isNext) FontWeight.Bold else FontWeight.SemiBold
+            ),
+            color = when {
+                isNext -> green
+                suppressed -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.50f)
+                else -> MaterialTheme.colorScheme.onSurface
+            },
+            maxLines = 1
+        )
+
+        Spacer(modifier = Modifier.width(12.dp))
+
+        Icon(
+            painter = painterResource(statusIconRes),
+            contentDescription = null,
+            tint = statusTint,
+            modifier = Modifier.size(16.dp)
+        )
     }
 }

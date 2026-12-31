@@ -59,6 +59,7 @@ import com.example.ui.components.VakitBrandColors
 import com.example.ui.components.VakitSwitch
 import com.example.ui.components.vakitSuccessGreen
 import com.example.ui.theme.LocalAnimationLevel
+import com.example.ui.theme.LocalElderlyReadingMode
 import com.example.ui.theme.LocalIsDarkTheme
 
 /**
@@ -134,6 +135,7 @@ internal fun SettingsSectionHeader(
     modifier: Modifier = Modifier,
     trailing: (@Composable () -> Unit)? = null
 ) {
+    val elderly = LocalElderlyReadingMode.current
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -144,11 +146,11 @@ internal fun SettingsSectionHeader(
         Text(
             text = title.uppercase(java.util.Locale("tr", "TR")),
             style = MaterialTheme.typography.labelSmall.copy(
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.SemiBold,
+                fontSize = if (elderly) 13.5.sp else 11.5.sp,
+                fontWeight = if (elderly) FontWeight.Bold else FontWeight.SemiBold,
                 letterSpacing = 0.75.sp
             ),
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (elderly) 0.95f else 0.85f)
         )
         if (trailing != null) {
             trailing()
@@ -223,12 +225,13 @@ internal fun SettingsNavRow(
     onClick: () -> Unit,
     testTag: String
 ) {
+    val elderly = LocalElderlyReadingMode.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = SettingsGrid.MinRowHeight)
+            .heightIn(min = if (elderly) 68.dp else SettingsGrid.MinRowHeight)
             .clickable(onClick = onClick)
-            .padding(horizontal = SettingsGrid.CardHorizontal, vertical = 10.dp)
+            .padding(horizontal = SettingsGrid.CardHorizontal, vertical = if (elderly) 13.dp else 10.dp)
             .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -248,19 +251,21 @@ internal fun SettingsNavRow(
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleSmall.copy(
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium
+                    fontSize = if (elderly) 18.sp else 15.sp,
+                    fontWeight = if (elderly) FontWeight.Bold else FontWeight.Medium
                 ),
                 color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
+                maxLines = if (elderly) 2 else 1,
                 overflow = TextOverflow.Ellipsis
             )
             if (!subtitle.isNullOrBlank()) {
                 Text(
                     text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontSize = if (elderly) 14.5.sp else 12.sp
+                    ),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
+                    maxLines = if (elderly) 2 else 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
@@ -270,8 +275,8 @@ internal fun SettingsNavRow(
             Text(
                 text = trailingValue,
                 style = MaterialTheme.typography.bodySmall.copy(
-                    fontSize = 13.5.sp,
-                    fontWeight = if (trailingValueColor != null) FontWeight.SemiBold else FontWeight.Normal
+                    fontSize = if (elderly) 15.sp else 13.5.sp,
+                    fontWeight = if (trailingValueColor != null || elderly) FontWeight.SemiBold else FontWeight.Normal
                 ),
                 color = trailingValueColor ?: MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -283,7 +288,7 @@ internal fun SettingsNavRow(
             painter = painterResource(R.drawable.ic_vakit_chevron_right),
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-            modifier = Modifier.size(16.dp)
+            modifier = Modifier.size(if (elderly) 18.dp else 16.dp)
         )
     }
 }
@@ -299,12 +304,13 @@ internal fun SettingsSwitchRow(
     subtitleAccent: Boolean = false
 ) {
     val green = vakitSuccessGreen()
+    val elderly = LocalElderlyReadingMode.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = SettingsGrid.MinRowHeight)
+            .heightIn(min = if (elderly) 68.dp else SettingsGrid.MinRowHeight)
             .clickable { onCheckedChange(!checked) }
-            .padding(horizontal = SettingsGrid.CardHorizontal, vertical = 8.dp),
+            .padding(horizontal = SettingsGrid.CardHorizontal, vertical = if (elderly) 12.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         SettingsLeadingIcon(iconRes = iconRes)
@@ -313,19 +319,21 @@ internal fun SettingsSwitchRow(
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleSmall.copy(
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium
+                    fontSize = if (elderly) 18.sp else 15.sp,
+                    fontWeight = if (elderly) FontWeight.Bold else FontWeight.Medium
                 ),
                 color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
+                maxLines = if (elderly) 2 else 1,
                 overflow = TextOverflow.Ellipsis
             )
             if (!subtitle.isNullOrBlank()) {
                 Text(
                     text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontSize = if (elderly) 14.5.sp else 12.sp
+                    ),
                     color = if (subtitleAccent) green else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
+                    maxLines = if (elderly) 2 else 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
@@ -370,12 +378,13 @@ internal fun SettingsActionRow(
         0f
     }
 
+    val elderly = LocalElderlyReadingMode.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = SettingsGrid.MinRowHeight)
+            .heightIn(min = if (elderly) 68.dp else SettingsGrid.MinRowHeight)
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = SettingsGrid.CardHorizontal, vertical = 10.dp)
+            .padding(horizontal = SettingsGrid.CardHorizontal, vertical = if (elderly) 13.dp else 10.dp)
             .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -398,19 +407,21 @@ internal fun SettingsActionRow(
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleSmall.copy(
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium
+                    fontSize = if (elderly) 18.sp else 15.sp,
+                    fontWeight = if (elderly) FontWeight.Bold else FontWeight.Medium
                 ),
                 color = if (isDestructive) errorColor else MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
+                maxLines = if (elderly) 2 else 1,
                 overflow = TextOverflow.Ellipsis
             )
             if (!subtitle.isNullOrBlank()) {
                 Text(
                     text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontSize = if (elderly) 14.5.sp else 12.sp
+                    ),
                     color = if (isLoading) green else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
+                    maxLines = if (elderly) 2 else 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }

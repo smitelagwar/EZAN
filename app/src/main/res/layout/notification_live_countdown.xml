@@ -41,6 +41,17 @@
     </LinearLayout>
 
     <TextView
+        android:id="@+id/live_meta_subtitle"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:textColor="@color/notif_countdown_secondary"
+        android:textSize="12sp"
+        android:visibility="gone" />
+
+    <TextView
         android:id="@+id/live_muted_badge"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"

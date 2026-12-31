@@ -61,6 +61,12 @@ data class VakitUiState(
     val isPreferencesLoaded: Boolean = false,
     val selectedCity: TurkishCity = TurkeyCitiesData.defaultCity,
     val preferences: UserPreferences = UserPreferences(),
+    val yesterdayTimes: DailyPrayerTimes = DiyanetPrayerCalculator.calculateDay(
+        TurkeyCitiesData.defaultCity,
+        (DiyanetPrayerCalculator.nowInTurkey().clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -1) }.get(Calendar.YEAR),
+        (DiyanetPrayerCalculator.nowInTurkey().clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -1) }.get(Calendar.MONTH) + 1,
+        (DiyanetPrayerCalculator.nowInTurkey().clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -1) }.get(Calendar.DAY_OF_MONTH)
+    ),
     val todayTimes: DailyPrayerTimes = DiyanetPrayerCalculator.calculateDay(
         TurkeyCitiesData.defaultCity,
         DiyanetPrayerCalculator.nowInTurkey().get(Calendar.YEAR),
@@ -73,6 +79,7 @@ data class VakitUiState(
         DiyanetPrayerCalculator.nowInTurkey().get(Calendar.MONTH) + 1,
         DiyanetPrayerCalculator.nowInTurkey().get(Calendar.DAY_OF_MONTH)
     ),
+    val selectedHomeDayOffset: Int = 0,
     val countdown: NextPrayerCountdown = NextPrayerCountdown(
         currentPeriod = PrayerType.OGLE,
         nextPrayer = PrayerType.IKINDI,
@@ -108,6 +115,7 @@ data class VakitUiState(
     val isSavingLocation: Boolean = false,
     val playingSoundId: String? = null,
     val hasNotificationPermission: Boolean = true,
+    val canPostPromotedLiveUpdates: Boolean = false,
     val canScheduleExactAlarms: Boolean = true,
     val canUseFullScreenIntent: Boolean = true,
     val hasDndPolicyAccess: Boolean = false,
@@ -126,6 +134,22 @@ data class VakitUiState(
 ) {
     val isMutedToday: Boolean
         get() = preferences.isMutedToday(todayIso)
+
+    val isGloballyMuted: Boolean
+        get() = preferences.isGloballyMuted(todayIso)
+
+    val hasAnyTemporaryMute: Boolean
+        get() = preferences.hasAnyTemporaryMute(todayIso)
+
+    val activeMuteBadgeLabel: String?
+        get() = preferences.activeMuteShortBadge(todayIso)
+
+    val displayedHomeTimes: DailyPrayerTimes
+        get() = when (selectedHomeDayOffset) {
+            -1 -> yesterdayTimes
+            1 -> tomorrowTimes
+            else -> todayTimes
+        }
 
     val isFastingViewActive: Boolean
         get() = preferences.isFastingViewActive(isRamadanToday)
@@ -163,8 +187,15 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun buildInitialState(): VakitUiState {
         val now = DiyanetPrayerCalculator.nowInTurkey()
+        val yesterday = (now.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -1) }
         val tomorrow = (now.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 1) }
         val city = TurkeyCitiesData.defaultCity
+        val yest = DiyanetPrayerCalculator.calculateDay(
+            city,
+            yesterday.get(Calendar.YEAR),
+            yesterday.get(Calendar.MONTH) + 1,
+            yesterday.get(Calendar.DAY_OF_MONTH)
+        )
         val today = DiyanetPrayerCalculator.calculateDay(
             city,
             now.get(Calendar.YEAR),
@@ -185,6 +216,7 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
         val isRamadan = DiyanetPrayerCalculator.isRamadanDate(now, today.hijriDisplay)
         return VakitUiState(
             selectedCity = city,
+            yesterdayTimes = yest,
             todayTimes = today,
             tomorrowTimes = tmrw,
             countdown = DiyanetPrayerCalculator.computeCountdown(today, tmrw, now),
@@ -260,8 +292,14 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 .collect { data ->
                     val now = DiyanetPrayerCalculator.nowInTurkey()
+                    val yesterdayCal = (now.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -1) }
                     val tomorrowCal = (now.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 1) }
 
+                    val yesterdayIso = DiyanetPrayerCalculator.formatIsoDate(
+                        yesterdayCal.get(Calendar.YEAR),
+                        yesterdayCal.get(Calendar.MONTH) + 1,
+                        yesterdayCal.get(Calendar.DAY_OF_MONTH)
+                    )
                     val todayIso = DiyanetPrayerCalculator.formatIsoDate(
                         now.get(Calendar.YEAR),
                         now.get(Calendar.MONTH) + 1,
@@ -273,6 +311,14 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                         tomorrowCal.get(Calendar.DAY_OF_MONTH)
                     )
 
+                    val yesterdayTimes = data.currentMonth.firstOrNull { it.dateIso == yesterdayIso }
+                        ?: container.prayerRepository.getDayImmediate(
+                            city = data.city,
+                            year = yesterdayCal.get(Calendar.YEAR),
+                            month1Based = yesterdayCal.get(Calendar.MONTH) + 1,
+                            dayOfMonth = yesterdayCal.get(Calendar.DAY_OF_MONTH),
+                            temkinOffsetMinutes = data.prefs.temkinOffsetMinutes
+                        )
                     val todayTimes = data.currentMonth.firstOrNull { it.dateIso == todayIso }
                         ?: DiyanetPrayerCalculator.calculateDay(
                             data.city,
@@ -282,12 +328,12 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                             data.prefs.temkinOffsetMinutes
                         )
                     val tomorrowTimes = data.currentMonth.firstOrNull { it.dateIso == tomorrowIso }
-                        ?: DiyanetPrayerCalculator.calculateDay(
-                            data.city,
-                            tomorrowCal.get(Calendar.YEAR),
-                            tomorrowCal.get(Calendar.MONTH) + 1,
-                            tomorrowCal.get(Calendar.DAY_OF_MONTH),
-                            data.prefs.temkinOffsetMinutes
+                        ?: container.prayerRepository.getDayImmediate(
+                            city = data.city,
+                            year = tomorrowCal.get(Calendar.YEAR),
+                            month1Based = tomorrowCal.get(Calendar.MONTH) + 1,
+                            dayOfMonth = tomorrowCal.get(Calendar.DAY_OF_MONTH),
+                            temkinOffsetMinutes = data.prefs.temkinOffsetMinutes
                         )
 
                     val countdown = DiyanetPrayerCalculator.computeCountdown(todayTimes, tomorrowTimes, now)
@@ -300,6 +346,7 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                             isPreferencesLoaded = true,
                             selectedCity = data.city,
                             preferences = data.prefs,
+                            yesterdayTimes = yesterdayTimes,
                             todayTimes = todayTimes,
                             tomorrowTimes = tomorrowTimes,
                             countdown = countdown,
@@ -332,6 +379,13 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                             now = now
                         )
                     }.onFailure { Log.w("VakitViewModel", "Live notification sync skipped", it) }
+
+                    runCatching {
+                        com.example.shortcuts.AppShortcutManager.syncDynamicShortcuts(
+                            context = app,
+                            isMutedToday = data.prefs.isGloballyMuted(todayIso, now.timeInMillis)
+                        )
+                    }.onFailure { Log.w("VakitViewModel", "Shortcut sync skipped", it) }
 
                     val widgetSig = "${data.city.cacheKey}|${data.city.displayName}|$todayIso|" +
                         "${todayTimes.imsak}|${todayTimes.ogle}|${todayTimes.aksam}|" +
@@ -484,6 +538,7 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(
                 hasNotificationPermission = hasNotif,
+                canPostPromotedLiveUpdates = LiveCountdownNotificationHelper.canPostPromotedLiveUpdates(app),
                 canScheduleExactAlarms = PrayerAlarmScheduler.canScheduleExactAlarms(app),
                 canUseFullScreenIntent = com.example.alarm.AlertPresentationPolicy.canUseFullScreenIntent(app),
                 hasDndPolicyAccess = PrayerAutoSilentManager.hasNotificationPolicyAccess(app),
@@ -976,10 +1031,6 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                         selectedCity = candidateCity,
                         onboardingLocationConfirmed = true,
                         isOnboardingBackgroundSyncing = true,
-                        pickerProvince = null,
-                        pickerDistricts = emptyList(),
-                        pickerDistrict = null,
-                        pickerLocalities = emptyList(),
                         pickerMapLat = candidateCity.latitude,
                         pickerMapLon = candidateCity.longitude,
                         isResolvingMapCoords = needsPreciseCoordLookup,
@@ -1054,6 +1105,29 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
     fun resetOnboardingLocationConfirmed() {
         clearSelectedProvinceInPicker()
         _uiState.update { it.copy(onboardingLocationConfirmed = false) }
+    }
+
+    /**
+     * Steps back one level from the confirmed location card during onboarding
+     * while preserving the user's province/district drilldown stack.
+     */
+    fun stepBackFromOnboardingLocationConfirmed() {
+        val current = _uiState.value
+        val activeProvince = current.pickerProvince ?: TurkeyCitiesData.findByPlateCode(current.selectedCity.plateCode)
+        val activeDistrict = current.pickerDistrict
+        _uiState.update {
+            it.copy(
+                onboardingLocationConfirmed = false,
+                pickerProvince = activeProvince,
+                pickerDistrict = activeDistrict,
+                pickerMapLat = if (activeDistrict != null) current.selectedCity.latitude else activeProvince.latitude,
+                pickerMapLon = if (activeDistrict != null) current.selectedCity.longitude else activeProvince.longitude,
+                isResolvingMapCoords = false
+            )
+        }
+        if (current.pickerDistricts.isEmpty() && activeDistrict == null) {
+            selectProvinceForDistricts(activeProvince)
+        }
     }
 
     fun completeOnboardingWizard() {
@@ -1217,6 +1291,192 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                 statusMessage = "Konum izni verilmedi. Aşağıdan il, ilçe veya köy arayabilirsiniz."
             )
         }
+    }
+
+    fun setTravelAutoLocationEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            container.preferencesRepository.setTravelAutoLocationEnabled(enabled)
+            if (enabled) {
+                _uiState.update {
+                    it.copy(
+                        statusMessage = "Seyahat Modu açıldı. Şehir değiştiğinde vakitler otomatik güncellenecek."
+                    )
+                }
+                if (container.cityLocationResolver.hasLocationPermission()) {
+                    quickRefreshLocationFromGps(isAutomaticTravelCheck = true)
+                }
+            } else {
+                _uiState.update {
+                    it.copy(statusMessage = "Seyahat Modu kapatıldı.")
+                }
+            }
+        }
+    }
+
+    /**
+     * Play-policy-compliant foreground Travel Mode check: runs quietly on ON_START when enabled,
+     * with a 5-minute cooldown so switching apps does not drain battery or spam GPS.
+     */
+    fun checkTravelLocationOnForeground() {
+        val state = _uiState.value
+        if (!state.isPreferencesLoaded || !state.preferences.hasCompletedSetup) return
+        if (!state.preferences.travelAutoLocationEnabled) return
+        if (state.isDetectingLocation) return
+        if (!container.cityLocationResolver.hasLocationPermission()) return
+        val now = System.currentTimeMillis()
+        if (now - state.preferences.lastTravelLocationCheckMillis < TRAVEL_CHECK_COOLDOWN_MS) return
+        quickRefreshLocationFromGps(isAutomaticTravelCheck = true)
+    }
+
+    /**
+     * One-tap GPS location refresh (from Qibla or Settings) OR automatic Travel Mode update.
+     * Resolves exact Turkish province/district/locality + Diyanet IDs, saves location, syncs
+     * official 30-day Diyanet prayer times, and refreshes alarms/widgets automatically.
+     */
+    fun quickRefreshLocationFromGps(isAutomaticTravelCheck: Boolean = false) {
+        if (_uiState.value.isDetectingLocation) return
+        viewModelScope.launch {
+            if (!isAutomaticTravelCheck) {
+                _uiState.update { it.copy(isDetectingLocation = true) }
+            }
+            try {
+                if (isAutomaticTravelCheck) {
+                    container.preferencesRepository.recordTravelLocationCheck(System.currentTimeMillis())
+                }
+                val result = container.cityLocationResolver.detectCurrentTurkishLocation()
+                when (result) {
+                    is com.example.location.LocationDetectionResult.Success -> {
+                        val current = _uiState.value.selectedCity
+                        val movedKm = DiyanetPrayerCalculator.distanceKm(
+                            current.latitude,
+                            current.longitude,
+                            result.latitude,
+                            result.longitude
+                        )
+                        val provinceChanged = !current.province.equals(result.province.province, ignoreCase = true)
+                        val resolvedDistrict = result.districtName?.takeIf { it.isNotBlank() }
+                        val currentDistrict = current.district?.takeIf { it.isNotBlank() } ?: current.province
+                        val districtChanged = resolvedDistrict != null &&
+                            !currentDistrict.equals(resolvedDistrict, ignoreCase = true)
+
+                        if (isAutomaticTravelCheck &&
+                            !provinceChanged &&
+                            !districtChanged &&
+                            movedKm < TRAVEL_DISTANCE_THRESHOLD_KM
+                        ) {
+                            return@launch
+                        }
+
+                        val districts = runCatching {
+                            container.prayerRepository.loadDistrictsForProvince(result.province)
+                        }.getOrDefault(emptyList())
+                        val matchedDistrict = resolvedDistrict?.let { det ->
+                            districts.firstOrNull { d ->
+                                com.example.data.TurkishSearchMatcher.normalize(d.name) ==
+                                    com.example.data.TurkishSearchMatcher.normalize(det)
+                            }
+                        }
+
+                        val updatedCity = result.province.copy(
+                            district = matchedDistrict?.name ?: resolvedDistrict ?: result.province.province,
+                            locality = result.localityName,
+                            latitude = result.latitude,
+                            longitude = result.longitude,
+                            diyanetSehirId = matchedDistrict?.sehirId ?: result.province.diyanetSehirId,
+                            diyanetIlceId = matchedDistrict?.ilceId ?: result.province.diyanetIlceId
+                        )
+
+                        container.preferencesRepository.saveSelectedLocation(
+                            city = updatedCity,
+                            markSetupComplete = true
+                        )
+                        _uiState.update {
+                            it.copy(
+                                selectedCity = updatedCity,
+                                isDetectingLocation = false,
+                                statusMessage = if (isAutomaticTravelCheck) {
+                                    "Seyahat Modu: Konum ${updatedCity.displayName} olarak güncellendi"
+                                } else {
+                                    "Konum yenilendi: ${updatedCity.displayName}"
+                                }
+                            )
+                        }
+
+                        val (enrichedCity, _) = container.prayerRepository.resolveAndSyncAtLeast30Days(
+                            city = updatedCity,
+                            pruneOtherCities = true
+                        )
+                        runCatching { container.prayerRepository.retainOnlyCity(enrichedCity.cacheKey) }
+                        if (enrichedCity.diyanetIlceId != updatedCity.diyanetIlceId ||
+                            enrichedCity.diyanetSehirId != updatedCity.diyanetSehirId
+                        ) {
+                            container.preferencesRepository.saveSelectedLocation(
+                                city = enrichedCity,
+                                markSetupComplete = true
+                            )
+                        }
+                        lastAutoSyncedCacheKey = enrichedCity.cacheKey
+                    }
+
+                    com.example.location.LocationDetectionResult.LocationServicesDisabled -> {
+                        if (!isAutomaticTravelCheck) {
+                            _uiState.update {
+                                it.copy(
+                                    isDetectingLocation = false,
+                                    statusMessage = "Konum servisi (GPS) kapalı. Lütfen cihaz ayarlarından konumu açın."
+                                )
+                            }
+                        }
+                    }
+
+                    com.example.location.LocationDetectionResult.PermissionRequired -> {
+                        if (!isAutomaticTravelCheck) {
+                            _uiState.update {
+                                it.copy(
+                                    isDetectingLocation = false,
+                                    statusMessage = "Konum yenilemek için konum izni gerekli."
+                                )
+                            }
+                        }
+                    }
+
+                    com.example.location.LocationDetectionResult.Unavailable -> {
+                        if (!isAutomaticTravelCheck) {
+                            _uiState.update {
+                                it.copy(
+                                    isDetectingLocation = false,
+                                    statusMessage = "GPS sinyali alınamadı. Açık alanda tekrar deneyin."
+                                )
+                            }
+                        }
+                    }
+                }
+            } catch (ce: CancellationException) {
+                if (!isAutomaticTravelCheck) {
+                    _uiState.update { it.copy(isDetectingLocation = false) }
+                }
+                throw ce
+            } catch (t: Throwable) {
+                Log.w("VakitViewModel", "Quick GPS refresh failed", t)
+                if (!isAutomaticTravelCheck) {
+                    _uiState.update {
+                        it.copy(
+                            isDetectingLocation = false,
+                            statusMessage = "Konum güncellenemedi. Lütfen tekrar deneyin."
+                        )
+                    }
+                }
+            } finally {
+                if (!isAutomaticTravelCheck) {
+                    _uiState.update { it.copy(isDetectingLocation = false) }
+                }
+            }
+        }
+    }
+
+    companion object {
+        internal const val TRAVEL_DISTANCE_THRESHOLD_KM = 15.0
+        private const val TRAVEL_CHECK_COOLDOWN_MS = 5 * 60_000L
     }
 
     fun shiftImsakiyeMonth(deltaMonths: Int) {
@@ -1634,6 +1894,35 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 )
             }
+        }
+    }
+
+    fun setAppBrightnessEnabled(enabled: Boolean) {
+        val percent = _uiState.value.preferences.appBrightnessPercent.coerceIn(
+            UserPreferences.APP_BRIGHTNESS_MIN,
+            UserPreferences.APP_BRIGHTNESS_MAX
+        )
+        viewModelScope.launch {
+            container.preferencesRepository.setAppBrightnessEnabled(enabled)
+            _uiState.update {
+                it.copy(
+                    statusMessage = if (enabled) {
+                        "Otomatik parlaklık açıldı (%$percent)"
+                    } else {
+                        "Sistem parlaklığına dönüldü"
+                    }
+                )
+            }
+        }
+    }
+
+    fun setAppBrightnessPercent(percent: Int) {
+        val clamped = percent.coerceIn(
+            UserPreferences.APP_BRIGHTNESS_MIN,
+            UserPreferences.APP_BRIGHTNESS_MAX
+        )
+        viewModelScope.launch {
+            container.preferencesRepository.setAppBrightnessPercent(clamped)
         }
     }
 
@@ -2137,7 +2426,6 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
     fun setLiveCountdownNotificationEnabled(enabled: Boolean) {
         viewModelScope.launch {
             container.preferencesRepository.setLiveCountdownNotificationEnabled(enabled)
-            val st = _uiState.value
             if (!enabled) {
                 LiveCountdownNotificationHelper.cancel(app)
                 _uiState.update { it.copy(statusMessage = "Bildirim çubuğu geri sayımı kapatıldı") }
@@ -2146,6 +2434,7 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update {
                     it.copy(
                         hasNotificationPermission = hasNotif,
+                        canPostPromotedLiveUpdates = LiveCountdownNotificationHelper.canPostPromotedLiveUpdates(app),
                         statusMessage = if (hasNotif) {
                             "Canlı geri sayım bildirim çubuğuna eklendi"
                         } else {
@@ -2157,9 +2446,63 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun toggleMuteToday() {
+    fun setLiveNotificationStyle(style: com.example.model.LiveNotificationStyle) {
+        viewModelScope.launch {
+            container.preferencesRepository.setLiveNotificationStyle(style)
+        }
+    }
+
+    fun setLiveNotificationPromotedEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            container.preferencesRepository.setLiveNotificationPromotedEnabled(enabled)
+        }
+    }
+
+    fun setLiveNotificationShowCity(enabled: Boolean) {
+        viewModelScope.launch {
+            container.preferencesRepository.setLiveNotificationShowCity(enabled)
+        }
+    }
+
+    fun setLiveNotificationShowNextTime(enabled: Boolean) {
+        viewModelScope.launch {
+            container.preferencesRepository.setLiveNotificationShowNextTime(enabled)
+        }
+    }
+
+    fun setLiveNotificationShowQuickActions(enabled: Boolean) {
+        viewModelScope.launch {
+            container.preferencesRepository.setLiveNotificationShowQuickActions(enabled)
+        }
+    }
+
+    fun setLiveNotificationShowOnLockScreen(enabled: Boolean) {
+        viewModelScope.launch {
+            container.preferencesRepository.setLiveNotificationShowOnLockScreen(enabled)
+        }
+    }
+
+    fun requestPinMuteShortcut() {
+        val requested = com.example.shortcuts.AppShortcutManager.requestPinMuteTodayShortcut(app)
+        _uiState.update {
+            it.copy(
+                statusMessage = if (requested) {
+                    "\"Bugünlük Sustur\" kısayolu ana ekrana ekleniyor"
+                } else {
+                    "Başlatıcınız otomatik sabitlemeyi desteklemiyor. Uygulama simgesine uzun basarak kısayola ulaşabilirsiniz."
+                }
+            )
+        }
+    }
+
+    fun setHomeDayOffset(offset: Int) {
+        val clamped = offset.coerceIn(-1, 1)
+        _uiState.update { it.copy(selectedHomeDayOffset = clamped) }
+    }
+
+    private fun resolveTodayIso(): String {
         val st = _uiState.value
-        val todayIso = st.todayIso.ifBlank {
+        return st.todayIso.ifBlank {
             val now = DiyanetPrayerCalculator.nowInTurkey()
             DiyanetPrayerCalculator.formatIsoDate(
                 now.get(Calendar.YEAR),
@@ -2167,14 +2510,23 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                 now.get(Calendar.DAY_OF_MONTH)
             )
         }
-        val turningOn = !st.preferences.isMutedToday(todayIso)
+    }
+
+    fun toggleMuteToday() {
+        val st = _uiState.value
+        val todayIso = resolveTodayIso()
+        val turningOn = !st.preferences.isGloballyMuted(todayIso)
         if (turningOn) {
             EzanAudioFocusPlayer.stop()
             stopAudioPreview()
         }
         viewModelScope.launch {
             PrayerAlarmScheduler.invalidateScheduleCache()
-            container.preferencesRepository.setMutedUntilDateIso(if (turningOn) todayIso else null)
+            if (turningOn) {
+                container.preferencesRepository.setMutedUntilDateIso(todayIso)
+            } else {
+                container.preferencesRepository.clearAllTemporaryMutes()
+            }
             _uiState.update {
                 it.copy(
                     statusMessage = if (turningOn) {
@@ -2184,6 +2536,76 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 )
             }
+        }
+    }
+
+    fun muteForHours(hours: Int) {
+        val safeHours = hours.coerceIn(1, 12)
+        val untilMillis = System.currentTimeMillis() + safeHours * 60L * 60_000L
+        EzanAudioFocusPlayer.stop()
+        stopAudioPreview()
+        viewModelScope.launch {
+            PrayerAlarmScheduler.invalidateScheduleCache()
+            container.preferencesRepository.setMutedUntilEpochMillis(untilMillis)
+            _uiState.update {
+                it.copy(statusMessage = "$safeHours saatliğine sessize alındı")
+            }
+        }
+    }
+
+    fun muteNextPrayerOnly() {
+        val st = _uiState.value
+        val todayIso = resolveTodayIso()
+        val target = st.countdown.nextPrayer
+        EzanAudioFocusPlayer.stop()
+        stopAudioPreview()
+        viewModelScope.launch {
+            PrayerAlarmScheduler.invalidateScheduleCache()
+            container.preferencesRepository.setPrayerSkippedToday(target, todayIso, skipped = true)
+            _uiState.update {
+                it.copy(statusMessage = "${target.turkishName} vakti bugünlük atlandı")
+            }
+        }
+    }
+
+    fun toggleSkipPrayerToday(type: PrayerType) {
+        val st = _uiState.value
+        val todayIso = resolveTodayIso()
+        val currentlySkipped = st.preferences.isPrayerSkippedToday(type, todayIso)
+        val nextSkipped = !currentlySkipped
+        if (nextSkipped) {
+            EzanAudioFocusPlayer.stop()
+            stopAudioPreview()
+        }
+        viewModelScope.launch {
+            PrayerAlarmScheduler.invalidateScheduleCache()
+            container.preferencesRepository.setPrayerSkippedToday(type, todayIso, skipped = nextSkipped)
+            _uiState.update {
+                it.copy(
+                    statusMessage = if (nextSkipped) {
+                        "${type.turkishName} bugünlük atlandı · Yarın normal çalar"
+                    } else {
+                        "${type.turkishName} bugün için tekrar açıldı"
+                    }
+                )
+            }
+        }
+    }
+
+    fun unmuteAllTemporary() {
+        viewModelScope.launch {
+            PrayerAlarmScheduler.invalidateScheduleCache()
+            container.preferencesRepository.clearAllTemporaryMutes()
+            _uiState.update {
+                it.copy(statusMessage = "Tüm geçici susturmalar kaldırıldı")
+            }
+        }
+    }
+
+    fun setPrayerAlertMode(type: PrayerType, mode: AlertMode) {
+        viewModelScope.launch {
+            PrayerAlarmScheduler.invalidateScheduleCache()
+            container.preferencesRepository.setPrayerOnTimeMode(type, mode)
         }
     }
 

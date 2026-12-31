@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import com.example.data.AdminBoundaryFeature
 import com.example.data.TurkeyCitiesData
 import com.example.model.TurkishCity
 import kotlin.math.PI
@@ -51,6 +52,8 @@ data class TurkeyMapCameraTarget(
     val title: String,
     val subtitle: String? = null,
     val plateCode: Int? = null,
+    val districtName: String? = null,
+    val localityName: String? = null,
     val badgeLabel: String? = null,
     val showPin: Boolean = true,
     val isResolvingCoords: Boolean = false
@@ -99,6 +102,8 @@ fun buildPickerMapTarget(
             title = mapHudTitle,
             subtitle = null,
             plateCode = selectedCity.plateCode,
+            districtName = selectedCity.district,
+            localityName = selectedCity.locality,
             badgeLabel = "Seçili",
             showPin = true,
             isResolvingCoords = isResolvingMapCoords
@@ -122,6 +127,8 @@ fun buildPickerMapTarget(
                 title = top.title,
                 subtitle = top.subtitle,
                 plateCode = top.province.plateCode,
+                districtName = top.districtName,
+                localityName = top.localityName,
                 badgeLabel = top.badgeLabel,
                 showPin = true,
                 isResolvingCoords = false
@@ -150,6 +157,8 @@ fun buildPickerMapTarget(
             title = if (isMerkez) "${province.province} Merkez" else pickerDistrict.name,
             subtitle = "${province.province} · Mahalle veya köy seçin",
             plateCode = province.plateCode,
+            districtName = pickerDistrict.name,
+            localityName = null,
             badgeLabel = if (isMerkez) "Merkez" else "İlçe",
             showPin = true,
             isResolvingCoords = isResolvingMapCoords
@@ -167,6 +176,8 @@ fun buildPickerMapTarget(
             title = pickerProvince.province,
             subtitle = "İlçe seçin",
             plateCode = pickerProvince.plateCode,
+            districtName = null,
+            localityName = null,
             badgeLabel = "İl",
             showPin = true,
             isResolvingCoords = false
@@ -178,8 +189,10 @@ fun buildPickerMapTarget(
         latitude = WebMercator.TURKEY_CENTER_LAT,
         longitude = WebMercator.TURKEY_CENTER_LON,
         title = "Türkiye",
-        subtitle = overviewSubtitle ?: "İl seçin veya haritaya dokunun",
+        subtitle = overviewSubtitle ?: "Aşağıdan il seçin",
         plateCode = null,
+        districtName = null,
+        localityName = null,
         badgeLabel = "81 İl",
         showPin = false,
         isResolvingCoords = false
@@ -260,11 +273,11 @@ object WebMercator {
         val safeH = viewportHeightDp.coerceAtLeast(90f).toDouble()
         val spanX = abs(lonToWorldX(TURKEY_MAX_LON) - lonToWorldX(TURKEY_MIN_LON)).coerceAtLeast(1e-4)
         val spanY = abs(latToWorldY(TURKEY_MIN_LAT) - latToWorldY(TURKEY_MAX_LAT)).coerceAtLeast(1e-4)
-        val usableW = safeW * 0.88
-        val usableH = safeH * 0.78
+        val usableW = safeW * 0.90
+        val usableH = safeH * 0.80
         val zoomX = log2(usableW / (TILE_SIZE_DP * spanX))
         val zoomY = log2(usableH / (TILE_SIZE_DP * spanY))
-        return minOf(zoomX, zoomY).coerceIn(3.8, 5.6)
+        return minOf(zoomX, zoomY).coerceIn(3.8, 5.8)
     }
 
     /**
@@ -278,6 +291,43 @@ object WebMercator {
         else -> 8.5
     }
 
+    fun screenToWorld(
+        screenPos: Offset,
+        camera: MapCameraState,
+        viewportSizePx: Size,
+        density: Float
+    ): Pair<Double, Double> {
+        val worldSizePx = (TILE_SIZE_DP * density * 2.0.pow(camera.zoom)).coerceAtLeast(1.0)
+        val wx = (camera.worldX + (screenPos.x - viewportSizePx.width * 0.5f) / worldSizePx).coerceIn(0.0, 1.0)
+        val wy = (camera.worldY + (screenPos.y - viewportSizePx.height * 0.5f) / worldSizePx).coerceIn(0.0, 1.0)
+        return wx to wy
+    }
+
+    /**
+     * Computes an exact camera framing a real administrative boundary polygon (İl, İlçe, or Köy)
+     * with clean padding so the full border sits comfortably inside the map card.
+     */
+    fun fitBoundsCamera(
+        feature: AdminBoundaryFeature,
+        viewportWidthDp: Float,
+        viewportHeightDp: Float,
+        minZoom: Double = 6.2,
+        maxZoom: Double = 14.5
+    ): MapCameraState {
+        val safeW = viewportWidthDp.coerceAtLeast(120f).toDouble()
+        val safeH = viewportHeightDp.coerceAtLeast(90f).toDouble()
+        val spanX = abs(feature.maxWx - feature.minWx).toDouble().coerceAtLeast(1e-5)
+        val spanY = abs(feature.maxWy - feature.minWy).toDouble().coerceAtLeast(1e-5)
+        val usableW = safeW * 0.78
+        val usableH = safeH * 0.68
+        val zoomX = log2(usableW / (TILE_SIZE_DP * spanX))
+        val zoomY = log2(usableH / (TILE_SIZE_DP * spanY))
+        val zoom = minOf(zoomX, zoomY).coerceIn(minZoom, maxZoom)
+        val centerWx = ((feature.minWx + feature.maxWx) * 0.5f).toDouble()
+        val centerWy = ((feature.minWy + feature.maxWy) * 0.5f).toDouble()
+        return MapCameraState(worldX = centerWx, worldY = centerWy, zoom = zoom)
+    }
+
     fun resolveTargetZoom(
         target: TurkeyMapCameraTarget,
         viewportWidthDp: Float,
@@ -287,8 +337,8 @@ object WebMercator {
         return when (target.level) {
             MapFocusLevel.COUNTRY -> fitTurkeyZoom(viewportWidthDp, viewportHeightDp)
             MapFocusLevel.PROVINCE -> provinceFocusZoom(target.plateCode ?: 6)
-            MapFocusLevel.DISTRICT -> 11.6
-            MapFocusLevel.LOCALITY -> 13.7
+            MapFocusLevel.DISTRICT,
+            MapFocusLevel.LOCALITY -> 10.8
         }
     }
 }
@@ -338,12 +388,12 @@ class VanWijkNuijFlight(
     }
 
     /**
-     * Computes a snappy yet cinematic flight duration proportional to hyperbolic distance S.
+     * Computes a snappy yet silky flight duration proportional to hyperbolic distance S.
      */
     fun recommendedDurationMs(richMotion: Boolean): Int {
         if (totalPathLengthS < 1e-4) return 0
-        val base = (360.0 + totalPathLengthS * 145.0).toInt().coerceIn(460, 960)
-        return if (richMotion) base else (base * 0.45f).toInt().coerceAtLeast(180)
+        val base = (310.0 + totalPathLengthS * 115.0).toInt().coerceIn(420, 740)
+        return if (richMotion) base else (base * 0.44f).toInt().coerceAtLeast(160)
     }
 
     /**
@@ -420,4 +470,40 @@ fun findNearestProvinceForMapTap(
         }
     }
     return bestCity
+}
+
+/**
+ * Polygon-aware province hit-test: checks real ADM1 province polygons first (exact point-in-polygon),
+ * and gracefully falls back to nearest province centroid when offline before polygons load.
+ */
+fun findProvinceForMapTap(
+    tapOffset: Offset,
+    viewportSizePx: Size,
+    camera: MapCameraState,
+    density: Float,
+    provinceBoundaries: List<AdminBoundaryFeature>
+): TurkishCity? {
+    if (provinceBoundaries.isNotEmpty() && viewportSizePx.width > 1f && viewportSizePx.height > 1f) {
+        val (wx, wy) = WebMercator.screenToWorld(tapOffset, camera, viewportSizePx, density)
+        val hit = provinceBoundaries.firstOrNull { it.containsWorldPoint(wx.toFloat(), wy.toFloat()) }
+        if (hit?.plateCode != null) {
+            return TurkeyCitiesData.findByPlateCode(hit.plateCode)
+        }
+    }
+    return findNearestProvinceForMapTap(tapOffset, viewportSizePx, camera, density)
+}
+
+/**
+ * Polygon-aware district hit-test when viewing a province's internal district boundaries on the map.
+ */
+fun findDistrictForMapTap(
+    tapOffset: Offset,
+    viewportSizePx: Size,
+    camera: MapCameraState,
+    density: Float,
+    districtBoundaries: List<AdminBoundaryFeature>
+): AdminBoundaryFeature? {
+    if (districtBoundaries.isEmpty() || viewportSizePx.width <= 1f || viewportSizePx.height <= 1f) return null
+    val (wx, wy) = WebMercator.screenToWorld(tapOffset, camera, viewportSizePx, density)
+    return districtBoundaries.firstOrNull { it.containsWorldPoint(wx.toFloat(), wy.toFloat()) }
 }

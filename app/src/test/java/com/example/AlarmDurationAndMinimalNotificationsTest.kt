@@ -216,7 +216,12 @@ class AlarmDurationAndMinimalNotificationsTest {
             set(2026, Calendar.DECEMBER, 30, 2, 10, 0)
             set(Calendar.MILLISECOND, 0)
         }
-        val prefs = UserPreferences(liveCountdownNotificationEnabled = true)
+        val prefs = UserPreferences(
+            liveCountdownNotificationEnabled = true,
+            liveNotificationStyle = com.example.model.LiveNotificationStyle.COMPACT,
+            liveNotificationShowNextTime = false,
+            liveNotificationShowCity = false
+        )
 
         assertTrue(
             LiveCountdownNotificationHelper.syncNotification(

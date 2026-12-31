@@ -76,6 +76,7 @@ fun ImsakiyeScreen(
     modifier: Modifier = Modifier
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    val elderlyMode = LocalElderlyReadingMode.current
 
     Column(
         modifier = modifier
@@ -93,12 +94,26 @@ fun ImsakiyeScreen(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "İmsakiye",
-                    style = MaterialTheme.typography.headlineMedium,
+                    style = if (elderlyMode) {
+                        MaterialTheme.typography.headlineMedium.copy(
+                            fontSize = 28.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    } else {
+                        MaterialTheme.typography.headlineMedium
+                    },
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 Text(
                     text = state.selectedCity.displayName,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = if (elderlyMode) {
+                        MaterialTheme.typography.bodyMedium.copy(
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    } else {
+                        MaterialTheme.typography.bodySmall
+                    },
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -219,9 +234,10 @@ private fun PillTabItem(
         label = "pill_tab_fg"
     )
 
+    val elderlyMode = LocalElderlyReadingMode.current
     Box(
         modifier = modifier
-            .heightIn(min = 48.dp)
+            .heightIn(min = if (elderlyMode) 54.dp else 48.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(bgColor)
             .clickable(onClick = onClick)
@@ -231,7 +247,8 @@ private fun PillTabItem(
         Text(
             text = label,
             style = MaterialTheme.typography.labelLarge.copy(
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                fontSize = if (elderlyMode) 16.sp else 14.sp,
+                fontWeight = if (selected || elderlyMode) FontWeight.Bold else FontWeight.Medium
             ),
             color = contentColor,
             maxLines = 1,
@@ -283,7 +300,10 @@ private fun MonthlyTimetableView(
         }
         Text(
             text = DiyanetPrayerCalculator.monthYearLabel(year, month),
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontSize = if (elderlyMode) 20.sp else 16.sp,
+                fontWeight = FontWeight.Bold
+            ),
             color = MaterialTheme.colorScheme.onBackground
         )
         IconButton(
@@ -294,12 +314,21 @@ private fun MonthlyTimetableView(
                 painter = painterResource(R.drawable.ic_vakit_chevron_right),
                 contentDescription = stringResource(R.string.imsakiye_next_month_cd),
                 tint = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(if (elderlyMode) 24.dp else 20.dp)
             )
         }
     }
 
     Spacer(modifier = Modifier.height(6.dp))
+
+    if (elderlyMode) {
+        ElderlyMonthlyCardsList(
+            days = days,
+            todayIso = todayIso,
+            listState = listState
+        )
+        return
+    }
 
     // Unified Seamless Rounded Sheet Table
     Surface(
@@ -435,6 +464,160 @@ private fun MonthlyTimetableView(
                 }
             }
         }
+    }
+}
+
+/**
+ * Giant-typography, high-contrast Daily Cards view for Imsakiye when Büyük Yazı (Kolay Okuma) mode is active.
+ * Replaces the dense 7-column timetable with effortless 2x3 grids per day.
+ */
+@Composable
+private fun ElderlyMonthlyCardsList(
+    days: List<DailyPrayerTimes>,
+    todayIso: String,
+    listState: androidx.compose.foundation.lazy.LazyListState
+) {
+    val green = com.example.ui.components.vakitSuccessGreen()
+    LazyColumn(
+        state = listState,
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("imsakiye_elderly_cards_list"),
+        contentPadding = PaddingValues(top = 4.dp, bottom = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        itemsIndexed(days, key = { index, d -> "elderly_day_${index}_${d.dateIso}" }) { _, day ->
+            val isToday = day.dateIso == todayIso
+            val (_, _, isFriday) = remember(day.dateIso) { parseIsoDayMeta(day.dateIso) }
+
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = if (isToday) green.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(
+                    width = if (isToday) 2.2.dp else 1.2.dp,
+                    color = if (isToday) green else MaterialTheme.colorScheme.outlineVariant
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = day.gregorianDisplay,
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                ),
+                                color = if (isToday) green else MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = day.hijriDisplay,
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium
+                                ),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (isToday) {
+                            Surface(shape = CircleShape, color = green) {
+                                Text(
+                                    text = "BUGÜN",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        } else if (isFriday) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.secondaryContainer
+                            ) {
+                                Text(
+                                    text = "CUMA",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(
+                        thickness = 0.8.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ElderlyImsakiyeCell("İmsak", day.imsak, isToday, Modifier.weight(1f))
+                        ElderlyImsakiyeCell("Güneş", day.gunes, isToday, Modifier.weight(1f))
+                        ElderlyImsakiyeCell("Öğle", day.ogle, isToday, Modifier.weight(1f))
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ElderlyImsakiyeCell("İkindi", day.ikindi, isToday, Modifier.weight(1f))
+                        ElderlyImsakiyeCell("Akşam", day.aksam, isToday, Modifier.weight(1f))
+                        ElderlyImsakiyeCell("Yatsı", day.yatsi, isToday, Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ElderlyImsakiyeCell(
+    label: String,
+    time: String,
+    highlight: Boolean,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (highlight) 0.72f else 0.55f))
+            .padding(vertical = 8.dp, horizontal = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.SemiBold
+            ),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = time,
+            style = com.example.ui.theme.TabularTimeStyle.copy(
+                fontSize = 20.sp,
+                fontWeight = FontWeight.ExtraBold
+            ),
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1
+        )
     }
 }
 
@@ -620,6 +803,7 @@ private fun NextHolidaySpotlightCard(holiday: ReligiousHoliday) {
 
 @Composable
 private fun HolidayTimelineRow(holiday: ReligiousHoliday) {
+    val elderly = LocalElderlyReadingMode.current
     val (dayNum, monthShort) = remember(holiday.gregorianIso) {
         parseIsoDayMonthBadge(holiday.gregorianIso)
     }
@@ -628,7 +812,7 @@ private fun HolidayTimelineRow(holiday: ReligiousHoliday) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 14.dp, vertical = if (elderly) 15.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         // Compact Calendar Tile
@@ -639,7 +823,7 @@ private fun HolidayTimelineRow(holiday: ReligiousHoliday) {
             } else {
                 MaterialTheme.colorScheme.surfaceContainerHigh
             },
-            modifier = Modifier.size(48.dp)
+            modifier = Modifier.size(if (elderly) 56.dp else 48.dp)
         ) {
             Column(
                 modifier = Modifier.fillMaxSize(),
@@ -650,8 +834,9 @@ private fun HolidayTimelineRow(holiday: ReligiousHoliday) {
                     text = dayNum,
                     style = MaterialTheme.typography.titleSmall.copy(
                         fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = if (elderly) 18.sp else 14.sp,
                         fontWeight = FontWeight.Bold,
-                        lineHeight = 16.sp
+                        lineHeight = if (elderly) 20.sp else 16.sp
                     ),
                     color = if (isSoon) {
                         MaterialTheme.colorScheme.onPrimaryContainer
@@ -662,9 +847,9 @@ private fun HolidayTimelineRow(holiday: ReligiousHoliday) {
                 Text(
                     text = monthShort,
                     style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 9.5.sp,
+                        fontSize = if (elderly) 11.5.sp else 9.5.sp,
                         fontWeight = FontWeight.SemiBold,
-                        lineHeight = 11.sp
+                        lineHeight = if (elderly) 13.sp else 11.sp
                     ),
                     color = if (isSoon) {
                         MaterialTheme.colorScheme.primary
@@ -681,15 +866,20 @@ private fun HolidayTimelineRow(holiday: ReligiousHoliday) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = holiday.name,
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontSize = if (elderly) 18.sp else 14.5.sp,
+                    fontWeight = if (elderly) FontWeight.Bold else FontWeight.SemiBold
+                ),
                 color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
+                maxLines = if (elderly) 2 else 1,
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = holiday.hijriDisplay,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontSize = if (elderly) 14.5.sp else 12.sp
+                ),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis

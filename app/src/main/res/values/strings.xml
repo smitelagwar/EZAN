@@ -57,17 +57,21 @@
 
     <!-- Qibla Screen -->
     <string name="qibla_title">Kıble Pusulası</string>
-    <string name="qibla_bearing_label">Kıble Açısı</string>
-    <string name="qibla_distance_label">Kabe Mesafesi</string>
     <string name="qibla_aligned_status">Kıble yönündesiniz</string>
     <string name="qibla_turn_right">Sağa dönün</string>
     <string name="qibla_turn_left">Sola dönün</string>
     <string name="qibla_sensor_unavailable_title">Manyetik Sensör Bulunamadı</string>
-    <string name="qibla_sensor_unavailable_desc">Cihazınızda pusula sensörü yok veya devre dışı. Aşağıdaki sabit derece rehberini (Kuzey\'e göre saat yönünde) kullanabilirsiniz.</string>
-    <string name="qibla_calibration_hint">Daha yüksek hassasiyet için telefonunuzu havada 8 şeklinde yavaşça hareket ettirin.</string>
-    <string name="qibla_accuracy_high">Sensör Hassasiyeti: Yüksek</string>
-    <string name="qibla_accuracy_medium">Sensör Hassasiyeti: Orta</string>
-    <string name="qibla_accuracy_low">Kalibrasyon Önerilir</string>
+    <string name="qibla_sensor_unavailable_desc">Bu cihazda pusula sensörü algılanamadı.</string>
+    <string name="qibla_sensor_unavailable_status">Pusula sensörü kullanılamıyor</string>
+    <string name="qibla_sensor_precision_title">Sensör Hassasiyeti</string>
+    <string name="qibla_accuracy_high_short">Yüksek</string>
+    <string name="qibla_accuracy_medium_short">Orta</string>
+    <string name="qibla_accuracy_low_short">Düşük</string>
+    <string name="qibla_accuracy_high_hint">Yüksek · Doğru ölçüm için hazır</string>
+    <string name="qibla_accuracy_medium_hint">Orta · 8 çizerek iyileştirebilirsiniz</string>
+    <string name="qibla_accuracy_low_hint">Düşük · 8 çizerek kalibre edin</string>
+    <string name="qibla_calibrate_action">Kalibre Et</string>
+    <string name="qibla_compass_disclaimer">Telefonun pusulasını kullanır; sonuç cihaz pusulasının doğruluğuna göre değişebilir.</string>
 
     <!-- Settings & Audio Screen -->
     <string name="settings_title">Ayarlar</string>
@@ -168,6 +172,7 @@
     <string name="oobe_continue_button">Devam Et</string>
     <string name="oobe_finish_button">ezan vakti\'ni başlat</string>
     <string name="oobe_skip_button">Şimdilik Geç</string>
+    <string name="oobe_quick_finish">Hızlı Bitir</string>
     <string name="oobe_back_cd">Önceki adım</string>
     <string name="oobe_replay_title">Kurulum Sihirbazını Tekrar Aç</string>
     <string name="oobe_replay_desc">Açılış animasyonunu ve 5 adımlı kurulum rehberini istediğiniz zaman tekrar çalıştırın.</string>
@@ -181,6 +186,8 @@
     <!-- Live Countdown Notification, Mute Today, Ramadan & Animations -->
     <string name="notif_channel_live_countdown_name">Canlı Geri Sayım</string>
     <string name="notif_channel_live_countdown_desc">Bildirim çubuğu ve kilit ekranında sıradaki vakte kalan süreyi sessizce gösterir.</string>
+    <string name="notif_channel_live_update_name">Canlı Güncelleme (Android 16)</string>
+    <string name="notif_channel_live_update_desc">Durum çubuğu çipi ve kilit ekranı ilerleme çubuğu ile sessiz vakit geri sayımı.</string>
     <string name="notif_sahur_title">Sahur · İmsaka %1$d dk</string>
     <string name="notif_sahur_body">İmsak %1$s</string>
     <string name="mute_today_cd">Bugünlük sustur</string>
@@ -188,4 +195,11 @@
     <string name="silence_screen_button">Sustur</string>
     <string name="silence_screen_button_cd">Çalan ezan veya zil sesini sustur</string>
     <string name="silence_screen_completed">Tamamlandı</string>
+    <string name="settings_cat_live_notif">Canlı Güncelleme &amp; Bildirim</string>
+    <string name="shortcut_mute_today_short">Bugünlük Sustur</string>
+    <string name="shortcut_mute_today_long">Bugünlük Tüm Sesleri Sustur</string>
+    <string name="shortcut_unmute_today_short">Sesleri Aç</string>
+    <string name="shortcut_unmute_today_long">Bugünlük Susturmayı Kaldır</string>
+    <string name="shortcut_qibla_short">Kıble Pusulası</string>
+    <string name="shortcut_qibla_long">Kıble Pusulasını Aç</string>
 </resources>

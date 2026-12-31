@@ -63,6 +63,10 @@ class BootCompletedReceiver : BroadcastReceiver() {
                         tomorrow = tomorrowTimes,
                         now = now
                     )
+                    com.example.shortcuts.AppShortcutManager.syncDynamicShortcuts(
+                        context = context,
+                        isMutedToday = prefs.isGloballyMuted(todayTimes.dateIso, now.timeInMillis)
+                    )
                     com.example.widget.VakitWidgetProvider.requestUpdateAll(context)
                     com.example.work.DiyanetWorkScheduler.syncSchedule(context, prefs.backgroundAutoRefreshEnabled)
                 }

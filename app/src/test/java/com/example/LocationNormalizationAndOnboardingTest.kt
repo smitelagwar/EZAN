@@ -268,15 +268,17 @@ class LocationNormalizationAndOnboardingTest {
         }
         composeTestRule.waitForIdle()
 
-        composeTestRule.onNodeWithTag("oobe_filter_all").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("oobe_filter_neighborhood").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("oobe_filter_village").assertIsDisplayed()
+        // Simplified beginner-friendly list: center + neighborhoods + villages visible directly
         composeTestRule.onNodeWithTag("oobe_locality_${centerLocality.id}").assertIsDisplayed()
         composeTestRule.onNodeWithText("Aşağınohutu").assertIsDisplayed()
-
-        // Filter exclusively to villages -> Alaca stays visible
-        composeTestRule.onNodeWithTag("oobe_filter_village").performClick()
-        composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("Alaca").assertIsDisplayed()
+
+        // Removed clutter: no filter chips, no breadcrumb chips, no map reset button
+        composeTestRule.onNodeWithTag("oobe_filter_all").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("oobe_filter_neighborhood").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("oobe_filter_village").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("oobe_back_provinces_chip").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("oobe_back_districts_chip").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("turkey_map_reset_btn").assertDoesNotExist()
     }
 }

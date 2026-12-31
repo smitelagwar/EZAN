@@ -86,6 +86,12 @@ object PrayerAlarmScheduler {
             cancelAlarm(context, alarmManager, reminderReqCode)
 
             val todayTrigger = triggerMillisFor(nowCal, today.timeFor(type))
+            val suppressMainToday = prefs.isPrayerSuppressedAt(
+                type = type,
+                triggerDateIso = today.dateIso,
+                triggerMillis = todayTrigger,
+                todayIso = today.dateIso
+            )
 
             // 1. Main on-time prayer alarm (scheduled when on-time alert is SOUND or VIBRATE)
             if (config.alertMode != AlertMode.SILENT) {
@@ -100,9 +106,9 @@ object PrayerAlarmScheduler {
                         nowMillis = nowMillis,
                         temkinOffsetMinutes = prefs.temkinOffsetMinutes,
                         deltaMillis = 0L,
-                        skipToday = mutedToday
+                        skipToday = suppressMainToday
                     )
-                } else if (!mutedToday && todayTrigger > nowMillis + 5_000L) {
+                } else if (!suppressMainToday && todayTrigger > nowMillis + 5_000L) {
                     todayTrigger to today.timeFor(type)
                 } else {
                     triggerMillisFor(tomorrowCal, tomorrow.timeFor(type)) to tomorrow.timeFor(type)
@@ -128,6 +134,13 @@ object PrayerAlarmScheduler {
             // 2. Pre-prayer reminder alarm (independent of on-time alert; works even if on-time is off)
             if (config.isPreReminderActive(prefs.preReminderEnabled)) {
                 val offsetMs = config.preReminderMinutes * 60_000L
+                val todayRemTrigger = todayTrigger - offsetMs
+                val suppressPreToday = prefs.isPrayerSuppressedAt(
+                    type = type,
+                    triggerDateIso = today.dateIso,
+                    triggerMillis = todayRemTrigger,
+                    todayIso = today.dateIso
+                )
                 val avoidFridayForPre = type == PrayerType.OGLE && prefs.fridayReminderEnabled
                 val (remTrigger, remTimeStr) = if (avoidFridayForPre) {
                     resolveNextTriggerAvoidingFriday(
@@ -139,11 +152,10 @@ object PrayerAlarmScheduler {
                         nowMillis = nowMillis,
                         temkinOffsetMinutes = prefs.temkinOffsetMinutes,
                         deltaMillis = -offsetMs,
-                        skipToday = mutedToday
+                        skipToday = suppressPreToday
                     )
                 } else {
-                    val todayRemTrigger = todayTrigger - offsetMs
-                    if (!mutedToday && todayRemTrigger > nowMillis + 5_000L) {
+                    if (!suppressPreToday && todayRemTrigger > nowMillis + 5_000L) {
                         todayRemTrigger to today.timeFor(type)
                     } else {
                         (triggerMillisFor(tomorrowCal, tomorrow.timeFor(type)) - offsetMs) to tomorrow.timeFor(type)
@@ -242,6 +254,9 @@ object PrayerAlarmScheduler {
             prefs.fridayAutoSilentEnabled,
             prefs.fridayAutoSilentDurationMinutes,
             prefs.mutedUntilDateIso.orEmpty(),
+            prefs.mutedUntilEpochMillis,
+            prefs.skippedPrayersDateIso.orEmpty(),
+            prefs.skippedPrayersToday.joinToString(",") { it.key },
             prefs.sahurAlarmEnabled,
             prefs.sahurAlarmMinutesBeforeImsak,
             prefs.sahurAlarmSoundId,
@@ -282,7 +297,13 @@ object PrayerAlarmScheduler {
 
         val offsetMs = prefs.sahurAlarmMinutesBeforeImsak * 60_000L
         val todaySahurTrigger = triggerMillisFor(nowCal, today.imsak) - offsetMs
-        val (triggerAt, imsakTime) = if (!mutedToday && todaySahurTrigger > nowMillis + 5_000L) {
+        val suppressSahurToday = mutedToday || prefs.isPrayerSuppressedAt(
+            type = PrayerType.IMSAK,
+            triggerDateIso = today.dateIso,
+            triggerMillis = todaySahurTrigger,
+            todayIso = today.dateIso
+        )
+        val (triggerAt, imsakTime) = if (!suppressSahurToday && todaySahurTrigger > nowMillis + 5_000L) {
             todaySahurTrigger to today.imsak
         } else {
             (triggerMillisFor(tomorrowCal, tomorrow.imsak) - offsetMs) to tomorrow.imsak

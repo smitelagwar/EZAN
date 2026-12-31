@@ -41,6 +41,7 @@ import com.example.model.AlertMode
 import com.example.model.AnimationLevel
 import com.example.model.BuiltInSounds
 import com.example.model.FastingViewMode
+import com.example.model.LiveNotificationStyle
 import com.example.model.PrayerType
 import com.example.model.ThemeMode
 import com.example.ui.VakitUiState
@@ -53,6 +54,7 @@ import com.example.ui.screens.settings.SettingsDivider
 import com.example.ui.screens.settings.SettingsFooterSpacer
 import com.example.ui.screens.settings.SettingsGrid
 import com.example.ui.screens.settings.SettingsGroupCard
+import com.example.ui.screens.settings.SettingsLiveNotificationPage
 import com.example.ui.screens.settings.SettingsLocationAppearancePage
 import com.example.ui.screens.settings.SettingsNavRow
 import com.example.ui.screens.settings.SettingsSectionHeader
@@ -86,6 +88,11 @@ enum class SettingsCategory(
         key = "battery_device",
         labelRes = R.string.settings_cat_battery_device,
         iconRes = R.drawable.ic_vakit_battery
+    ),
+    LIVE_NOTIFICATION(
+        key = "live_notification",
+        labelRes = R.string.settings_cat_live_notif,
+        iconRes = R.drawable.ic_vakit_sparkle
     )
 }
 
@@ -93,6 +100,8 @@ enum class SettingsCategory(
 fun SettingsScreen(
     state: VakitUiState,
     onOpenCityPicker: () -> Unit,
+    onQuickRefreshLocation: () -> Unit = {},
+    onToggleTravelAutoLocation: (Boolean) -> Unit = {},
     onSync30Days: () -> Unit,
     onSyncAnnualCache: () -> Unit,
     onCancelAnnualCache: () -> Unit = {},
@@ -100,6 +109,9 @@ fun SettingsScreen(
     onToggleBackgroundAutoRefresh: (Boolean) -> Unit,
     onPinHomeWidget: () -> Unit,
     onToggleElderlyReadingMode: (Boolean) -> Unit,
+    onToggleAppBrightness: (Boolean) -> Unit = {},
+    onChangeAppBrightnessPercent: (Int) -> Unit = {},
+    onPreviewAppBrightnessPercent: (Int?) -> Unit = {},
     onChangeEzanVolumePercent: (Int) -> Unit,
     onPreviewCurrentEzanVolume: () -> Unit,
     onToggleFadeInEzan: (Boolean) -> Unit = {},
@@ -144,6 +156,14 @@ fun SettingsScreen(
     onSelectThemeMode: (ThemeMode) -> Unit,
     onSelectAnimationLevel: (AnimationLevel) -> Unit,
     onToggleLiveCountdownNotification: (Boolean) -> Unit,
+    onSelectLiveNotificationStyle: (LiveNotificationStyle) -> Unit = {},
+    onToggleLiveNotificationPromoted: (Boolean) -> Unit = {},
+    onToggleLiveNotificationShowCity: (Boolean) -> Unit = {},
+    onToggleLiveNotificationShowNextTime: (Boolean) -> Unit = {},
+    onToggleLiveNotificationShowQuickActions: (Boolean) -> Unit = {},
+    onToggleLiveNotificationShowOnLockScreen: (Boolean) -> Unit = {},
+    onOpenLiveUpdateSettings: () -> Unit = {},
+    onPinMuteShortcut: () -> Unit = {},
     onToggleMuteToday: () -> Unit,
     onSelectFastingViewMode: (FastingViewMode) -> Unit,
     onToggleSahurAlarm: (Boolean) -> Unit,
@@ -251,12 +271,17 @@ fun SettingsScreen(
                     SettingsCategory.LOCATION_DISPLAY -> SettingsLocationAppearancePage(
                         state = state,
                         onOpenCityPicker = onOpenCityPicker,
+                        onQuickRefreshLocation = onQuickRefreshLocation,
+                        onToggleTravelAutoLocation = onToggleTravelAutoLocation,
                         onSync30Days = onSync30Days,
                         onSyncAnnualCache = onSyncAnnualCache,
                         onCancelAnnualCache = onCancelAnnualCache,
                         onClearPrayerCache = onClearPrayerCache,
                         onToggleBackgroundAutoRefresh = onToggleBackgroundAutoRefresh,
                         onToggleElderlyReadingMode = onToggleElderlyReadingMode,
+                        onToggleAppBrightness = onToggleAppBrightness,
+                        onChangeAppBrightnessPercent = onChangeAppBrightnessPercent,
+                        onPreviewAppBrightnessPercent = onPreviewAppBrightnessPercent,
                         onSelectThemeMode = onSelectThemeMode,
                         onSelectAnimationLevel = onSelectAnimationLevel,
                         onChangeTemkinOffset = onChangeTemkinOffset,
@@ -283,6 +308,20 @@ fun SettingsScreen(
                         onSync30Days = onSync30Days,
                         onOpenSoundSettings = { activeSubPage = SettingsCategory.EZAN_SOUND },
                         onSendTestNotification = onSendTestNotification,
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    SettingsCategory.LIVE_NOTIFICATION -> SettingsLiveNotificationPage(
+                        state = state,
+                        onToggleLiveCountdownNotification = onToggleLiveCountdownNotification,
+                        onSelectLiveNotificationStyle = onSelectLiveNotificationStyle,
+                        onToggleLiveNotificationPromoted = onToggleLiveNotificationPromoted,
+                        onToggleLiveNotificationShowCity = onToggleLiveNotificationShowCity,
+                        onToggleLiveNotificationShowNextTime = onToggleLiveNotificationShowNextTime,
+                        onToggleLiveNotificationShowQuickActions = onToggleLiveNotificationShowQuickActions,
+                        onToggleLiveNotificationShowOnLockScreen = onToggleLiveNotificationShowOnLockScreen,
+                        onOpenLiveUpdateSettings = onOpenLiveUpdateSettings,
+                        onPinMuteShortcut = onPinMuteShortcut,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -382,6 +421,18 @@ private fun SettingsHubContent(
                         onCheckedChange = onToggleLiveCountdownNotification,
                         switchTag = "live_countdown_switch"
                     )
+                    SettingsDivider(insetToText = true)
+                    SettingsNavRow(
+                        iconRes = SettingsCategory.LIVE_NOTIFICATION.iconRes,
+                        title = "Bildirimi Özelleştir & Kısayollar",
+                        trailingValue = if (prefs.liveCountdownNotificationEnabled) {
+                            prefs.liveNotificationStyle.label
+                        } else {
+                            "Özelleştir"
+                        },
+                        onClick = { onOpenSubPage(SettingsCategory.LIVE_NOTIFICATION) },
+                        testTag = "settings_tab_${SettingsCategory.LIVE_NOTIFICATION.key}"
+                    )
                 }
             }
         }
@@ -394,7 +445,17 @@ private fun SettingsHubContent(
                     SettingsNavRow(
                         iconRes = SettingsCategory.LOCATION_DISPLAY.iconRes,
                         title = stringResource(SettingsCategory.LOCATION_DISPLAY.labelRes),
-                        trailingValue = "${state.selectedCity.province} · $themeSummary",
+                        trailingValue = buildString {
+                            append(state.selectedCity.province)
+                            append(" · ")
+                            append(themeSummary)
+                            if (prefs.appBrightnessEnabled) {
+                                append(" · ")
+                                append(if (prefs.appBrightnessPercent >= 100) "Maks" else "%${prefs.appBrightnessPercent}")
+                            } else if (prefs.travelAutoLocationEnabled) {
+                                append(" · Seyahat")
+                            }
+                        },
                         onClick = { onOpenSubPage(SettingsCategory.LOCATION_DISPLAY) },
                         testTag = "settings_tab_${SettingsCategory.LOCATION_DISPLAY.key}"
                     )

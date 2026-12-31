@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="shortcut_mute_today"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_mute_today"
+        android:shortcutShortLabel="@string/shortcut_mute_today_short"
+        android:shortcutLongLabel="@string/shortcut_mute_today_long"
+        android:shortcutDisabledMessage="@string/shortcut_mute_today_short">
+        <intent
+            android:action="com.example.action.SHORTCUT_TOGGLE_MUTE_TODAY"
+            android:targetPackage="com.aistudio.vakit.ezantr"
+            android:targetClass="com.example.MainActivity" />
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="shortcut_qibla"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_qibla"
+        android:shortcutShortLabel="@string/shortcut_qibla_short"
+        android:shortcutLongLabel="@string/shortcut_qibla_long"
+        android:shortcutDisabledMessage="@string/shortcut_qibla_short">
+        <intent
+            android:action="com.example.action.SHORTCUT_OPEN_QIBLA"
+            android:targetPackage="com.aistudio.vakit.ezantr"
+            android:targetClass="com.example.MainActivity" />
+    </shortcut>
+</shortcuts>

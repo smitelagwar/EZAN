@@ -130,11 +130,11 @@ fun LuminousStageBackdrop(
     val isNightBlack = stageTheme.background == LogoMorphPalette.NightBlack
 
     // Harmonious, refined light tones matched to the official palette
-    val topCanopyColor = if (isNightBlack) Color(0xFF172220) else Color(0xFF165749)
+    val topCanopyColor = if (isNightBlack) Color(0xFF172220) else Color(0xFF175E4E)
     val midSanctuaryColor = stageTheme.background
-    val bottomDepthColor = if (isNightBlack) Color(0xFF090B0C) else Color(0xFF07211C)
-    val warmGoldLight = Color(0xFFF3E2BA)
-    val emeraldGlow = if (isNightBlack) Color(0xFF1CC89A) else Color(0xFF22D3A4)
+    val bottomDepthColor = if (isNightBlack) Color(0xFF07090A) else Color(0xFF051814)
+    val warmGoldLight = Color(0xFFF6E6BE)
+    val emeraldGlow = if (isNightBlack) Color(0xFF1CC89A) else Color(0xFF24D8A7)
 
     val safeIntensity = intensity.coerceIn(0f, 1.2f)
 
@@ -154,7 +154,7 @@ fun LuminousStageBackdrop(
             brush = Brush.verticalGradient(
                 colorStops = arrayOf(
                     0.0f to topCanopyColor,
-                    0.46f to midSanctuaryColor,
+                    0.44f to midSanctuaryColor,
                     1.0f to bottomDepthColor
                 )
             )
@@ -163,26 +163,26 @@ fun LuminousStageBackdrop(
         // 2. Subtle overhead dawn light canopy beam descending toward the hero logo
         val beamSwayX = sin(orbitAngle * PI / 180.0).toFloat() * (w * 0.045f)
         beamPath.reset()
-        beamPath.moveTo(w * 0.24f + beamSwayX, 0f)
-        beamPath.lineTo(w * 0.76f + beamSwayX, 0f)
-        beamPath.lineTo(w * 0.92f + beamSwayX * 0.4f, h * 0.66f)
-        beamPath.lineTo(w * 0.08f + beamSwayX * 0.4f, h * 0.66f)
+        beamPath.moveTo(w * 0.22f + beamSwayX, 0f)
+        beamPath.lineTo(w * 0.78f + beamSwayX, 0f)
+        beamPath.lineTo(w * 0.94f + beamSwayX * 0.4f, h * 0.68f)
+        beamPath.lineTo(w * 0.06f + beamSwayX * 0.4f, h * 0.68f)
         beamPath.close()
         drawPath(
             path = beamPath,
             brush = Brush.verticalGradient(
                 colors = listOf(
-                    warmGoldLight.copy(alpha = (0.09f + 0.03f * breathPhase) * safeIntensity),
-                    emeraldGlow.copy(alpha = (0.045f + 0.02f * breathPhase) * safeIntensity),
+                    warmGoldLight.copy(alpha = (0.11f + 0.035f * breathPhase) * safeIntensity),
+                    emeraldGlow.copy(alpha = (0.055f + 0.02f * breathPhase) * safeIntensity),
                     Color.Transparent
                 ),
                 startY = 0f,
-                endY = h * 0.64f
+                endY = h * 0.66f
             )
         )
 
         // 3. Outer breathing emerald sanctuary bloom
-        val outerRadius = (minDim * (0.72f + 0.06f * breathPhase)).coerceAtLeast(1f)
+        val outerRadius = (minDim * (0.74f + 0.06f * breathPhase)).coerceAtLeast(1f)
         val driftOffset = Offset(
             x = focal.x + cos(orbitAngle * PI / 180.0).toFloat() * 10.dp.toPx(),
             y = focal.y + sin(orbitAngle * PI / 180.0).toFloat() * 8.dp.toPx()
@@ -190,8 +190,8 @@ fun LuminousStageBackdrop(
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    emeraldGlow.copy(alpha = (0.20f + 0.06f * breathPhase) * safeIntensity),
-                    emeraldGlow.copy(alpha = (0.07f + 0.02f * breathPhase) * safeIntensity),
+                    emeraldGlow.copy(alpha = (0.22f + 0.06f * breathPhase) * safeIntensity),
+                    emeraldGlow.copy(alpha = (0.08f + 0.025f * breathPhase) * safeIntensity),
                     Color.Transparent
                 ),
                 center = driftOffset,
@@ -202,12 +202,12 @@ fun LuminousStageBackdrop(
         )
 
         // 4. Inner warm golden-sand backlight halo directly behind the emblem
-        val innerRadius = (minDim * (0.42f + 0.045f * breathPhase)).coerceAtLeast(1f)
+        val innerRadius = (minDim * (0.43f + 0.045f * breathPhase)).coerceAtLeast(1f)
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    warmGoldLight.copy(alpha = (0.22f + 0.07f * breathPhase) * safeIntensity),
-                    warmGoldLight.copy(alpha = (0.08f + 0.03f * breathPhase) * safeIntensity),
+                    warmGoldLight.copy(alpha = (0.26f + 0.08f * breathPhase) * safeIntensity),
+                    warmGoldLight.copy(alpha = (0.095f + 0.035f * breathPhase) * safeIntensity),
                     Color.Transparent
                 ),
                 center = focal,
@@ -217,43 +217,78 @@ fun LuminousStageBackdrop(
             center = focal
         )
 
-        // 5. Minimal concentric sacred luminous halo rings with a slow rotating light glint
-        val ring1Radius = minDim * (0.33f + 0.014f * breathPhase)
-        val ring2Radius = minDim * (0.45f + 0.018f * (1f - breathPhase))
+        // 5. Sacred concentric medallion rings + delicate rotating 8-point Rub el Hizb filigree
+        val ring1Radius = minDim * (0.335f + 0.014f * breathPhase)
+        val ring2Radius = minDim * (0.455f + 0.018f * (1f - breathPhase))
+
+        // Subtle dual-square 8-point geometric star (zero allocations via drawRect + rotate)
+        val filigreeSide = ring1Radius * 1.46f
+        val filigreeTopLeft = Offset(focal.x - filigreeSide * 0.5f, focal.y - filigreeSide * 0.5f)
+        val filigreeSize = androidx.compose.ui.geometry.Size(filigreeSide, filigreeSide)
+        val filigreeStroke = Stroke(width = 0.85.dp.toPx())
+        val filigreeColor = warmGoldLight.copy(alpha = (0.11f + 0.04f * breathPhase) * safeIntensity)
+        rotate(degrees = orbitAngle * 0.25f, pivot = focal) {
+            drawRect(
+                color = filigreeColor,
+                topLeft = filigreeTopLeft,
+                size = filigreeSize,
+                style = filigreeStroke
+            )
+        }
+        rotate(degrees = orbitAngle * 0.25f + 45f, pivot = focal) {
+            drawRect(
+                color = filigreeColor,
+                topLeft = filigreeTopLeft,
+                size = filigreeSize,
+                style = filigreeStroke
+            )
+        }
 
         rotate(degrees = orbitAngle, pivot = focal) {
             drawCircle(
                 brush = Brush.sweepGradient(
                     colorStops = arrayOf(
-                        0.0f to warmGoldLight.copy(alpha = 0.36f * safeIntensity),
-                        0.18f to warmGoldLight.copy(alpha = 0.10f * safeIntensity),
-                        0.50f to emeraldGlow.copy(alpha = 0.07f * safeIntensity),
-                        0.78f to warmGoldLight.copy(alpha = 0.09f * safeIntensity),
-                        1.0f to warmGoldLight.copy(alpha = 0.36f * safeIntensity)
+                        0.0f to warmGoldLight.copy(alpha = 0.44f * safeIntensity),
+                        0.18f to warmGoldLight.copy(alpha = 0.12f * safeIntensity),
+                        0.50f to emeraldGlow.copy(alpha = 0.08f * safeIntensity),
+                        0.78f to warmGoldLight.copy(alpha = 0.10f * safeIntensity),
+                        1.0f to warmGoldLight.copy(alpha = 0.44f * safeIntensity)
                     ),
                     center = focal
                 ),
                 radius = ring1Radius,
                 center = focal,
-                style = Stroke(width = 1.15.dp.toPx())
+                style = Stroke(width = 1.25.dp.toPx())
             )
+            // 4 luminous cardinal beads orbiting delicately along the inner medallion ring
+            val beadR = 2.1.dp.toPx()
+            for (k in 0 until 4) {
+                val rad = k * (PI / 2.0)
+                val bx = focal.x + cos(rad).toFloat() * ring1Radius
+                val by = focal.y + sin(rad).toFloat() * ring1Radius
+                drawCircle(
+                    color = warmGoldLight.copy(alpha = (if (k == 0) 0.72f else 0.34f) * safeIntensity),
+                    radius = if (k == 0) beadR * 1.25f else beadR,
+                    center = Offset(bx, by)
+                )
+            }
         }
 
         rotate(degrees = -orbitAngle * 0.65f, pivot = focal) {
             drawCircle(
                 brush = Brush.sweepGradient(
                     colorStops = arrayOf(
-                        0.0f to emeraldGlow.copy(alpha = 0.26f * safeIntensity),
+                        0.0f to emeraldGlow.copy(alpha = 0.28f * safeIntensity),
                         0.25f to Color.Transparent,
-                        0.55f to warmGoldLight.copy(alpha = 0.18f * safeIntensity),
+                        0.55f to warmGoldLight.copy(alpha = 0.22f * safeIntensity),
                         0.82f to Color.Transparent,
-                        1.0f to emeraldGlow.copy(alpha = 0.26f * safeIntensity)
+                        1.0f to emeraldGlow.copy(alpha = 0.28f * safeIntensity)
                     ),
                     center = focal
                 ),
                 radius = ring2Radius,
                 center = focal,
-                style = Stroke(width = 0.9.dp.toPx())
+                style = Stroke(width = 0.95.dp.toPx())
             )
         }
 

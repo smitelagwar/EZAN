@@ -286,23 +286,10 @@ internal fun LocationStepContent(
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        // 2. FIXED-POSITION, FIXED-HEIGHT LIVE INTERACTIVE TURKEY MAP
-        // Stays permanently anchored at the top — never grows, shrinks, or unmounts!
+        // 2. FIXED-POSITION, FIXED-HEIGHT READ-ONLY TURKEY PREVIEW MAP
         InteractiveTurkeyMap(
             target = mapTarget,
             isDarkMap = true,
-            onTapProvince = { province ->
-                if (!state.onboardingLocationConfirmed) {
-                    onSelectProvince(province)
-                }
-            },
-            onResetToTurkey = {
-                if (state.onboardingLocationConfirmed) {
-                    onResetSelectedLocation()
-                } else {
-                    onBackToProvinces()
-                }
-            },
             modifier = Modifier
                 .fillMaxWidth()
                 .height(214.dp)
@@ -317,19 +304,19 @@ internal fun LocationStepContent(
                 if (targetState) {
                     (scaleIn(
                         initialScale = 0.96f,
-                        animationSpec = tween(240, easing = LocationMotionEase)
-                    ) + fadeIn(tween(200))) togetherWith (scaleOut(
+                        animationSpec = tween(220, easing = LocationMotionEase)
+                    ) + fadeIn(tween(180))) togetherWith (scaleOut(
                         targetScale = 0.98f,
-                        animationSpec = tween(160, easing = FastOutSlowInEasing)
-                    ) + fadeOut(tween(130)))
+                        animationSpec = tween(140, easing = FastOutSlowInEasing)
+                    ) + fadeOut(tween(110)))
                 } else {
                     (scaleIn(
                         initialScale = 0.98f,
-                        animationSpec = tween(220, easing = LocationMotionEase)
-                    ) + fadeIn(tween(190))) togetherWith (scaleOut(
+                        animationSpec = tween(200, easing = LocationMotionEase)
+                    ) + fadeIn(tween(170))) togetherWith (scaleOut(
                         targetScale = 0.96f,
-                        animationSpec = tween(150, easing = FastOutSlowInEasing)
-                    ) + fadeOut(tween(120)))
+                        animationSpec = tween(130, easing = FastOutSlowInEasing)
+                    ) + fadeOut(tween(105)))
                 }
             },
             modifier = Modifier
@@ -350,9 +337,7 @@ internal fun LocationStepContent(
                     onSelectProvince = onSelectProvince,
                     onSelectDistrict = onSelectDistrict,
                     onConfirmLocality = onConfirmLocality,
-                    onConfirmPlaceResult = onConfirmPlaceResult,
-                    onBackToProvinces = onBackToProvinces,
-                    onBackToDistricts = onBackToDistricts
+                    onConfirmPlaceResult = onConfirmPlaceResult
                 )
             }
         }
@@ -368,11 +353,6 @@ private fun ConfirmedLocationPane(
     val city = state.selectedCity
     val regionTrail = remember(city.fullRegionCaption) {
         city.fullRegionCaption.replace(" / ", "  ›  ")
-    }
-    val coordLat = state.pickerMapLat?.takeIf { it.isFinite() } ?: city.latitude
-    val coordLon = state.pickerMapLon?.takeIf { it.isFinite() } ?: city.longitude
-    val coordLabel = remember(coordLat, coordLon) {
-        String.format(Locale.US, "%.3f°K  ·  %.3f°D", coordLat, coordLon)
     }
 
     Column(
@@ -433,7 +413,7 @@ private fun ConfirmedLocationPane(
                                 overflow = TextOverflow.Ellipsis
                             )
                             if (city.fullRegionCaption != city.displayName) {
-                                Spacer(modifier = Modifier.height(2.dp))
+                                Spacer(modifier = Modifier.height(3.dp))
                                 Text(
                                     text = regionTrail,
                                     style = MaterialTheme.typography.bodyMedium,
@@ -442,15 +422,6 @@ private fun ConfirmedLocationPane(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = coordLabel,
-                                style = TabularTimeStyle.copy(
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Medium
-                                ),
-                                color = VakitBrandColors.EmeraldEnd.copy(alpha = 0.85f)
-                            )
                         }
                     }
 
@@ -528,16 +499,9 @@ private fun BrowseLocationPane(
     onSelectProvince: (TurkishCity) -> Unit,
     onSelectDistrict: (DistrictOption) -> Unit,
     onConfirmLocality: (LocalityOption) -> Unit,
-    onConfirmPlaceResult: (PlaceSearchResult) -> Unit,
-    onBackToProvinces: () -> Unit,
-    onBackToDistricts: () -> Unit
+    onConfirmPlaceResult: (PlaceSearchResult) -> Unit
 ) {
     val isSearching = state.placeSearchQuery.trim().length >= 2
-
-    // Category filter chip state for Level 3 (resets whenever district changes)
-    var selectedLocalityFilter by remember(state.pickerDistrict?.name, state.pickerProvince?.plateCode) {
-        mutableStateOf<LocalityKind?>(null)
-    }
 
     val stageKey = remember(isSearching, state.pickerProvince?.id, state.pickerDistrict?.name) {
         when {
@@ -548,19 +512,23 @@ private fun BrowseLocationPane(
         }
     }
 
-    // Pre-compute counts for Level 3 quick filter/legend bar
-    val neighborhoodCount = remember(state.pickerLocalities) {
-        state.pickerLocalities.count { it.kind == LocalityKind.NEIGHBORHOOD }
+    val centerLocalities = remember(state.pickerLocalities) {
+        state.pickerLocalities.filter { it.kind == LocalityKind.CENTER }
     }
-    val townCount = remember(state.pickerLocalities) {
-        state.pickerLocalities.count { it.kind == LocalityKind.TOWN }
+    val otherLocalities = remember(state.pickerLocalities) {
+        state.pickerLocalities
+            .filter { it.kind != LocalityKind.CENTER }
+            .sortedWith(
+                compareBy<LocalityOption> {
+                    when (it.kind) {
+                        LocalityKind.NEIGHBORHOOD -> 0
+                        LocalityKind.TOWN -> 1
+                        LocalityKind.VILLAGE -> 2
+                        LocalityKind.CENTER -> -1
+                    }
+                }.thenBy { it.name.lowercase(Locale("tr", "TR")) }
+            )
     }
-    val villageCount = remember(state.pickerLocalities) {
-        state.pickerLocalities.count { it.kind == LocalityKind.VILLAGE }
-    }
-    val showLocalityCategoryChips = !isSearching &&
-        stageKey.depth == 2 &&
-        (neighborhoodCount > 0 || townCount > 0 || villageCount > 0)
 
     Column(modifier = Modifier.fillMaxSize()) {
 
@@ -610,158 +578,23 @@ private fun BrowseLocationPane(
                 .testTag("oobe_location_search")
         )
 
-        // Smooth Animated Breadcrumbs
-        AnimatedVisibility(
-            visible = !isSearching && (state.pickerProvince != null || state.pickerDistrict != null),
-            enter = expandVertically(tween(200, easing = LocationMotionEase)) + fadeIn(tween(180)),
-            exit = shrinkVertically(tween(150)) + fadeOut(tween(120))
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (state.pickerProvince != null) {
-                    TactilePillButton(
-                        onClick = onBackToProvinces,
-                        containerColor = VakitBrandColors.ObsidianSurface,
-                        borderColor = VakitBrandColors.ObsidianBorder.copy(alpha = 0.7f),
-                        testTag = "oobe_back_provinces_chip"
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_vakit_arrow_back),
-                            contentDescription = null,
-                            tint = VakitBrandColors.TextSecondary,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(
-                            text = "İller",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = VakitBrandColors.TextPrimary
-                        )
-                    }
-                }
-                if (state.pickerDistrict != null) {
-                    TactilePillButton(
-                        onClick = onBackToDistricts,
-                        containerColor = VakitBrandColors.ObsidianSurface,
-                        borderColor = VakitBrandColors.ObsidianBorder.copy(alpha = 0.7f),
-                        testTag = "oobe_back_districts_chip"
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_vakit_arrow_back),
-                            contentDescription = null,
-                            tint = VakitBrandColors.TextSecondary,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(
-                            text = state.pickerProvince?.province ?: "İlçeler",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = VakitBrandColors.TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-        }
-
-        // Color-Coded Category Legend & Quick Filter Chips (Mahalle = Mavi · Belde = Mor · Köy = Yeşil)
-        AnimatedVisibility(
-            visible = showLocalityCategoryChips,
-            enter = expandVertically(tween(200, easing = LocationMotionEase)) + fadeIn(tween(180)),
-            exit = shrinkVertically(tween(140)) + fadeOut(tween(110))
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 10.dp)
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                LocalityFilterChip(
-                    label = "Tümü",
-                    dotColor = null,
-                    selected = selectedLocalityFilter == null,
-                    onClick = { selectedLocalityFilter = null },
-                    testTag = "oobe_filter_all"
-                )
-                if (neighborhoodCount > 0) {
-                    val vis = locationCategoryVisual(kind = LocalityKind.NEIGHBORHOOD, isDark = true)
-                    LocalityFilterChip(
-                        label = "Mahalle ($neighborhoodCount)",
-                        dotColor = vis.accent,
-                        selected = selectedLocalityFilter == LocalityKind.NEIGHBORHOOD,
-                        onClick = {
-                            selectedLocalityFilter = if (selectedLocalityFilter == LocalityKind.NEIGHBORHOOD) {
-                                null
-                            } else {
-                                LocalityKind.NEIGHBORHOOD
-                            }
-                        },
-                        testTag = "oobe_filter_neighborhood"
-                    )
-                }
-                if (townCount > 0) {
-                    val vis = locationCategoryVisual(kind = LocalityKind.TOWN, isDark = true)
-                    LocalityFilterChip(
-                        label = "Belde ($townCount)",
-                        dotColor = vis.accent,
-                        selected = selectedLocalityFilter == LocalityKind.TOWN,
-                        onClick = {
-                            selectedLocalityFilter = if (selectedLocalityFilter == LocalityKind.TOWN) {
-                                null
-                            } else {
-                                LocalityKind.TOWN
-                            }
-                        },
-                        testTag = "oobe_filter_town"
-                    )
-                }
-                if (villageCount > 0) {
-                    val vis = locationCategoryVisual(kind = LocalityKind.VILLAGE, isDark = true)
-                    LocalityFilterChip(
-                        label = "Köy ($villageCount)",
-                        dotColor = vis.accent,
-                        selected = selectedLocalityFilter == LocalityKind.VILLAGE,
-                        onClick = {
-                            selectedLocalityFilter = if (selectedLocalityFilter == LocalityKind.VILLAGE) {
-                                null
-                            } else {
-                                LocalityKind.VILLAGE
-                            }
-                        },
-                        testTag = "oobe_filter_village"
-                    )
-                }
-            }
-        }
-
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Silky 60 FPS GPU-Accelerated Drilldown Transitions (İl <-> İlçe <-> Mahalle/Köy <-> Arama)
+        // Clean, Effortless Drilldown List (İl -> İlçe -> Merkez / Mahalle / Köy)
         AnimatedContent(
             targetState = stageKey,
             transitionSpec = {
                 if (targetState.depth == 3 || initialState.depth == 3) {
-                    fadeIn(tween(160)) togetherWith fadeOut(tween(120))
+                    fadeIn(tween(120)) togetherWith fadeOut(tween(90))
                 } else {
                     val forward = targetState.depth >= initialState.depth
                     val enterSlide = slideInHorizontally(
-                        animationSpec = tween(240, easing = LocationMotionEase)
-                    ) { w -> if (forward) (w * 0.24f).toInt() else -(w * 0.24f).toInt() }
+                        animationSpec = tween(175, easing = LocationMotionEase)
+                    ) { w -> if (forward) (w * 0.20f).toInt() else -(w * 0.20f).toInt() }
                     val exitSlide = slideOutHorizontally(
-                        animationSpec = tween(170, easing = FastOutSlowInEasing)
-                    ) { w -> if (forward) -(w * 0.16f).toInt() else (w * 0.16f).toInt() }
-                    (enterSlide + scaleIn(
-                        initialScale = 0.975f,
-                        animationSpec = tween(240, easing = LocationMotionEase)
-                    ) + fadeIn(tween(200))) togetherWith (exitSlide + fadeOut(tween(130)))
+                        animationSpec = tween(120, easing = FastOutSlowInEasing)
+                    ) { w -> if (forward) -(w * 0.14f).toInt() else (w * 0.14f).toInt() }
+                    (enterSlide + fadeIn(tween(145))) togetherWith (exitSlide + fadeOut(tween(100)))
                 }
             },
             modifier = Modifier
@@ -810,20 +643,12 @@ private fun BrowseLocationPane(
                             itemsIndexed(
                                 items = state.placeSearchResults,
                                 key = { index, place -> "oobe_place_${index}_${place.id}" }
-                            ) { index, place ->
-                                val visual = locationCategoryVisual(badgeLabel = place.badgeLabel, isDark = true)
+                            ) { _, place ->
                                 MinimalLocationRow(
-                                    index = index,
-                                    badgeText = null,
-                                    iconRes = if (place.localityName != null) {
-                                        R.drawable.ic_vakit_village
-                                    } else {
-                                        R.drawable.ic_vakit_pin
-                                    },
-                                    categoryVisual = visual,
+                                    leadingBadge = null,
                                     title = place.title,
                                     caption = place.subtitle,
-                                    trailingTag = place.badgeLabel,
+                                    isPrimaryHighlight = false,
                                     showChevron = place.isProvinceDrilldown || place.isDistrictDrilldown,
                                     onClick = { onConfirmPlaceResult(place) },
                                     testTag = "oobe_place_${place.id}",
@@ -834,32 +659,21 @@ private fun BrowseLocationPane(
                     }
 
                     2 -> {
-                        val centerItems = state.pickerLocalities.filter { it.kind == LocalityKind.CENTER }
-                        val neighborhoods = state.pickerLocalities.filter { it.kind == LocalityKind.NEIGHBORHOOD }
-                        val towns = state.pickerLocalities.filter { it.kind == LocalityKind.TOWN }
-                        val villages = state.pickerLocalities.filter { it.kind == LocalityKind.VILLAGE }
-
                         // 1. Pinned District Center at very top
-                        if (selectedLocalityFilter == null) {
-                            itemsIndexed(
-                                items = centerItems,
-                                key = { index, loc -> "oobe_center_${index}_${loc.id}" }
-                            ) { index, loc ->
-                                val visual = locationCategoryVisual(kind = LocalityKind.CENTER, isDark = true)
-                                MinimalLocationRow(
-                                    index = index,
-                                    badgeText = null,
-                                    iconRes = R.drawable.ic_vakit_pin,
-                                    categoryVisual = visual,
-                                    title = loc.name,
-                                    caption = "İlçe merkezi için doğrudan seç",
-                                    trailingTag = "Merkez",
-                                    showChevron = false,
-                                    onClick = { onConfirmLocality(loc) },
-                                    testTag = "oobe_locality_${loc.id}",
-                                    modifier = Modifier.animateItem()
-                                )
-                            }
+                        itemsIndexed(
+                            items = centerLocalities,
+                            key = { index, loc -> "oobe_center_${index}_${loc.id}" }
+                        ) { _, loc ->
+                            MinimalLocationRow(
+                                leadingBadge = null,
+                                title = loc.name,
+                                caption = "İlçe merkezi",
+                                isPrimaryHighlight = true,
+                                showChevron = false,
+                                onClick = { onConfirmLocality(loc) },
+                                testTag = "oobe_locality_${loc.id}",
+                                modifier = Modifier.animateItem()
+                            )
                         }
 
                         if (state.isLoadingLocalities && state.pickerLocalities.size <= 1) {
@@ -878,7 +692,7 @@ private fun BrowseLocationPane(
                                     )
                                     Spacer(modifier = Modifier.width(10.dp))
                                     Text(
-                                        text = "Mahalle ve köyler yükleniyor...",
+                                        text = "Yükleniyor...",
                                         style = MaterialTheme.typography.labelMedium,
                                         color = VakitBrandColors.TextSecondary
                                     )
@@ -886,100 +700,21 @@ private fun BrowseLocationPane(
                             }
                         }
 
-                        // 2. Mahalleler (Sapphire Blue — FIRST right after Merkez!)
-                        if (neighborhoods.isNotEmpty() &&
-                            (selectedLocalityFilter == null || selectedLocalityFilter == LocalityKind.NEIGHBORHOOD)
-                        ) {
-                            val vis = locationCategoryVisual(kind = LocalityKind.NEIGHBORHOOD, isDark = true)
-                            item(key = "hdr_neighborhoods") {
-                                LocalitySectionHeader(
-                                    title = "MAHALLELER",
-                                    count = neighborhoods.size,
-                                    accentColor = vis.accent
-                                )
-                            }
-                            itemsIndexed(
-                                items = neighborhoods,
-                                key = { index, loc -> "oobe_mh_${index}_${loc.id}" }
-                            ) { index, loc ->
-                                MinimalLocationRow(
-                                    index = index + 1,
-                                    badgeText = vis.shortCode,
-                                    iconRes = null,
-                                    categoryVisual = vis,
-                                    title = loc.name,
-                                    caption = null,
-                                    trailingTag = vis.label,
-                                    showChevron = false,
-                                    onClick = { onConfirmLocality(loc) },
-                                    testTag = "oobe_locality_${loc.id}",
-                                    modifier = Modifier.animateItem()
-                                )
-                            }
-                        }
-
-                        // 3. Beldeler (Royal Violet)
-                        if (towns.isNotEmpty() &&
-                            (selectedLocalityFilter == null || selectedLocalityFilter == LocalityKind.TOWN)
-                        ) {
-                            val vis = locationCategoryVisual(kind = LocalityKind.TOWN, isDark = true)
-                            item(key = "hdr_towns") {
-                                LocalitySectionHeader(
-                                    title = "BELDELER",
-                                    count = towns.size,
-                                    accentColor = vis.accent
-                                )
-                            }
-                            itemsIndexed(
-                                items = towns,
-                                key = { index, loc -> "oobe_bl_${index}_${loc.id}" }
-                            ) { index, loc ->
-                                MinimalLocationRow(
-                                    index = index + 1,
-                                    badgeText = vis.shortCode,
-                                    iconRes = null,
-                                    categoryVisual = vis,
-                                    title = loc.name,
-                                    caption = null,
-                                    trailingTag = vis.label,
-                                    showChevron = false,
-                                    onClick = { onConfirmLocality(loc) },
-                                    testTag = "oobe_locality_${loc.id}",
-                                    modifier = Modifier.animateItem()
-                                )
-                            }
-                        }
-
-                        // 4. Köyler (Fresh Emerald Green)
-                        if (villages.isNotEmpty() &&
-                            (selectedLocalityFilter == null || selectedLocalityFilter == LocalityKind.VILLAGE)
-                        ) {
-                            val vis = locationCategoryVisual(kind = LocalityKind.VILLAGE, isDark = true)
-                            item(key = "hdr_villages") {
-                                LocalitySectionHeader(
-                                    title = "KÖYLER",
-                                    count = villages.size,
-                                    accentColor = vis.accent
-                                )
-                            }
-                            itemsIndexed(
-                                items = villages,
-                                key = { index, loc -> "oobe_ky_${index}_${loc.id}" }
-                            ) { index, loc ->
-                                MinimalLocationRow(
-                                    index = index + 1,
-                                    badgeText = vis.shortCode,
-                                    iconRes = null,
-                                    categoryVisual = vis,
-                                    title = loc.name,
-                                    caption = null,
-                                    trailingTag = vis.label,
-                                    showChevron = false,
-                                    onClick = { onConfirmLocality(loc) },
-                                    testTag = "oobe_locality_${loc.id}",
-                                    modifier = Modifier.animateItem()
-                                )
-                            }
+                        // 2. Simple clean flat list of all neighborhoods, towns & villages
+                        itemsIndexed(
+                            items = otherLocalities,
+                            key = { index, loc -> "oobe_loc_${index}_${loc.id}" }
+                        ) { _, loc ->
+                            MinimalLocationRow(
+                                leadingBadge = null,
+                                title = loc.name,
+                                caption = loc.kind.badgeLabel,
+                                isPrimaryHighlight = false,
+                                showChevron = false,
+                                onClick = { onConfirmLocality(loc) },
+                                testTag = "oobe_locality_${loc.id}",
+                                modifier = Modifier.animateItem()
+                            )
                         }
                     }
 
@@ -1003,21 +738,13 @@ private fun BrowseLocationPane(
                             itemsIndexed(
                                 items = state.pickerDistricts,
                                 key = { index, d -> "oobe_dist_${index}_${d.province.plateCode}_${d.name}" }
-                            ) { index, district ->
+                            ) { _, district ->
                                 val isMerkez = district.name.equals("Merkez", ignoreCase = true)
-                                val visual = if (isMerkez) {
-                                    locationCategoryVisual(kind = LocalityKind.CENTER, isDark = true)
-                                } else {
-                                    locationCategoryVisual(badgeLabel = "İlçe", isDark = true)
-                                }
                                 MinimalLocationRow(
-                                    index = index,
-                                    badgeText = null,
-                                    iconRes = if (isMerkez) R.drawable.ic_vakit_pin else R.drawable.ic_vakit_district,
-                                    categoryVisual = visual,
+                                    leadingBadge = null,
                                     title = district.name,
                                     caption = if (isMerkez) "${district.province.province} il merkezi" else null,
-                                    trailingTag = if (isMerkez) "Merkez" else null,
+                                    isPrimaryHighlight = isMerkez,
                                     showChevron = true,
                                     onClick = { onSelectDistrict(district) },
                                     testTag = "oobe_district_${district.name}",
@@ -1031,15 +758,12 @@ private fun BrowseLocationPane(
                         itemsIndexed(
                             items = TurkeyCitiesData.provinces81,
                             key = { index, province -> "oobe_prov_${index}_${province.id}" }
-                        ) { index, province ->
+                        ) { _, province ->
                             MinimalLocationRow(
-                                index = index,
-                                badgeText = String.format(java.util.Locale.US, "%02d", province.plateCode),
-                                iconRes = null,
-                                categoryVisual = null,
+                                leadingBadge = String.format(Locale.US, "%02d", province.plateCode),
                                 title = province.province,
                                 caption = null,
-                                trailingTag = null,
+                                isPrimaryHighlight = false,
                                 showChevron = true,
                                 onClick = { onSelectProvince(province) },
                                 testTag = "oobe_province_${province.id}",
@@ -1054,104 +778,11 @@ private fun BrowseLocationPane(
 }
 
 @Composable
-private fun LocalitySectionHeader(
-    title: String,
-    count: Int,
-    accentColor: Color
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 8.dp, bottom = 2.dp, start = 4.dp, end = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(8.dp)
-                .background(accentColor, CircleShape)
-        )
-        Text(
-            text = title,
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.8.sp
-            ),
-            color = accentColor
-        )
-        Text(
-            text = "· $count",
-            style = TabularTimeStyle.copy(
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.Medium
-            ),
-            color = VakitBrandColors.TextSecondary
-        )
-    }
-}
-
-@Composable
-private fun LocalityFilterChip(
-    label: String,
-    dotColor: Color?,
-    selected: Boolean,
-    onClick: () -> Unit,
-    testTag: String
-) {
-    val activeAccent = dotColor ?: VakitBrandColors.WarmSand
-    val bgColor by animateColorAsState(
-        targetValue = if (selected) activeAccent.copy(alpha = 0.22f) else VakitBrandColors.ObsidianCard,
-        animationSpec = tween(180),
-        label = "loc_chip_bg_$testTag"
-    )
-    val borderColor by animateColorAsState(
-        targetValue = if (selected) activeAccent.copy(alpha = 0.72f) else VakitBrandColors.ObsidianBorder.copy(alpha = 0.65f),
-        animationSpec = tween(180),
-        label = "loc_chip_border_$testTag"
-    )
-
-    Surface(
-        shape = CircleShape,
-        color = bgColor,
-        border = BorderStroke(1.dp, borderColor),
-        modifier = Modifier
-            .heightIn(min = 48.dp)
-            .clip(CircleShape)
-            .clickable(onClick = onClick)
-            .testTag(testTag)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            if (dotColor != null) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .background(dotColor, CircleShape)
-                )
-            }
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                ),
-                color = if (selected) VakitBrandColors.TextPrimary else VakitBrandColors.TextSecondary
-            )
-        }
-    }
-}
-
-@Composable
 private fun MinimalLocationRow(
-    index: Int,
-    badgeText: String?,
-    @DrawableRes iconRes: Int?,
-    categoryVisual: LocationCategoryVisual?,
+    leadingBadge: String?,
     title: String,
     caption: String?,
-    trailingTag: String?,
+    isPrimaryHighlight: Boolean,
     showChevron: Boolean,
     onClick: () -> Unit,
     testTag: String,
@@ -1168,37 +799,25 @@ private fun MinimalLocationRow(
         label = "row_press_scale"
     )
 
-    // Ultra-crisp GPU-only micro-cascade for initial visible items (zero lag!)
-    val shouldStagger = index < 7
-    val enterAlpha = remember { Animatable(if (shouldStagger) 0f else 1f) }
-    val enterOffsetY = remember { Animatable(if (shouldStagger) 12f else 0f) }
-
-    LaunchedEffect(Unit) {
-        if (!shouldStagger) return@LaunchedEffect
-        delay(index * 10L)
-        coroutineScope {
-            launch { enterAlpha.animateTo(1f, tween(150, easing = FastOutSlowInEasing)) }
-            launch { enterOffsetY.animateTo(0f, tween(180, easing = LocationMotionEase)) }
-        }
-    }
-
-    val leadingBoxBg = categoryVisual?.softContainer ?: VakitBrandColors.ObsidianSurface
-    val leadingContentTint = categoryVisual?.accent ?: VakitBrandColors.GunPaper.copy(alpha = 0.85f)
-
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = VakitBrandColors.ObsidianCard,
+        color = if (isPrimaryHighlight) {
+            VakitBrandColors.EmeraldStart.copy(alpha = 0.11f)
+        } else {
+            VakitBrandColors.ObsidianCard
+        },
         border = BorderStroke(
             width = 1.dp,
-            color = categoryVisual?.accent?.copy(alpha = 0.22f)
-                ?: VakitBrandColors.ObsidianBorder.copy(alpha = 0.55f)
+            color = if (isPrimaryHighlight) {
+                VakitBrandColors.EmeraldStart.copy(alpha = 0.36f)
+            } else {
+                VakitBrandColors.ObsidianBorder.copy(alpha = 0.55f)
+            }
         ),
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 58.dp)
+            .heightIn(min = 56.dp)
             .graphicsLayer {
-                alpha = enterAlpha.value
-                translationY = enterOffsetY.value
                 scaleX = pressScale
                 scaleY = pressScale
             }
@@ -1213,90 +832,58 @@ private fun MinimalLocationRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 10.dp, end = 14.dp, top = 11.dp, bottom = 11.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Leading color-coded category bar at the VERY START so Mahalle/Köy/Belde/Merkez are unmistakable
-            if (categoryVisual != null) {
+            if (leadingBadge != null) {
                 Box(
                     modifier = Modifier
-                        .width(4.dp)
-                        .height(30.dp)
-                        .clip(CircleShape)
-                        .background(categoryVisual.accent)
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-            } else {
-                Spacer(modifier = Modifier.width(4.dp))
-            }
-
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .background(leadingBoxBg, RoundedCornerShape(11.dp)),
-                contentAlignment = Alignment.Center
-            ) {
-                if (badgeText != null) {
+                        .size(34.dp)
+                        .background(VakitBrandColors.ObsidianSurface, RoundedCornerShape(10.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
                     Text(
-                        text = badgeText,
+                        text = leadingBadge,
                         style = TabularTimeStyle.copy(
-                            fontSize = if (badgeText.length > 2) 11.sp else 12.5.sp,
-                            fontWeight = FontWeight.Bold
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold
                         ),
-                        color = leadingContentTint,
+                        color = VakitBrandColors.GunPaper.copy(alpha = 0.85f),
                         maxLines = 1
                     )
-                } else if (iconRes != null) {
-                    Icon(
-                        painter = painterResource(iconRes),
-                        contentDescription = null,
-                        tint = leadingContentTint,
-                        modifier = Modifier.size(19.dp)
-                    )
                 }
+                Spacer(modifier = Modifier.width(12.dp))
             }
-
-            Spacer(modifier = Modifier.width(12.dp))
 
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleSmall.copy(
                         fontSize = 16.sp,
-                        fontWeight = FontWeight.Medium
+                        fontWeight = if (isPrimaryHighlight) FontWeight.SemiBold else FontWeight.Medium
                     ),
                     color = VakitBrandColors.TextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 if (!caption.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = caption,
                         style = MaterialTheme.typography.bodySmall,
-                        color = VakitBrandColors.TextSecondary,
+                        color = if (isPrimaryHighlight) {
+                            VakitBrandColors.EmeraldEnd
+                        } else {
+                            VakitBrandColors.TextSecondary
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
             }
 
-            if (!trailingTag.isNullOrBlank()) {
-                Spacer(modifier = Modifier.width(8.dp))
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = categoryVisual?.softContainer ?: VakitBrandColors.ObsidianSurface
-                ) {
-                    Text(
-                        text = trailingTag,
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = categoryVisual?.accent ?: VakitBrandColors.TextSecondary,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
-            }
-
             if (showChevron) {
-                Spacer(modifier = Modifier.width(6.dp))
+                Spacer(modifier = Modifier.width(8.dp))
                 Icon(
                     painter = painterResource(R.drawable.ic_vakit_chevron_right),
                     contentDescription = null,

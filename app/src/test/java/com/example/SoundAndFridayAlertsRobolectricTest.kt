@@ -481,15 +481,17 @@ class SoundAndFridayAlertsRobolectricTest {
             "Cuma Cami Modu açık olduğu için Cuma günleri Öğle ezanı susturulur; diğer günler bu ayar çalışır."
         ).assertIsDisplayed()
 
-        // Pick Real Ezan for On-Time
+        // Open inline Sound Picker sub-view for On-Time -> pick Real Ezan -> return to main pop-up
+        composeTestRule.onNodeWithTag("popup_on_time_sound_row").performClick()
+        composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("sheet_sound_tab_ezan").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("sheet_sound_ezan_klasik").performClick()
         composeTestRule.waitForIdle()
-
-        // Switch to Pre-Reminder tab inside the sheet -> enable 10 dk + Vibrate
-        composeTestRule.onNodeWithTag("sheet_tab_pre_reminder").performClick()
+        composeTestRule.onNodeWithTag("popup_sound_done_button").performClick()
         composeTestRule.waitForIdle()
+
+        // Enable Pre-Reminder directly in Category 2 -> pick 10 dk + Vibrate
         composeTestRule.onNodeWithTag("sheet_pre_reminder_switch").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("reminder_chip_10").performClick()
