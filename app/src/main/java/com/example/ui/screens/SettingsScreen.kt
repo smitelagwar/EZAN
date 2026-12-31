@@ -24,6 +24,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -350,16 +351,39 @@ private fun SettingsHubContent(
 
     val maxSteps = state.volumeMaxSteps.coerceAtLeast(1)
     val currentStep = EzanAudioFocusPlayer.percentToHardwareStep(prefs.ezanVolumePercent, maxSteps)
-    val activeSoundTitle = BuiltInSounds.findById(prefs.alertConfigs[PrayerType.OGLE]?.soundId).title
-        .substringBefore(" ")
+    val ogleSoundId = prefs.alertConfigs[PrayerType.OGLE]?.soundId
+    val activeSoundTitle = remember(ogleSoundId) {
+        BuiltInSounds.findById(ogleSoundId).title.substringBefore(" ")
+    }
     val themeSummary = prefs.themeMode.label
-    val specialSummary = buildList {
-        if (prefs.sahurAlarmEnabled) add("Sahur")
-        if (prefs.fridayReminderEnabled || prefs.fridayAutoSilentEnabled) add("Cuma")
-        if (prefs.autoSilentEnabled) add("Sessiz")
-    }.takeIf { it.isNotEmpty() }?.joinToString(" · ") ?: "Standart"
+    val specialSummary = remember(
+        prefs.sahurAlarmEnabled,
+        prefs.fridayReminderEnabled,
+        prefs.fridayAutoSilentEnabled,
+        prefs.autoSilentEnabled
+    ) {
+        buildList {
+            if (prefs.sahurAlarmEnabled) add("Sahur")
+            if (prefs.fridayReminderEnabled || prefs.fridayAutoSilentEnabled) add("Cuma")
+            if (prefs.autoSilentEnabled) add("Sessiz")
+        }.takeIf { it.isNotEmpty() }?.joinToString(" · ") ?: "Standart"
+    }
 
-    val healthReport = EzanHealthChecker.evaluate(state)
+    val healthReport = remember(
+        state.hasNotificationPermission,
+        state.canScheduleExactAlarms,
+        state.canUseFullScreenIntent,
+        state.hasDndPolicyAccess,
+        state.isIgnoringBatteryOptimizations,
+        state.deviceRingerMode,
+        state.isDeviceDndActive,
+        state.oemBatteryProfile,
+        state.cachedOfflineDaysCount,
+        state.todayIso,
+        prefs
+    ) {
+        EzanHealthChecker.evaluate(state)
+    }
     val healthReady = healthReport.status == EzanHealthStatus.READY
     val healthBadgeText = when (healthReport.status) {
         EzanHealthStatus.READY -> "Hazır"
@@ -424,11 +448,11 @@ private fun SettingsHubContent(
                     SettingsDivider(insetToText = true)
                     SettingsNavRow(
                         iconRes = SettingsCategory.LIVE_NOTIFICATION.iconRes,
-                        title = "Bildirimi Özelleştir & Kısayollar",
+                        title = stringResource(SettingsCategory.LIVE_NOTIFICATION.labelRes),
                         trailingValue = if (prefs.liveCountdownNotificationEnabled) {
                             prefs.liveNotificationStyle.label
                         } else {
-                            "Özelleştir"
+                            "Kapalı"
                         },
                         onClick = { onOpenSubPage(SettingsCategory.LIVE_NOTIFICATION) },
                         testTag = "settings_tab_${SettingsCategory.LIVE_NOTIFICATION.key}"

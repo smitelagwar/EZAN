@@ -508,4 +508,130 @@ class SoundAndFridayAlertsRobolectricTest {
         assertEquals(10, saved?.preReminderMinutes)
         assertEquals(AlertMode.VIBRATE, saved?.preReminderMode)
     }
+
+    @Test
+    fun `PreReminder section uses horizontal iOS minute slider and collapses chimes until tapped`() {
+        var prefs by mutableStateOf(
+            UserPreferences(
+                preReminderEnabled = false,
+                defaultPreReminderMinutes = 15,
+                animationLevel = AnimationLevel.OFF
+            )
+        )
+        var selectedAllMinutes = 15
+
+        composeTestRule.setContent {
+            VakitTheme(
+                darkTheme = true,
+                elderlyReadingMode = false,
+                animationLevel = AnimationLevel.OFF
+            ) {
+                SettingsScreen(
+                    state = VakitUiState(
+                        isPreferencesLoaded = true,
+                        preferences = prefs
+                    ),
+                    onOpenCityPicker = {},
+                    onSync30Days = {},
+                    onSyncAnnualCache = {},
+                    onToggleBackgroundAutoRefresh = {},
+                    onPinHomeWidget = {},
+                    onToggleElderlyReadingMode = {},
+                    onChangeEzanVolumePercent = {},
+                    onPreviewCurrentEzanVolume = {},
+                    onTogglePreReminder = { enabled ->
+                        val updated = prefs.alertConfigs.mapValues { (type, cfg) ->
+                            cfg.copy(preReminderMinutes = if (enabled) prefs.defaultPreReminderMinutes else 0)
+                        }
+                        prefs = prefs.copy(preReminderEnabled = enabled, alertConfigs = updated)
+                    },
+                    onSelectPreReminderMinutesAll = { mins ->
+                        selectedAllMinutes = mins
+                        val updated = prefs.alertConfigs.mapValues { (_, cfg) ->
+                            cfg.copy(preReminderMinutes = mins)
+                        }
+                        prefs = prefs.copy(defaultPreReminderMinutes = mins, alertConfigs = updated)
+                    },
+                    onSelectPreReminderModeAll = { mode ->
+                        val updated = prefs.alertConfigs.mapValues { (_, cfg) ->
+                            cfg.copy(preReminderMode = mode)
+                        }
+                        prefs = prefs.copy(alertConfigs = updated)
+                    },
+                    onSelectPreReminderSoundAll = { _, _ -> },
+                    onToggleSinglePrayerPreReminder = { _, _ -> },
+                    onSetPrayerOnTimeMode = { _, _ -> },
+                    onToggleFridayReminder = {},
+                    onSelectFridayReminderMinutes = {},
+                    onToggleFridayMuteOgleOnTime = {},
+                    onSelectFridayReminderMode = {},
+                    onSelectFridayReminderSoundId = { _, _ -> },
+                    onToggleFridayAutoSilent = {},
+                    onSelectFridayAutoSilentDuration = {},
+                    onToggleAutoSilent = {},
+                    onSelectAutoSilentDuration = {},
+                    onRequestDndPolicyAccess = {},
+                    onTestAutoSilentNow = {},
+                    onRestoreRingerNow = {},
+                    onToggleBuiltInPreview = {},
+                    onApplyBuiltInToAll = { _, _ -> },
+                    onConfigurePrayer = {},
+                    onRequestNotificationPermission = {},
+                    onRequestExactAlarmPermission = {},
+                    onRequestFullScreenIntentPermission = {},
+                    onSendTestNotification = {},
+                    onPreviewSilenceScreen = {},
+                    onToggleAlarmAudioStream = {},
+                    onToggleUseAlarmClock = {},
+                    onToggleFullScreenSilence = {},
+                    onOpenBatteryOptimizationSettings = {},
+                    onOpenAppBatteryDetails = {},
+                    onTogglePauseEzanDuringCall = {},
+                    onToggleSilenceEzanOnFlip = {},
+                    onToggleSilenceEzanOnVolumeKey = {},
+                    onSelectThemeMode = {},
+                    onSelectAnimationLevel = {},
+                    onToggleLiveCountdownNotification = {},
+                    onToggleMuteToday = {},
+                    onSelectFastingViewMode = {},
+                    onToggleSahurAlarm = {},
+                    onSelectSahurAlarmMinutes = {},
+                    onSelectSahurAlarmSoundId = {},
+                    onChangeTemkinOffset = {},
+                    onReopenOnboardingWizard = {},
+                    onResetApp = {}
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("settings_tab_ezan").performClick()
+        composeTestRule.waitForIdle()
+
+        // Scroll to Pre-Reminder master switch and enable it
+        composeTestRule.onNodeWithTag("settings_sound_page")
+            .performScrollToNode(hasTestTag("pre_reminder_switch"))
+        composeTestRule.onNodeWithTag("pre_reminder_switch").performClick()
+        composeTestRule.waitForIdle()
+
+        // Horizontal iOS minute slider is shown and chime rows stay collapsed until tapped
+        composeTestRule.onNodeWithTag("settings_sound_page")
+            .performScrollToNode(hasTestTag("pre_reminder_minute_slider"))
+        composeTestRule.onNodeWithTag("pre_reminder_minute_slider").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("pre_reminder_sound_zil_billur").assertDoesNotExist()
+
+        // Pick 20 dk stop on slider
+        composeTestRule.onNodeWithTag("pre_reminder_all_20").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(20, selectedAllMinutes)
+
+        // Tap sound disclosure row to expand chime list
+        composeTestRule.onNodeWithTag("settings_sound_page")
+            .performScrollToNode(hasTestTag("pre_reminder_sound_toggle"))
+        composeTestRule.onNodeWithTag("pre_reminder_sound_toggle").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("settings_sound_page")
+            .performScrollToNode(hasTestTag("pre_reminder_sound_zil_billur"))
+        composeTestRule.onNodeWithTag("pre_reminder_sound_zil_billur").assertIsDisplayed()
+    }
 }

@@ -52,12 +52,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.domain.DiyanetPrayerCalculator
 import com.example.model.AlertMode
 import com.example.model.DailyPrayerTimes
 import com.example.model.PrayerAlertConfig
 import com.example.model.PrayerType
+import com.example.ui.LiveTickerState
 import com.example.ui.VakitUiState
 import com.example.ui.branding.logo_morph.PathMorphEngine
 import com.example.ui.components.HeroDensity
@@ -70,6 +72,7 @@ import com.example.ui.theme.LocalElderlyReadingMode
 import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.TabularTimeStyle
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import java.util.Calendar
 
@@ -86,12 +89,14 @@ fun VakitlerScreen(
     onCycleAlertMode: (PrayerType) -> Unit,
     onConfigurePrayer: (PrayerType) -> Unit,
     staggerRevealNonce: Int = 0,
+    liveTickerFlow: StateFlow<LiveTickerState>? = null,
     modifier: Modifier = Modifier
 ) {
     val elderlyMode = LocalElderlyReadingMode.current
     val animLevel = LocalAnimationLevel.current
-    val isFridayToday = DiyanetPrayerCalculator.nowInTurkey()
-        .get(Calendar.DAY_OF_WEEK) == Calendar.FRIDAY
+    val isFridayToday = remember(state.todayIso) {
+        DiyanetPrayerCalculator.nowInTurkey().get(Calendar.DAY_OF_WEEK) == Calendar.FRIDAY
+    }
 
     val pagerState = rememberPagerState(
         initialPage = (state.selectedHomeDayOffset + 1).coerceIn(0, 2),
@@ -183,6 +188,7 @@ fun VakitlerScreen(
                 onSelectHomeDayOffset = onSelectHomeDayOffset,
                 onCycleAlertMode = onCycleAlertMode,
                 onConfigurePrayer = onConfigurePrayer,
+                liveTickerFlow = liveTickerFlow,
                 modifier = Modifier.fillMaxSize()
             )
         } else if (isTwoPaneLandscape) {
@@ -196,23 +202,13 @@ fun VakitlerScreen(
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                VakitHeroCard(
-                    city = state.selectedCity,
-                    todayTimes = state.todayTimes,
-                    displayedTimes = state.displayedHomeTimes,
-                    selectedDayOffset = state.selectedHomeDayOffset,
-                    onSelectDayOffset = onSelectHomeDayOffset,
-                    countdown = state.countdown,
-                    cachedOfflineDaysCount = state.cachedOfflineDaysCount,
-                    isSyncing = state.isSyncing,
+                LiveVakitHeroCard(
+                    state = state,
+                    liveTickerFlow = liveTickerFlow,
                     onSelectCityClick = onOpenCityPicker,
                     onSyncClick = onSyncNow,
-                    isMutedToday = state.isGloballyMuted,
-                    activeMuteBadgeLabel = state.activeMuteBadgeLabel,
                     onToggleMuteToday = onOpenMuteMenu,
-                    isRamadanToday = state.isRamadanToday,
-                    isFastingViewActive = state.isFastingViewActive,
-                    fastingCountdown = state.fastingCountdown,
+                    onSelectDayOffset = onSelectHomeDayOffset,
                     onToggleFastingQuickView = onToggleFastingQuickView,
                     density = heroDensity,
                     fillHeight = true,
@@ -264,23 +260,13 @@ fun VakitlerScreen(
                         .padding(horizontal = outerHorizontalPad, vertical = outerVerticalPad),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    VakitHeroCard(
-                        city = state.selectedCity,
-                        todayTimes = state.todayTimes,
-                        displayedTimes = state.displayedHomeTimes,
-                        selectedDayOffset = state.selectedHomeDayOffset,
-                        onSelectDayOffset = onSelectHomeDayOffset,
-                        countdown = state.countdown,
-                        cachedOfflineDaysCount = state.cachedOfflineDaysCount,
-                        isSyncing = state.isSyncing,
+                    LiveVakitHeroCard(
+                        state = state,
+                        liveTickerFlow = liveTickerFlow,
                         onSelectCityClick = onOpenCityPicker,
                         onSyncClick = onSyncNow,
-                        isMutedToday = state.isGloballyMuted,
-                        activeMuteBadgeLabel = state.activeMuteBadgeLabel,
                         onToggleMuteToday = onOpenMuteMenu,
-                        isRamadanToday = state.isRamadanToday,
-                        isFastingViewActive = state.isFastingViewActive,
-                        fastingCountdown = state.fastingCountdown,
+                        onSelectDayOffset = onSelectHomeDayOffset,
                         onToggleFastingQuickView = onToggleFastingQuickView,
                         density = HeroDensity.COMPACT
                     )
@@ -303,23 +289,13 @@ fun VakitlerScreen(
                         .padding(horizontal = outerHorizontalPad, vertical = outerVerticalPad),
                     verticalArrangement = Arrangement.spacedBy(if (rowCompact) 10.dp else 12.dp)
                 ) {
-                    VakitHeroCard(
-                        city = state.selectedCity,
-                        todayTimes = state.todayTimes,
-                        displayedTimes = state.displayedHomeTimes,
-                        selectedDayOffset = state.selectedHomeDayOffset,
-                        onSelectDayOffset = onSelectHomeDayOffset,
-                        countdown = state.countdown,
-                        cachedOfflineDaysCount = state.cachedOfflineDaysCount,
-                        isSyncing = state.isSyncing,
+                    LiveVakitHeroCard(
+                        state = state,
+                        liveTickerFlow = liveTickerFlow,
                         onSelectCityClick = onOpenCityPicker,
                         onSyncClick = onSyncNow,
-                        isMutedToday = state.isGloballyMuted,
-                        activeMuteBadgeLabel = state.activeMuteBadgeLabel,
                         onToggleMuteToday = onOpenMuteMenu,
-                        isRamadanToday = state.isRamadanToday,
-                        isFastingViewActive = state.isFastingViewActive,
-                        fastingCountdown = state.fastingCountdown,
+                        onSelectDayOffset = onSelectHomeDayOffset,
                         onToggleFastingQuickView = onToggleFastingQuickView,
                         density = heroDensity,
                         modifier = Modifier.staggeredLift(heroReveal.value)
@@ -380,6 +356,55 @@ fun VakitlerScreen(
             }
         }
     }
+}
+
+/**
+ * Isolated recomposition scope for the 1-second live countdown ticker so only the Hero Card
+ * redraws on every second tick while the prayer rows and navigation shell remain completely idle.
+ */
+@Composable
+private fun LiveVakitHeroCard(
+    state: VakitUiState,
+    liveTickerFlow: StateFlow<LiveTickerState>?,
+    onSelectCityClick: () -> Unit,
+    onSyncClick: () -> Unit,
+    onToggleMuteToday: () -> Unit,
+    onSelectDayOffset: (Int) -> Unit,
+    onToggleFastingQuickView: () -> Unit,
+    density: HeroDensity,
+    fillHeight: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val ticker = if (liveTickerFlow != null) {
+        liveTickerFlow.collectAsStateWithLifecycle().value
+    } else {
+        null
+    }
+    val countdown = ticker?.countdown ?: state.countdown
+    val fastingCountdown = if (ticker != null) ticker.fastingCountdown else state.fastingCountdown
+
+    VakitHeroCard(
+        city = state.selectedCity,
+        todayTimes = state.todayTimes,
+        displayedTimes = state.displayedHomeTimes,
+        selectedDayOffset = state.selectedHomeDayOffset,
+        onSelectDayOffset = onSelectDayOffset,
+        countdown = countdown,
+        cachedOfflineDaysCount = state.cachedOfflineDaysCount,
+        isSyncing = state.isSyncing,
+        onSelectCityClick = onSelectCityClick,
+        onSyncClick = onSyncClick,
+        isMutedToday = state.isGloballyMuted,
+        activeMuteBadgeLabel = state.activeMuteBadgeLabel,
+        onToggleMuteToday = onToggleMuteToday,
+        isRamadanToday = state.isRamadanToday,
+        isFastingViewActive = state.isFastingViewActive,
+        fastingCountdown = fastingCountdown,
+        onToggleFastingQuickView = onToggleFastingQuickView,
+        density = density,
+        fillHeight = fillHeight,
+        modifier = modifier
+    )
 }
 
 /**

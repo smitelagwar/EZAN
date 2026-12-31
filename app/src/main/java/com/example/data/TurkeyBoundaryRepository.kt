@@ -41,7 +41,7 @@ object TurkeyBoundaryRepository {
     private const val DIR_NAME = "vakit_boundaries_v2"
     private const val LEGACY_DIR_NAME = "vakit_boundaries_v1"
     private const val ADM1_FILE = "adm1_provinces.bin"
-    private const val USER_AGENT = "EzanVaktiTR/1.2 (com.aistudio.vakit.ezantr; Android)"
+    private const val USER_AGENT = "EzanVaktiTR/1.2 (com.aistudio.ezanvakti.qrmztx; Android)"
 
     private const val GEOBOUNDARIES_ADM1_META = "https://www.geoboundaries.org/api/current/gbOpen/TUR/ADM1/"
     private const val FALLBACK_PROVINCES_GEOJSON =

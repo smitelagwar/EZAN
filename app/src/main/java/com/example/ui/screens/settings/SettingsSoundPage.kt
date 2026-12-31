@@ -113,10 +113,8 @@ internal fun SettingsSoundPage(
                         iconRes = R.drawable.ic_vakit_sparkle,
                         title = "Yumuşak Yükselen Ezan",
                         subtitle = if (prefs.fadeInEzanEnabled) {
-                            "${prefs.fadeInDurationSeconds} sn'de kısık başlar, yavaşça yükselir · ${if (prefs.fadeInImsakOnly) "Sadece İmsak" else "Tüm vakitler"}"
-                        } else {
-                            "Aniden irkiltmeden kısık sesle başlayıp yükselir"
-                        },
+                            "${prefs.fadeInDurationSeconds} sn · ${if (prefs.fadeInImsakOnly) "Sadece İmsak" else "Tüm vakitler"}"
+                        } else null,
                         subtitleAccent = prefs.fadeInEzanEnabled,
                         checked = prefs.fadeInEzanEnabled,
                         onCheckedChange = onToggleFadeInEzan,
@@ -235,27 +233,28 @@ internal fun SettingsSoundPage(
             )
         }
 
-        // 4. Pre-Reminder Master Controls (Directly visible on scroll)
-        item(key = "pre_reminder_master") {
-            PreReminderMasterCard(
-                state = state,
-                onTogglePreReminderMaster = onTogglePreReminder,
-                onSelectPreReminderMinutesAll = onSelectPreReminderMinutesAll,
-                onSelectPreReminderModeAll = onSelectPreReminderModeAll,
-                onSelectPreReminderSoundAll = onSelectPreReminderSoundAll,
-                onToggleBuiltInPreview = onToggleBuiltInPreview
-            )
-        }
-
-        // 5. Per-Prayer Individual Pre-Reminders (Directly visible on scroll)
-        item(key = "pre_reminder_prayers") {
-            PreReminderPrayerRulesCard(
-                state = state,
-                onToggleSinglePrayerPreReminder = onToggleSinglePrayerPreReminder,
-                onConfigurePrayerPreReminder = { prayer ->
-                    onConfigurePrayer(prayer, PrayerAlertSheetTab.PRE_REMINDER)
-                }
-            )
+        // 4. Unified Pre-Reminder Section (compact iOS slider + 6-prayer vertical list matching On-Time)
+        item(key = "pre_reminder_section") {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                PreReminderMasterCard(
+                    state = state,
+                    onTogglePreReminderMaster = onTogglePreReminder,
+                    onSelectPreReminderMinutesAll = onSelectPreReminderMinutesAll,
+                    onSelectPreReminderModeAll = onSelectPreReminderModeAll,
+                    onSelectPreReminderSoundAll = onSelectPreReminderSoundAll,
+                    onToggleBuiltInPreview = onToggleBuiltInPreview
+                )
+                PreReminderPrayerRulesCard(
+                    state = state,
+                    onToggleSinglePrayerPreReminder = onToggleSinglePrayerPreReminder,
+                    onConfigurePrayerPreReminder = { prayer ->
+                        onConfigurePrayer(prayer, PrayerAlertSheetTab.PRE_REMINDER)
+                    }
+                )
+            }
         }
 
         // 6. Standalone Cuma Mosque Mode Toggle Card at the bottom

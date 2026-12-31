@@ -41,6 +41,7 @@ import com.example.model.TurkishCity
 import com.example.model.UserPreferences
 import com.example.sensor.CompassReading
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -52,10 +53,17 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Calendar
+
+data class LiveTickerState(
+    val countdown: NextPrayerCountdown,
+    val fastingCountdown: FastingCountdown?
+)
 
 data class VakitUiState(
     val isPreferencesLoaded: Boolean = false,
@@ -175,14 +183,40 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
     private var saveLocationJob: Job? = null
     private var annualSyncJob: Job? = null
     private var countdownTickerJob: Job? = null
+    private var sideEffectsJob: Job? = null
+    private var deviceCompatJob: Job? = null
+
+    private val sharedCompassFlow: Flow<CompassReading> by lazy {
+        container.qiblaCompassManager.observeAzimuth()
+    }
 
     private val _uiState = MutableStateFlow(buildInitialState())
     val uiState: StateFlow<VakitUiState> = _uiState.asStateFlow()
 
+    private val _liveTicker = MutableStateFlow(
+        LiveTickerState(
+            countdown = _uiState.value.countdown,
+            fastingCountdown = _uiState.value.fastingCountdown
+        )
+    )
+    val liveTicker: StateFlow<LiveTickerState> = _liveTicker.asStateFlow()
+
     init {
+        loadInitialHolidaysAsync()
         refreshDeviceCompatibility()
         observePreferencesAndTimetables()
         observeAudioPreview()
+    }
+
+    private fun loadInitialHolidaysAsync() {
+        viewModelScope.launch(Dispatchers.Default) {
+            val holidays = DiyanetPrayerCalculator.upcomingReligiousHolidays(
+                DiyanetPrayerCalculator.nowInTurkey()
+            )
+            _uiState.update { state ->
+                if (state.holidays.isEmpty()) state.copy(holidays = holidays) else state
+            }
+        }
     }
 
     private fun buildInitialState(): VakitUiState {
@@ -208,11 +242,6 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
             tomorrow.get(Calendar.MONTH) + 1,
             tomorrow.get(Calendar.DAY_OF_MONTH)
         )
-        val monthList = DiyanetPrayerCalculator.calculateMonth(
-            city,
-            now.get(Calendar.YEAR),
-            now.get(Calendar.MONTH) + 1
-        )
         val isRamadan = DiyanetPrayerCalculator.isRamadanDate(now, today.hijriDisplay)
         return VakitUiState(
             selectedCity = city,
@@ -220,14 +249,14 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
             todayTimes = today,
             tomorrowTimes = tmrw,
             countdown = DiyanetPrayerCalculator.computeCountdown(today, tmrw, now),
-            volumeMaxSteps = EzanAudioFocusPlayer.getHardwareVolumeStepCount(app, useAlarmStream = false),
+            volumeMaxSteps = 7,
             isRamadanToday = isRamadan,
             fastingCountdown = DiyanetPrayerCalculator.computeFastingCountdown(today, tmrw, now),
             imsakiyeYear = now.get(Calendar.YEAR),
             imsakiyeMonth = now.get(Calendar.MONTH) + 1,
-            monthlyTimes = monthList,
+            monthlyTimes = emptyList(),
             todayIso = today.dateIso,
-            holidays = DiyanetPrayerCalculator.upcomingReligiousHolidays(now)
+            holidays = emptyList()
         )
     }
 
@@ -263,12 +292,16 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                             temkinOffsetMinutes = prefs.temkinOffsetMinutes
                         ),
                         _selectedMonthYear.flatMapLatest { (y, m) ->
-                            container.prayerRepository.observeMonth(
-                                city = city,
-                                year = y,
-                                month1Based = m,
-                                temkinOffsetMinutes = prefs.temkinOffsetMinutes
-                            )
+                            if (y == currentYear && m == currentMonth) {
+                                flowOf<List<DailyPrayerTimes>?>(null)
+                            } else {
+                                container.prayerRepository.observeMonth(
+                                    city = city,
+                                    year = y,
+                                    month1Based = m,
+                                    temkinOffsetMinutes = prefs.temkinOffsetMinutes
+                                )
+                            }
                         },
                         container.prayerRepository.observeCacheDiagnostics(
                             city = city,
@@ -280,7 +313,7 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                             prefs = prefs,
                             city = city,
                             currentMonth = currentMonthList,
-                            selectedMonth = selectedMonthList,
+                            selectedMonth = selectedMonthList ?: currentMonthList,
                             cacheDiagnostics = cacheDiag
                         )
                     }
@@ -341,6 +374,11 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                     val fastingCountdown = DiyanetPrayerCalculator.computeFastingCountdown(todayTimes, tomorrowTimes, now)
                     val (selYear, selMonth) = _selectedMonthYear.value
 
+                    _liveTicker.value = LiveTickerState(
+                        countdown = countdown,
+                        fastingCountdown = fastingCountdown
+                    )
+
                     _uiState.update { state ->
                         state.copy(
                             isPreferencesLoaded = true,
@@ -361,41 +399,48 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
 
-                    runCatching {
-                        PrayerAlarmScheduler.scheduleUpcomingAlarms(
-                            context = app,
-                            prefs = data.prefs,
-                            today = todayTimes,
-                            tomorrow = tomorrowTimes
-                        )
-                    }.onFailure { Log.w("VakitViewModel", "Alarm scheduling skipped", it) }
-
-                    runCatching {
-                        LiveCountdownNotificationHelper.syncNotification(
-                            context = app,
-                            prefs = data.prefs,
-                            today = todayTimes,
-                            tomorrow = tomorrowTimes,
-                            now = now
-                        )
-                    }.onFailure { Log.w("VakitViewModel", "Live notification sync skipped", it) }
-
-                    runCatching {
-                        com.example.shortcuts.AppShortcutManager.syncDynamicShortcuts(
-                            context = app,
-                            isMutedToday = data.prefs.isGloballyMuted(todayIso, now.timeInMillis)
-                        )
-                    }.onFailure { Log.w("VakitViewModel", "Shortcut sync skipped", it) }
-
                     val widgetSig = "${data.city.cacheKey}|${data.city.displayName}|$todayIso|" +
                         "${todayTimes.imsak}|${todayTimes.ogle}|${todayTimes.aksam}|" +
                         "${data.cacheDiagnostics.totalUpcomingDays}|${data.prefs.preReminderEnabled}|" +
                         "${data.prefs.fridayAutoSilentEnabled}|${data.prefs.fridayAutoSilentDurationMinutes}"
-                    if (widgetSig != lastWidgetFingerprint) {
+                    val shouldUpdateWidgets = widgetSig != lastWidgetFingerprint
+                    if (shouldUpdateWidgets) {
                         lastWidgetFingerprint = widgetSig
+                    }
+
+                    sideEffectsJob?.cancel()
+                    sideEffectsJob = viewModelScope.launch(Dispatchers.IO) {
                         runCatching {
-                            com.example.widget.VakitWidgetProvider.requestUpdateAll(app)
-                        }.onFailure { Log.w("VakitViewModel", "Widget update skipped", it) }
+                            PrayerAlarmScheduler.scheduleUpcomingAlarms(
+                                context = app,
+                                prefs = data.prefs,
+                                today = todayTimes,
+                                tomorrow = tomorrowTimes
+                            )
+                        }.onFailure { Log.w("VakitViewModel", "Alarm scheduling skipped", it) }
+
+                        runCatching {
+                            LiveCountdownNotificationHelper.syncNotification(
+                                context = app,
+                                prefs = data.prefs,
+                                today = todayTimes,
+                                tomorrow = tomorrowTimes,
+                                now = now
+                            )
+                        }.onFailure { Log.w("VakitViewModel", "Live notification sync skipped", it) }
+
+                        runCatching {
+                            com.example.shortcuts.AppShortcutManager.syncDynamicShortcuts(
+                                context = app,
+                                isMutedToday = data.prefs.isGloballyMuted(todayIso, now.timeInMillis)
+                            )
+                        }.onFailure { Log.w("VakitViewModel", "Shortcut sync skipped", it) }
+
+                        if (shouldUpdateWidgets) {
+                            runCatching {
+                                com.example.widget.VakitWidgetProvider.requestUpdateAll(app)
+                            }.onFailure { Log.w("VakitViewModel", "Widget update skipped", it) }
+                        }
                     }
 
                     // Hybrid auto-upgrade: refresh official 30-day Diyanet window whenever
@@ -440,7 +485,7 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         if (countdownTickerJob?.isActive == true) return
-        countdownTickerJob = viewModelScope.launch {
+        countdownTickerJob = viewModelScope.launch(Dispatchers.Default) {
             while (isActive) {
                 val now = DiyanetPrayerCalculator.nowInTurkey()
                 val currentIso = DiyanetPrayerCalculator.formatIsoDate(
@@ -466,24 +511,35 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                         state.preferences.temkinOffsetMinutes
                     )
                     val isRamadan = DiyanetPrayerCalculator.isRamadanDate(now, todayTimes.hijriDisplay)
+                    val newCountdown = DiyanetPrayerCalculator.computeCountdown(todayTimes, tomorrowTimes, now)
+                    val newFasting = DiyanetPrayerCalculator.computeFastingCountdown(todayTimes, tomorrowTimes, now)
+                    val newHolidays = DiyanetPrayerCalculator.upcomingReligiousHolidays(now)
+                    _liveTicker.value = LiveTickerState(
+                        countdown = newCountdown,
+                        fastingCountdown = newFasting
+                    )
                     _uiState.update {
                         it.copy(
                             todayTimes = todayTimes,
                             tomorrowTimes = tomorrowTimes,
                             todayIso = currentIso,
-                            countdown = DiyanetPrayerCalculator.computeCountdown(todayTimes, tomorrowTimes, now),
+                            countdown = newCountdown,
                             isRamadanToday = isRamadan,
-                            fastingCountdown = DiyanetPrayerCalculator.computeFastingCountdown(todayTimes, tomorrowTimes, now),
-                            holidays = DiyanetPrayerCalculator.upcomingReligiousHolidays(now)
+                            fastingCountdown = newFasting,
+                            holidays = newHolidays
                         )
                     }
-                    LiveCountdownNotificationHelper.syncNotification(
-                        context = app,
-                        prefs = state.preferences,
-                        today = todayTimes,
-                        tomorrow = tomorrowTimes,
-                        now = now
-                    )
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            LiveCountdownNotificationHelper.syncNotification(
+                                context = app,
+                                prefs = state.preferences,
+                                today = todayTimes,
+                                tomorrow = tomorrowTimes,
+                                now = now
+                            )
+                        }.onFailure { Log.w("VakitViewModel", "Day rollover notification sync skipped", it) }
+                    }
                 } else {
                     val updatedCountdown = DiyanetPrayerCalculator.computeCountdown(
                         state.todayTimes,
@@ -495,17 +551,38 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                         state.tomorrowTimes,
                         now
                     )
+                    _liveTicker.value = LiveTickerState(
+                        countdown = updatedCountdown,
+                        fastingCountdown = updatedFasting
+                    )
+
+                    val prevCountdown = state.countdown
+                    val prevFasting = state.fastingCountdown
+                    val minuteOrPeriodChanged =
+                        prevCountdown.currentPeriod != updatedCountdown.currentPeriod ||
+                        prevCountdown.nextPrayer != updatedCountdown.nextPrayer ||
+                        prevCountdown.nextPrayerTime != updatedCountdown.nextPrayerTime ||
+                        prevCountdown.remainingHours != updatedCountdown.remainingHours ||
+                        prevCountdown.remainingMinutes != updatedCountdown.remainingMinutes ||
+                        prevFasting?.isIftarTarget != updatedFasting.isIftarTarget ||
+                        prevFasting?.remainingHours != updatedFasting.remainingHours ||
+                        prevFasting?.remainingMinutes != updatedFasting.remainingMinutes
+
                     if (state.autoSilentRuntime.isActive) {
-                        PrayerAutoSilentManager.reconcileOnBootOrResume(app)
-                        val refreshedSilent = PrayerAutoSilentManager.getRuntimeState(app)
-                        _uiState.update {
-                            it.copy(
-                                countdown = updatedCountdown,
-                                fastingCountdown = updatedFasting,
-                                autoSilentRuntime = refreshedSilent
-                            )
+                        val refreshedSilent = withContext(Dispatchers.IO) {
+                            PrayerAutoSilentManager.reconcileOnBootOrResume(app)
+                            PrayerAutoSilentManager.getRuntimeState(app)
                         }
-                    } else {
+                        if (minuteOrPeriodChanged || refreshedSilent != state.autoSilentRuntime) {
+                            _uiState.update {
+                                it.copy(
+                                    countdown = updatedCountdown,
+                                    fastingCountdown = updatedFasting,
+                                    autoSilentRuntime = refreshedSilent
+                                )
+                            }
+                        }
+                    } else if (minuteOrPeriodChanged) {
                         _uiState.update {
                             it.copy(
                                 countdown = updatedCountdown,
@@ -519,48 +596,63 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun observeCompass(): Flow<CompassReading> = container.qiblaCompassManager.observeAzimuth()
+    fun observeCompass(): Flow<CompassReading> = sharedCompassFlow
 
     fun refreshDeviceCompatibility() {
-        PrayerAutoSilentManager.reconcileOnBootOrResume(app)
-        val hasNotif = PrayerNotificationHelper.hasNotificationPermission(app)
-        val audioManager = app.getSystemService(android.media.AudioManager::class.java)
-        val ringerMode = runCatching {
-            audioManager?.ringerMode ?: android.media.AudioManager.RINGER_MODE_NORMAL
-        }.getOrDefault(android.media.AudioManager.RINGER_MODE_NORMAL)
-        val notifManager = app.getSystemService(android.app.NotificationManager::class.java)
-        val dndActive = runCatching {
-            val filter = notifManager?.currentInterruptionFilter
-                ?: android.app.NotificationManager.INTERRUPTION_FILTER_ALL
-            filter != android.app.NotificationManager.INTERRUPTION_FILTER_ALL &&
-                filter != android.app.NotificationManager.INTERRUPTION_FILTER_UNKNOWN
-        }.getOrDefault(false)
-        _uiState.update {
-            it.copy(
-                hasNotificationPermission = hasNotif,
-                canPostPromotedLiveUpdates = LiveCountdownNotificationHelper.canPostPromotedLiveUpdates(app),
-                canScheduleExactAlarms = PrayerAlarmScheduler.canScheduleExactAlarms(app),
-                canUseFullScreenIntent = com.example.alarm.AlertPresentationPolicy.canUseFullScreenIntent(app),
-                hasDndPolicyAccess = PrayerAutoSilentManager.hasNotificationPolicyAccess(app),
-                isIgnoringBatteryOptimizations = BatteryHealthHelper.isIgnoringBatteryOptimizations(app),
-                deviceRingerMode = ringerMode,
-                isDeviceDndActive = dndActive,
-                oemBatteryProfile = BatteryHealthHelper.detectCurrentOemProfile(),
-                autoSilentRuntime = PrayerAutoSilentManager.getRuntimeState(app),
-                volumeMaxSteps = EzanAudioFocusPlayer.getHardwareVolumeStepCount(
-                    app,
-                    useAlarmStream = it.preferences.useAlarmAudioStream
+        deviceCompatJob?.cancel()
+        deviceCompatJob = viewModelScope.launch(Dispatchers.IO) {
+            PrayerAutoSilentManager.reconcileOnBootOrResume(app)
+            val hasNotif = PrayerNotificationHelper.hasNotificationPermission(app)
+            val audioManager = app.getSystemService(android.media.AudioManager::class.java)
+            val ringerMode = runCatching {
+                audioManager?.ringerMode ?: android.media.AudioManager.RINGER_MODE_NORMAL
+            }.getOrDefault(android.media.AudioManager.RINGER_MODE_NORMAL)
+            val notifManager = app.getSystemService(android.app.NotificationManager::class.java)
+            val dndActive = runCatching {
+                val filter = notifManager?.currentInterruptionFilter
+                    ?: android.app.NotificationManager.INTERRUPTION_FILTER_ALL
+                filter != android.app.NotificationManager.INTERRUPTION_FILTER_ALL &&
+                    filter != android.app.NotificationManager.INTERRUPTION_FILTER_UNKNOWN
+            }.getOrDefault(false)
+            val canPromoted = LiveCountdownNotificationHelper.canPostPromotedLiveUpdates(app)
+            val canExact = PrayerAlarmScheduler.canScheduleExactAlarms(app)
+            val canFullScreen = com.example.alarm.AlertPresentationPolicy.canUseFullScreenIntent(app)
+            val hasDndPolicy = PrayerAutoSilentManager.hasNotificationPolicyAccess(app)
+            val ignoringBattery = BatteryHealthHelper.isIgnoringBatteryOptimizations(app)
+            val oemProfile = BatteryHealthHelper.detectCurrentOemProfile()
+            val silentRuntime = PrayerAutoSilentManager.getRuntimeState(app)
+            val useAlarmStream = _uiState.value.preferences.useAlarmAudioStream
+            val maxVolumeSteps = EzanAudioFocusPlayer.getHardwareVolumeStepCount(
+                app,
+                useAlarmStream = useAlarmStream
+            )
+
+            _uiState.update {
+                it.copy(
+                    hasNotificationPermission = hasNotif,
+                    canPostPromotedLiveUpdates = canPromoted,
+                    canScheduleExactAlarms = canExact,
+                    canUseFullScreenIntent = canFullScreen,
+                    hasDndPolicyAccess = hasDndPolicy,
+                    isIgnoringBatteryOptimizations = ignoringBattery,
+                    deviceRingerMode = ringerMode,
+                    isDeviceDndActive = dndActive,
+                    oemBatteryProfile = oemProfile,
+                    autoSilentRuntime = silentRuntime,
+                    volumeMaxSteps = maxVolumeSteps
                 )
-            )
-        }
-        val st = _uiState.value
-        if (st.isPreferencesLoaded) {
-            LiveCountdownNotificationHelper.syncNotification(
-                context = app,
-                prefs = st.preferences,
-                today = st.todayTimes,
-                tomorrow = st.tomorrowTimes
-            )
+            }
+            val st = _uiState.value
+            if (st.isPreferencesLoaded) {
+                runCatching {
+                    LiveCountdownNotificationHelper.syncNotification(
+                        context = app,
+                        prefs = st.preferences,
+                        today = st.todayTimes,
+                        tomorrow = st.tomorrowTimes
+                    )
+                }.onFailure { Log.w("VakitViewModel", "Compat notification sync skipped", it) }
+            }
         }
     }
 
@@ -2671,6 +2763,8 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         super.onCleared()
         countdownTickerJob?.cancel()
+        sideEffectsJob?.cancel()
+        deviceCompatJob?.cancel()
         liveSearchJob?.cancel()
         loadDistrictsJob?.cancel()
         loadLocalitiesJob?.cancel()

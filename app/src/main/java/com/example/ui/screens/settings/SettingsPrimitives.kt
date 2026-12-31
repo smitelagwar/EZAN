@@ -333,7 +333,7 @@ internal fun SettingsSwitchRow(
                         fontSize = if (elderly) 14.5.sp else 12.sp
                     ),
                     color = if (subtitleAccent) green else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = if (elderly) 2 else 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }
@@ -421,7 +421,7 @@ internal fun SettingsActionRow(
                         fontSize = if (elderly) 14.5.sp else 12.sp
                     ),
                     color = if (isLoading) green else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = if (elderly) 2 else 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }

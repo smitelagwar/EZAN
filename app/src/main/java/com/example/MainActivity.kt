@@ -687,6 +687,7 @@ private fun VakitAppRoot(
                             composable(VakitDestination.VAKITLER.route) {
                                 VakitlerScreen(
                                     state = state,
+                                    liveTickerFlow = viewModel.liveTicker,
                                     onOpenCityPicker = {
                                         viewModel.clearSelectedProvinceInPicker()
                                         showCityPicker = true
@@ -712,9 +713,10 @@ private fun VakitAppRoot(
                                 )
                             }
                             composable(VakitDestination.QIBLA.route) {
+                                val compassFlow = remember(viewModel) { viewModel.observeCompass() }
                                 QiblaScreen(
                                     city = state.selectedCity,
-                                    compassFlow = viewModel.observeCompass(),
+                                    compassFlow = compassFlow,
                                     isDetectingLocation = state.isDetectingLocation,
                                     onOpenCityPicker = {
                                         viewModel.clearSelectedProvinceInPicker()

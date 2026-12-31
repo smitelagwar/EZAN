@@ -57,8 +57,11 @@ import com.example.model.SoundCategory
 import com.example.model.SoundOption
 import com.example.model.UserPreferences
 import com.example.ui.VakitUiState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.graphics.graphicsLayer
 import com.example.ui.components.VakitGreenCheckCircle
 import com.example.ui.components.VakitIconBadge
+import com.example.ui.components.VakitIosMinuteSlider
 import com.example.ui.components.VakitMotionEase
 import com.example.ui.components.VakitSwitch
 import com.example.ui.components.prayerIconRes
@@ -82,8 +85,8 @@ internal fun OnTimePrayerRulesCard(
             title = "Vakit Geldiğinde",
             trailing = {
                 Text(
-                    text = if (activeOnTimeCount == 0) "Kapalı" else "$activeOnTimeCount/6 açık · Ses için dokun",
-                    style = MaterialTheme.typography.labelSmall,
+                    text = if (activeOnTimeCount == 0) "Kapalı" else "$activeOnTimeCount/6 açık",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                     color = if (activeOnTimeCount > 0) green else MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
@@ -194,16 +197,7 @@ internal fun OnTimeQuickSoundPickerCard(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        SettingsSectionHeader(
-            title = "Ezan & Bildirim Sesleri",
-            trailing = {
-                Text(
-                    text = "Tüm vakitlere uygular",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        )
+        SettingsSectionHeader(title = "Ezan & Bildirim Sesleri")
         SettingsSegmentedControl(
             labels = listOf("Bildirim Zili", "Gerçek Ezan"),
             selectedIndex = if (selectedCategory == SoundCategory.CHIME) 0 else 1,
@@ -272,6 +266,8 @@ internal fun PreReminderMasterCard(
     val activePreCount = PrayerType.entries.count { type ->
         prefs.alertConfigs[type]?.isPreReminderActive(prefs.preReminderEnabled) == true
     }
+    val isMasterOn = prefs.preReminderEnabled && activePreCount > 0
+
     val activePreModes = PrayerType.entries
         .mapNotNull { type ->
             val cfg = prefs.alertConfigs[type] ?: return@mapNotNull null
@@ -288,7 +284,9 @@ internal fun PreReminderMasterCard(
         }
         .toSet()
     val unifiedPreSoundId = activePreSounds.singleOrNull()
+    val currentSoundLabel = unifiedPreSoundId?.let { BuiltInSounds.findById(it).title } ?: "Özel"
     val chimeSounds = BuiltInSounds.all.filter { it.category == SoundCategory.CHIME }
+    var soundListExpanded by rememberSaveable { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxWidth()) {
         SettingsSectionHeader(
@@ -305,19 +303,14 @@ internal fun PreReminderMasterCard(
             SettingsSwitchRow(
                 iconRes = R.drawable.ic_vakit_clock,
                 title = "Vakit Öncesi Uyarılar",
-                subtitle = if (prefs.preReminderEnabled && activePreCount > 0) {
-                    "$activePreCount vakit için ön hatırlatma aktif"
-                } else {
-                    "Kapalı · Vakitten önce uyarı çalmaz"
-                },
-                subtitleAccent = prefs.preReminderEnabled && activePreCount > 0,
-                checked = prefs.preReminderEnabled && activePreCount > 0,
+                subtitle = null,
+                checked = isMasterOn,
                 onCheckedChange = onTogglePreReminderMaster,
                 switchTag = "pre_reminder_switch"
             )
 
             AnimatedVisibility(
-                visible = prefs.preReminderEnabled && activePreCount > 0,
+                visible = isMasterOn,
                 enter = if (animLevel.allowsMotion) {
                     expandVertically(tween(animLevel.duration(210, 110))) + fadeIn(tween(animLevel.duration(170, 90)))
                 } else EnterTransition.None,
@@ -328,68 +321,66 @@ internal fun PreReminderMasterCard(
                 val options = UserPreferences.PRE_REMINDER_OPTIONS.reversed() // 3, 5, 10, 15, 20, 30
                 Column(modifier = Modifier.fillMaxWidth()) {
                     SettingsDivider(insetToText = false)
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = SettingsGrid.CardHorizontal, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text(
-                            text = "Tümüne Süre Uygula",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        options.chunked(3).forEach { rowOpts ->
-                            SettingsChipRow(
-                                labels = rowOpts.map { "$it dk" },
-                                selectedIndex = rowOpts.indexOf(prefs.defaultPreReminderMinutes),
-                                onSelect = { idx -> onSelectPreReminderMinutesAll(rowOpts[idx]) },
-                                testTags = rowOpts.map { "pre_reminder_all_$it" }
-                            )
-                        }
 
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "Ön Hatırlatma Şekli",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                    VakitIosMinuteSlider(
+                        options = options,
+                        selectedMinutes = prefs.defaultPreReminderMinutes,
+                        onSelectMinutes = onSelectPreReminderMinutesAll,
+                        title = "Süre",
+                        valueFormatter = { "$it dk önce" },
+                        trackTestTag = "pre_reminder_minute_slider",
+                        optionTestTags = options.map { "pre_reminder_all_$it" },
+                        modifier = Modifier.padding(
+                            horizontal = SettingsGrid.CardHorizontal,
+                            vertical = 12.dp
                         )
-                        SettingsChipRow(
-                            labels = listOf("Sesli", "Titreşim"),
-                            selectedIndex = if (isAllVibrate) 1 else 0,
-                            onSelect = { idx ->
-                                onSelectPreReminderModeAll(if (idx == 1) AlertMode.VIBRATE else AlertMode.SOUND)
-                            },
-                            testTags = listOf("pre_reminder_mode_sound", "pre_reminder_mode_vibrate")
-                        )
-                    }
+                    )
+
+                    SettingsDivider(insetToText = false)
+
+                    InlineModePickerRow(
+                        label = "Uyarı",
+                        isVibrate = isAllVibrate,
+                        onSelect = { vibrate ->
+                            onSelectPreReminderModeAll(if (vibrate) AlertMode.VIBRATE else AlertMode.SOUND)
+                        },
+                        soundTag = "pre_reminder_mode_sound",
+                        vibrateTag = "pre_reminder_mode_vibrate"
+                    )
 
                     if (!isAllVibrate) {
                         SettingsDivider(insetToText = false)
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            Text(
-                                text = "Ön Hatırlatma Sesi (Nazik Ziller)",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(
-                                    start = SettingsGrid.CardHorizontal,
-                                    end = SettingsGrid.CardHorizontal,
-                                    top = 12.dp,
-                                    bottom = 4.dp
-                                )
-                            )
-                            chimeSounds.forEachIndexed { idx, sound ->
-                                SoundPickerListRow(
-                                    sound = sound,
-                                    isSelected = unifiedPreSoundId == sound.id,
-                                    isPlaying = state.playingSoundId == sound.id,
-                                    onSelect = { onSelectPreReminderSoundAll(sound.id, sound.title) },
-                                    onTogglePreview = { onToggleBuiltInPreview(sound.id) },
-                                    rowTestTag = "pre_reminder_sound_${sound.id}",
-                                    previewTestTag = "pre_reminder_preview_${sound.id}"
-                                )
-                                if (idx < chimeSounds.lastIndex) {
-                                    SettingsDivider(insetToText = true)
+                        CollapsibleSoundRow(
+                            label = "Zil Sesi",
+                            selectedSoundLabel = currentSoundLabel,
+                            expanded = soundListExpanded,
+                            onToggleExpand = { soundListExpanded = !soundListExpanded },
+                            rowTestTag = "pre_reminder_sound_toggle"
+                        )
+                        AnimatedVisibility(
+                            visible = soundListExpanded,
+                            enter = if (animLevel.allowsMotion) {
+                                expandVertically(tween(animLevel.duration(200, 100))) + fadeIn(tween(animLevel.duration(150, 80)))
+                            } else EnterTransition.None,
+                            exit = if (animLevel.allowsMotion) {
+                                shrinkVertically(tween(animLevel.duration(160, 80))) + fadeOut(tween(animLevel.duration(120, 60)))
+                            } else ExitTransition.None
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                SettingsDivider(insetToText = false)
+                                chimeSounds.forEachIndexed { idx, sound ->
+                                    SoundPickerListRow(
+                                        sound = sound,
+                                        isSelected = unifiedPreSoundId == sound.id,
+                                        isPlaying = state.playingSoundId == sound.id,
+                                        onSelect = { onSelectPreReminderSoundAll(sound.id, sound.title) },
+                                        onTogglePreview = { onToggleBuiltInPreview(sound.id) },
+                                        rowTestTag = "pre_reminder_sound_${sound.id}",
+                                        previewTestTag = "pre_reminder_preview_${sound.id}"
+                                    )
+                                    if (idx < chimeSounds.lastIndex) {
+                                        SettingsDivider(insetToText = true)
+                                    }
                                 }
                             }
                         }
@@ -409,38 +400,28 @@ internal fun PreReminderPrayerRulesCard(
     val green = vakitSuccessGreen()
     val prefs = state.preferences
 
-    Column(modifier = Modifier.fillMaxWidth()) {
-        SettingsSectionHeader(
-            title = "Vakit Bazlı Ön Hatırlatma",
-            trailing = {
-                Text(
-                    text = "Süre ve ses için dokun",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        )
-        SettingsGroupCard {
-            PrayerType.entries.forEachIndexed { idx, type ->
-                val cfg = prefs.alertConfigs[type] ?: PrayerAlertConfig(type)
-                val preActive = cfg.isPreReminderActive(prefs.preReminderEnabled)
-                val fridayPreNote = type == PrayerType.OGLE && prefs.fridayReminderEnabled
+    SettingsGroupCard {
+        PrayerType.entries.forEachIndexed { idx, type ->
+            val cfg = prefs.alertConfigs[type] ?: PrayerAlertConfig(type)
+            val preActive = cfg.isPreReminderActive(prefs.preReminderEnabled)
+            val fridayPreNote = type == PrayerType.OGLE && prefs.fridayReminderEnabled
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 64.dp)
-                        .clickable { onConfigurePrayerPreReminder(type) }
-                        .padding(horizontal = SettingsGrid.CardHorizontal, vertical = 10.dp)
-                        .testTag("settings_pre_rule_${type.key}"),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    VakitIconBadge(
-                        iconRes = prayerIconRes(type),
-                        active = preActive
-                    )
-                    Spacer(modifier = Modifier.width(SettingsGrid.IconGap))
-                    Column(modifier = Modifier.weight(1f)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 64.dp)
+                    .clickable { onConfigurePrayerPreReminder(type) }
+                    .padding(horizontal = SettingsGrid.CardHorizontal, vertical = 10.dp)
+                    .testTag("settings_pre_rule_${type.key}"),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                VakitIconBadge(
+                    iconRes = prayerIconRes(type),
+                    active = preActive
+                )
+                Spacer(modifier = Modifier.width(SettingsGrid.IconGap))
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             text = type.turkishName,
                             style = MaterialTheme.typography.titleSmall.copy(
@@ -451,40 +432,46 @@ internal fun PreReminderPrayerRulesCard(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = state.todayTimes.timeFor(type),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = cfg.preReminderSummaryLabel(prefs.preReminderEnabled),
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontSize = 13.sp,
+                            fontWeight = if (preActive) FontWeight.Medium else FontWeight.Normal
+                        ),
+                        color = if (preActive) green else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (fridayPreNote) {
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = cfg.preReminderSummaryLabel(prefs.preReminderEnabled),
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontSize = 13.sp,
-                                fontWeight = if (preActive) FontWeight.Medium else FontWeight.Normal
-                            ),
-                            color = if (preActive) green else MaterialTheme.colorScheme.onSurfaceVariant,
+                            text = "Cuma özel uyarısı geçerli",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
+                            color = MaterialTheme.colorScheme.tertiary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        if (fridayPreNote) {
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = "Cuma günleri Cuma Özel uyarısı kullanılır",
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
-                                color = MaterialTheme.colorScheme.tertiary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
                     }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    VakitSwitch(
-                        checked = preActive,
-                        onCheckedChange = { checked ->
-                            onToggleSinglePrayerPreReminder(type, checked)
-                        },
-                        modifier = Modifier.testTag("pre_switch_${type.key}")
-                    )
                 }
-                if (idx < PrayerType.entries.lastIndex) {
-                    SettingsDivider(insetToText = true)
-                }
+                Spacer(modifier = Modifier.width(8.dp))
+                VakitSwitch(
+                    checked = preActive,
+                    onCheckedChange = { checked ->
+                        onToggleSinglePrayerPreReminder(type, checked)
+                    },
+                    modifier = Modifier.testTag("pre_switch_${type.key}")
+                )
+            }
+            if (idx < PrayerType.entries.lastIndex) {
+                SettingsDivider(insetToText = true)
             }
         }
     }
@@ -506,23 +493,18 @@ internal fun FridayMosqueStandaloneCard(
     val animLevel = LocalAnimationLevel.current
     val prefs = state.preferences
     val chimeSounds = BuiltInSounds.all.filter { it.category == SoundCategory.CHIME }
+    var fridaySoundExpanded by rememberSaveable { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxWidth()) {
         SettingsSectionHeader(
-            title = "Cuma Namazı (Cami Modu)",
+            title = "Cuma Namazı",
             trailing = if (prefs.fridayReminderEnabled) {
                 {
-                    Surface(
-                        shape = CircleShape,
-                        color = green.copy(alpha = 0.14f)
-                    ) {
-                        Text(
-                            text = "${prefs.fridayReminderMinutes} dk önce",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = green,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
-                        )
-                    }
+                    Text(
+                        text = "${prefs.fridayReminderMinutes} dk önce",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = green
+                    )
                 }
             } else null
         )
@@ -531,16 +513,7 @@ internal fun FridayMosqueStandaloneCard(
             SettingsSwitchRow(
                 iconRes = R.drawable.ic_vakit_moon,
                 title = "Cuma Özel Modu",
-                subtitle = if (prefs.fridayReminderEnabled) {
-                    if (prefs.fridayMuteOgleOnTime) {
-                        "Cuma'dan ${prefs.fridayReminderMinutes} dk önce uyarır · Cuma vaktinde ezan çalmaz"
-                    } else {
-                        "Cuma'dan ${prefs.fridayReminderMinutes} dk önce uyarır"
-                    }
-                } else {
-                    "Kapalı · Cuma günü normal Öğle ayarı geçerli"
-                },
-                subtitleAccent = prefs.fridayReminderEnabled,
+                subtitle = null,
                 checked = prefs.fridayReminderEnabled,
                 onCheckedChange = onToggleFridayReminder,
                 switchTag = "friday_reminder_switch"
@@ -556,49 +529,30 @@ internal fun FridayMosqueStandaloneCard(
                 } else ExitTransition.None
             ) {
                 val opts = UserPreferences.FRIDAY_REMINDER_OPTIONS.reversed() // 5, 10, 15, 20, 30, 45, 60
-                val firstRow = opts.take(4) // 5, 10, 15, 20
-                val secondRow = opts.drop(4) // 30, 45, 60
+                val currentFridaySound = BuiltInSounds.findById(prefs.fridayReminderSoundId)
                 Column(modifier = Modifier.fillMaxWidth()) {
                     SettingsDivider(insetToText = false)
 
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = SettingsGrid.CardHorizontal, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = "Cuma'dan Kaç Dakika Önce Uyarsın?",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                    VakitIosMinuteSlider(
+                        options = opts,
+                        selectedMinutes = prefs.fridayReminderMinutes,
+                        onSelectMinutes = onSelectFridayReminderMinutes,
+                        title = "Süre",
+                        valueFormatter = { "$it dk önce" },
+                        trackTestTag = "friday_minute_slider",
+                        optionTestTags = opts.map { "friday_reminder_$it" },
+                        modifier = Modifier.padding(
+                            horizontal = SettingsGrid.CardHorizontal,
+                            vertical = 12.dp
                         )
-                        SettingsChipRow(
-                            labels = firstRow.map { "$it dk" },
-                            selectedIndex = firstRow.indexOf(prefs.fridayReminderMinutes),
-                            onSelect = { idx -> onSelectFridayReminderMinutes(firstRow[idx]) },
-                            testTags = firstRow.map { "friday_reminder_$it" }
-                        )
-                        if (secondRow.isNotEmpty()) {
-                            SettingsChipRow(
-                                labels = secondRow.map { "$it dk" },
-                                selectedIndex = secondRow.indexOf(prefs.fridayReminderMinutes),
-                                onSelect = { idx -> onSelectFridayReminderMinutes(secondRow[idx]) },
-                                testTags = secondRow.map { "friday_reminder_$it" }
-                            )
-                        }
-                    }
+                    )
 
                     SettingsDivider(insetToText = false)
 
                     SettingsSwitchRow(
                         iconRes = R.drawable.ic_vakit_bell_off,
                         title = "Cuma vaktinde ezan çalmasın",
-                        subtitle = if (prefs.fridayMuteOgleOnTime) {
-                            "Cuma Öğle ezanı ve bildirimi susturulur"
-                        } else {
-                            "Cuma günü normal Öğle ezanı da çalar"
-                        },
-                        subtitleAccent = prefs.fridayMuteOgleOnTime,
+                        subtitle = null,
                         checked = prefs.fridayMuteOgleOnTime,
                         onCheckedChange = onToggleFridayMuteOgleOnTime,
                         switchTag = "friday_mute_ogle_switch"
@@ -606,53 +560,49 @@ internal fun FridayMosqueStandaloneCard(
 
                     SettingsDivider(insetToText = false)
 
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = SettingsGrid.CardHorizontal, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = "Cuma Hatırlatma Şekli",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        SettingsChipRow(
-                            labels = listOf("Sesli", "Titreşim"),
-                            selectedIndex = if (prefs.fridayReminderMode == AlertMode.VIBRATE) 1 else 0,
-                            onSelect = { idx ->
-                                onSelectFridayReminderMode(if (idx == 1) AlertMode.VIBRATE else AlertMode.SOUND)
-                            },
-                            testTags = listOf("friday_mode_sound", "friday_mode_vibrate")
-                        )
-                    }
+                    InlineModePickerRow(
+                        label = "Uyarı",
+                        isVibrate = prefs.fridayReminderMode == AlertMode.VIBRATE,
+                        onSelect = { vibrate ->
+                            onSelectFridayReminderMode(if (vibrate) AlertMode.VIBRATE else AlertMode.SOUND)
+                        },
+                        soundTag = "friday_mode_sound",
+                        vibrateTag = "friday_mode_vibrate"
+                    )
 
                     if (prefs.fridayReminderMode == AlertMode.SOUND) {
                         SettingsDivider(insetToText = false)
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            Text(
-                                text = "Cuma Hatırlatma Sesi",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(
-                                    start = SettingsGrid.CardHorizontal,
-                                    end = SettingsGrid.CardHorizontal,
-                                    top = 12.dp,
-                                    bottom = 4.dp
-                                )
-                            )
-                            chimeSounds.forEachIndexed { idx, sound ->
-                                SoundPickerListRow(
-                                    sound = sound,
-                                    isSelected = BuiltInSounds.findById(prefs.fridayReminderSoundId).id == sound.id,
-                                    isPlaying = state.playingSoundId == sound.id,
-                                    onSelect = { onSelectFridayReminderSoundId(sound.id, sound.title) },
-                                    onTogglePreview = { onToggleBuiltInPreview(sound.id) },
-                                    rowTestTag = "friday_sound_${sound.id}",
-                                    previewTestTag = "friday_preview_${sound.id}"
-                                )
-                                if (idx < chimeSounds.lastIndex) {
-                                    SettingsDivider(insetToText = true)
+                        CollapsibleSoundRow(
+                            label = "Zil Sesi",
+                            selectedSoundLabel = currentFridaySound.title,
+                            expanded = fridaySoundExpanded,
+                            onToggleExpand = { fridaySoundExpanded = !fridaySoundExpanded },
+                            rowTestTag = "friday_sound_toggle"
+                        )
+                        AnimatedVisibility(
+                            visible = fridaySoundExpanded,
+                            enter = if (animLevel.allowsMotion) {
+                                expandVertically(tween(animLevel.duration(200, 100))) + fadeIn(tween(animLevel.duration(150, 80)))
+                            } else EnterTransition.None,
+                            exit = if (animLevel.allowsMotion) {
+                                shrinkVertically(tween(animLevel.duration(160, 80))) + fadeOut(tween(animLevel.duration(120, 60)))
+                            } else ExitTransition.None
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                SettingsDivider(insetToText = false)
+                                chimeSounds.forEachIndexed { idx, sound ->
+                                    SoundPickerListRow(
+                                        sound = sound,
+                                        isSelected = currentFridaySound.id == sound.id,
+                                        isPlaying = state.playingSoundId == sound.id,
+                                        onSelect = { onSelectFridayReminderSoundId(sound.id, sound.title) },
+                                        onTogglePreview = { onToggleBuiltInPreview(sound.id) },
+                                        rowTestTag = "friday_sound_${sound.id}",
+                                        previewTestTag = "friday_preview_${sound.id}"
+                                    )
+                                    if (idx < chimeSounds.lastIndex) {
+                                        SettingsDivider(insetToText = true)
+                                    }
                                 }
                             }
                         }
@@ -662,12 +612,10 @@ internal fun FridayMosqueStandaloneCard(
 
                     SettingsSwitchRow(
                         iconRes = R.drawable.ic_vakit_silent,
-                        title = "Cuma Namazında Telefonu Sessize Al",
+                        title = "Namazda Telefonu Sessize Al",
                         subtitle = if (prefs.fridayAutoSilentEnabled) {
-                            "Arama ve bildirimler ${prefs.fridayAutoSilentDurationMinutes} dk sessizde kalır"
-                        } else {
-                            "Cuma boyunca aramaları da otomatik sessize alır"
-                        },
+                            "${prefs.fridayAutoSilentDurationMinutes} dk sessiz"
+                        } else null,
                         subtitleAccent = prefs.fridayAutoSilentEnabled,
                         checked = prefs.fridayAutoSilentEnabled,
                         onCheckedChange = onToggleFridayAutoSilent,
@@ -684,11 +632,13 @@ internal fun FridayMosqueStandaloneCard(
                         } else ExitTransition.None
                     ) {
                         val durs = UserPreferences.FRIDAY_SILENT_DURATIONS
-                        SettingsChipRow(
-                            labels = durs.map { "$it dk" },
-                            selectedIndex = durs.indexOf(prefs.fridayAutoSilentDurationMinutes),
-                            onSelect = { idx -> onSelectFridayAutoSilentDuration(durs[idx]) },
-                            testTags = durs.map { "sound_friday_silent_duration_$it" },
+                        VakitIosMinuteSlider(
+                            options = durs,
+                            selectedMinutes = prefs.fridayAutoSilentDurationMinutes,
+                            onSelectMinutes = onSelectFridayAutoSilentDuration,
+                            title = null,
+                            valueFormatter = { "$it dk" },
+                            optionTestTags = durs.map { "sound_friday_silent_duration_$it" },
                             modifier = Modifier.padding(
                                 start = SettingsGrid.CardHorizontal,
                                 end = SettingsGrid.CardHorizontal,
@@ -703,6 +653,91 @@ internal fun FridayMosqueStandaloneCard(
 }
 
 @Composable
+private fun InlineModePickerRow(
+    label: String,
+    isVibrate: Boolean,
+    onSelect: (Boolean) -> Unit,
+    soundTag: String,
+    vibrateTag: String
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 54.dp)
+            .padding(horizontal = SettingsGrid.CardHorizontal, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.titleSmall.copy(
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium
+            ),
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        SettingsSegmentedControl(
+            labels = listOf("Sesli", "Titreşim"),
+            selectedIndex = if (isVibrate) 1 else 0,
+            onSelect = { idx -> onSelect(idx == 1) },
+            testTags = listOf(soundTag, vibrateTag),
+            modifier = Modifier.width(178.dp)
+        )
+    }
+}
+
+@Composable
+private fun CollapsibleSoundRow(
+    label: String,
+    selectedSoundLabel: String,
+    expanded: Boolean,
+    onToggleExpand: () -> Unit,
+    rowTestTag: String
+) {
+    val animLevel = LocalAnimationLevel.current
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = tween(animLevel.duration(180, 90)),
+        label = "collapsible_sound_chevron"
+    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .clickable(onClick = onToggleExpand)
+            .padding(horizontal = SettingsGrid.CardHorizontal, vertical = 10.dp)
+            .testTag(rowTestTag),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.titleSmall.copy(
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium
+            ),
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f)
+        )
+        Text(
+            text = selectedSoundLabel,
+            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Icon(
+            painter = painterResource(R.drawable.ic_vakit_chevron_down),
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+            modifier = Modifier
+                .size(16.dp)
+                .graphicsLayer { rotationZ = chevronRotation }
+        )
+    }
+}
+
+@Composable
 internal fun SoundPickerListRow(
     sound: SoundOption,
     isSelected: Boolean,
@@ -710,15 +745,16 @@ internal fun SoundPickerListRow(
     onSelect: () -> Unit,
     onTogglePreview: () -> Unit,
     rowTestTag: String,
-    previewTestTag: String
+    previewTestTag: String,
+    showSubtitle: Boolean = false
 ) {
     val green = vakitSuccessGreen()
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = SettingsGrid.MinRowHeight)
+            .heightIn(min = 52.dp)
             .clickable(onClick = onSelect)
-            .padding(start = SettingsGrid.CardHorizontal, end = 6.dp, top = 4.dp, bottom = 4.dp)
+            .padding(start = SettingsGrid.CardHorizontal, end = 6.dp, top = 2.dp, bottom = 2.dp)
             .testTag(rowTestTag),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -746,13 +782,15 @@ internal fun SoundPickerListRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Text(
-                text = sound.subtitle,
-                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            if (showSubtitle) {
+                Text(
+                    text = sound.subtitle,
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
         IconButton(
             onClick = onTogglePreview,

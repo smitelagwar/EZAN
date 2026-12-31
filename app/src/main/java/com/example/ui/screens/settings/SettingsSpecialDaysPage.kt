@@ -51,6 +51,7 @@ import com.example.model.FastingViewMode
 import com.example.model.UserPreferences
 import com.example.ui.VakitUiState
 import com.example.ui.components.VakitPermissionStatusRow
+import com.example.ui.components.VakitIosMinuteSlider
 import com.example.ui.components.vakitSuccessGreen
 import com.example.ui.theme.LocalAnimationLevel
 
@@ -289,34 +290,21 @@ internal fun SettingsSpecialDaysPage(
                         } else ExitTransition.None
                     ) {
                         val opts = UserPreferences.FRIDAY_REMINDER_OPTIONS.reversed()
-                        val firstRow = opts.take(4)
-                        val secondRow = opts.drop(4)
                         Column(modifier = Modifier.fillMaxWidth()) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(
-                                        start = SettingsGrid.CardHorizontal,
-                                        end = SettingsGrid.CardHorizontal,
-                                        bottom = 12.dp
-                                    ),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                SettingsChipRow(
-                                    labels = firstRow.map { "$it dk" },
-                                    selectedIndex = firstRow.indexOf(prefs.fridayReminderMinutes),
-                                    onSelect = { idx -> onSelectFridayReminderMinutes(firstRow[idx]) },
-                                    testTags = firstRow.map { "friday_reminder_$it" }
+                            SettingsDivider(insetToText = false)
+                            VakitIosMinuteSlider(
+                                options = opts,
+                                selectedMinutes = prefs.fridayReminderMinutes,
+                                onSelectMinutes = onSelectFridayReminderMinutes,
+                                title = "Süre",
+                                valueFormatter = { "$it dk önce" },
+                                trackTestTag = "special_friday_minute_slider",
+                                optionTestTags = opts.map { "friday_reminder_$it" },
+                                modifier = Modifier.padding(
+                                    horizontal = SettingsGrid.CardHorizontal,
+                                    vertical = 12.dp
                                 )
-                                if (secondRow.isNotEmpty()) {
-                                    SettingsChipRow(
-                                        labels = secondRow.map { "$it dk" },
-                                        selectedIndex = secondRow.indexOf(prefs.fridayReminderMinutes),
-                                        onSelect = { idx -> onSelectFridayReminderMinutes(secondRow[idx]) },
-                                        testTags = secondRow.map { "friday_reminder_$it" }
-                                    )
-                                }
-                            }
+                            )
                             SettingsDivider(insetToText = true)
                             SettingsSwitchRow(
                                 iconRes = R.drawable.ic_vakit_bell_off,

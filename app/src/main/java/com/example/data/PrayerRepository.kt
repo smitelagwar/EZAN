@@ -20,6 +20,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.util.Calendar
@@ -43,26 +44,42 @@ class PrayerRepository(
     ): Flow<List<DailyPrayerTimes>> {
         val prefix = String.format(Locale.US, "%04d-%02d", year, month1Based)
         return dao.observeMonth(city.cacheKey, prefix).map { cached ->
-            val offlineFallback = DiyanetPrayerCalculator.calculateMonth(
-                city = city,
-                year = year,
-                month1Based = month1Based,
-                extraTemkinMinutes = temkinOffsetMinutes
-            )
             if (cached.isEmpty()) {
-                offlineFallback
+                DiyanetPrayerCalculator.calculateMonth(
+                    city = city,
+                    year = year,
+                    month1Based = month1Based,
+                    extraTemkinMinutes = temkinOffsetMinutes
+                )
             } else {
                 val cachedByDate = cached.associateBy { it.dateIso }
-                offlineFallback.map { offline ->
-                    val hit = cachedByDate[offline.dateIso]
+                val cal = DiyanetPrayerCalculator.nowInTurkey().apply {
+                    set(Calendar.DAY_OF_MONTH, 1)
+                    set(Calendar.YEAR, year)
+                    set(Calendar.MONTH, month1Based - 1)
+                }
+                val daysInMonth = cal.getActualMaximum(Calendar.DAY_OF_MONTH)
+                val result = ArrayList<DailyPrayerTimes>(daysInMonth)
+                for (day in 1..daysInMonth) {
+                    val iso = DiyanetPrayerCalculator.formatIsoDate(year, month1Based, day)
+                    val hit = cachedByDate[iso]
                     if (hit != null && hit.isOnlineSynced) {
-                        applyUserOffset(hit.toModel(), temkinOffsetMinutes)
+                        result.add(applyUserOffset(hit.toModel(), temkinOffsetMinutes))
                     } else {
-                        offline
+                        result.add(
+                            DiyanetPrayerCalculator.calculateDay(
+                                city = city,
+                                year = year,
+                                month1Based = month1Based,
+                                dayOfMonth = day,
+                                extraTemkinMinutes = temkinOffsetMinutes
+                            )
+                        )
                     }
                 }
+                result
             }
-        }
+        }.flowOn(Dispatchers.Default)
     }
 
     fun observeUpcomingCachedDaysCount(city: TurkishCity, fromDateIso: String): Flow<Int> =

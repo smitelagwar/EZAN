@@ -96,18 +96,18 @@ enum class LiveNotificationStyle(
 ) {
     PROGRESS(
         key = "progress",
-        label = "Canlı İlerleme",
-        description = "Android 16 Canlı Güncelleme, durum çubuğu çipi ve ilerleme çubuğu"
+        label = "İlerleme",
+        description = "Kalan süre, ilerleme çubuğu ve durum çubuğu çipi"
     ),
     COMPACT(
         key = "compact",
         label = "Sade",
-        description = "Yalnızca vakit adı ve büyük geri sayım"
+        description = "Sadece vakit adı ve kalan süre"
     ),
     DAILY_SCHEDULE(
         key = "daily_schedule",
-        label = "Günlük Vakitler",
-        description = "Canlı geri sayım ve günün tüm 6 namaz vakti"
+        label = "6 Vakit",
+        description = "Kalan süre ve günün tüm namaz vakitleri"
     );
 
     companion object {

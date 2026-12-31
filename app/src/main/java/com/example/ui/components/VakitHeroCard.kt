@@ -45,6 +45,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -206,44 +207,60 @@ fun VakitHeroCard(
                     )
                 )
         ) {
-            // Whisper-subtle atmospheric glow + architectural Gün watermark
-            Canvas(modifier = Modifier.matchParentSize()) {
-                val w = size.width
-                val h = size.height
-                if (w <= 1f || h <= 1f) return@Canvas
-                val glowRadius = (w * 0.56f).coerceAtLeast(1f)
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(accentGlow.copy(alpha = 0.14f), Color.Transparent),
-                        center = Offset(w * 0.5f, h * 0.42f),
-                        radius = glowRadius
-                    ),
-                    radius = glowRadius,
-                    center = Offset(w * 0.5f, h * 0.42f)
-                )
+            // Whisper-subtle atmospheric glow + architectural Gün watermark (cached across frames)
+            Spacer(
+                modifier = Modifier
+                    .matchParentSize()
+                    .drawWithCache {
+                        val w = size.width
+                        val h = size.height
+                        if (w <= 1f || h <= 1f) {
+                            onDrawBehind {}
+                        } else {
+                            val glowRadius = (w * 0.56f).coerceAtLeast(1f)
+                            val glowCenter = Offset(w * 0.5f, h * 0.42f)
+                            val glowBrush = Brush.radialGradient(
+                                colors = listOf(accentGlow.copy(alpha = 0.14f), Color.Transparent),
+                                center = glowCenter,
+                                radius = glowRadius
+                            )
 
-                val markSize = minOf(w, h) * 0.80f
-                val ox = w - markSize * 0.68f
-                val oy = -markSize * 0.10f
-                val u = markSize / 100f
-                val watermarkColor = VakitBrandColors.WarmSand.copy(alpha = 0.035f)
+                            val markSize = minOf(w, h) * 0.80f
+                            val ox = w - markSize * 0.68f
+                            val oy = -markSize * 0.10f
+                            val u = markSize / 100f
+                            val watermarkColor = VakitBrandColors.WarmSand.copy(alpha = 0.035f)
 
-                val minaretPath = Path().apply {
-                    moveTo(ox + 19f * u, oy + 16f * u)
-                    lineTo(ox + 33f * u, oy + 16f * u)
-                    lineTo(ox + 33f * u, oy + 84f * u)
-                    lineTo(ox + 19f * u, oy + 84f * u)
-                    close()
-                }
-                val domePath = Path().apply {
-                    moveTo(ox + 39f * u, oy + 36f * u)
-                    cubicTo(ox + 64f * u, oy + 36f * u, ox + 81f * u, oy + 54f * u, ox + 81f * u, oy + 84f * u)
-                    lineTo(ox + 39f * u, oy + 84f * u)
-                    close()
-                }
-                drawPath(minaretPath, color = watermarkColor)
-                drawPath(domePath, color = watermarkColor)
-            }
+                            val minaretPath = Path().apply {
+                                moveTo(ox + 19f * u, oy + 16f * u)
+                                lineTo(ox + 33f * u, oy + 16f * u)
+                                lineTo(ox + 33f * u, oy + 84f * u)
+                                lineTo(ox + 19f * u, oy + 84f * u)
+                                close()
+                            }
+                            val domePath = Path().apply {
+                                moveTo(ox + 39f * u, oy + 36f * u)
+                                cubicTo(
+                                    ox + 64f * u, oy + 36f * u,
+                                    ox + 81f * u, oy + 54f * u,
+                                    ox + 81f * u, oy + 84f * u
+                                )
+                                lineTo(ox + 39f * u, oy + 84f * u)
+                                close()
+                            }
+
+                            onDrawBehind {
+                                drawCircle(
+                                    brush = glowBrush,
+                                    radius = glowRadius,
+                                    center = glowCenter
+                                )
+                                drawPath(minaretPath, color = watermarkColor)
+                                drawPath(domePath, color = watermarkColor)
+                            }
+                        }
+                    }
+            )
 
             Column(
                 modifier = Modifier

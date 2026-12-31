@@ -413,27 +413,15 @@ fun PrayerAlertSheet(
                                             } else ExitTransition.None
                                         ) {
                                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                    Text(
-                                                        text = "Kaç dakika önce?",
-                                                        style = MaterialTheme.typography.labelMedium.copy(
-                                                            fontWeight = FontWeight.Medium
-                                                        ),
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                    )
-                                                    PopupSegmentedChoice(
-                                                        items = QuickReminderMinutes.map { mins ->
-                                                            PopupChoiceItem(
-                                                                label = "$mins dk",
-                                                                iconRes = null,
-                                                                testTag = "reminder_chip_$mins"
-                                                            )
-                                                        },
-                                                        selectedIndex = QuickReminderMinutes.indexOf(reminderMinutes),
-                                                        wellBg = wellBg,
-                                                        onSelect = { idx -> reminderMinutes = QuickReminderMinutes[idx] }
-                                                    )
-                                                }
+                                                VakitIosMinuteSlider(
+                                                    options = QuickReminderMinutes,
+                                                    selectedMinutes = reminderMinutes,
+                                                    onSelectMinutes = { reminderMinutes = it },
+                                                    title = "Süre",
+                                                    valueFormatter = { "$it dk önce" },
+                                                    trackTestTag = "sheet_pre_minute_slider",
+                                                    optionTestTags = QuickReminderMinutes.map { "reminder_chip_$it" }
+                                                )
 
                                                 PopupSegmentedChoice(
                                                     items = listOf(

@@ -54,6 +54,8 @@ class QiblaCompassManager(private val context: Context) {
         var smoothedSin = 0.0
         var smoothedCos = 1.0
         var initialized = false
+        var lastEmittedDeg = Float.NaN
+        var lastEmittedAccuracy = Int.MIN_VALUE
 
         fun emitMatrixAzimuth() {
             val rotation = displayManager?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation
@@ -78,6 +80,17 @@ class QiblaCompassManager(private val context: Context) {
                 smoothedCos = smoothedCos * (1.0 - alpha) + cos(rawRad) * alpha
             }
             val smoothedDeg = ((Math.toDegrees(atan2(smoothedSin, smoothedCos)) + 360.0) % 360.0).toFloat()
+            val angleDelta = if (lastEmittedDeg.isNaN()) {
+                Float.MAX_VALUE
+            } else {
+                val rawDiff = kotlin.math.abs(smoothedDeg - lastEmittedDeg)
+                minOf(rawDiff, 360f - rawDiff)
+            }
+            if (angleDelta < 0.2f && currentAccuracy == lastEmittedAccuracy) {
+                return
+            }
+            lastEmittedDeg = smoothedDeg
+            lastEmittedAccuracy = currentAccuracy
             trySend(
                 CompassReading(
                     azimuthDegrees = smoothedDeg,

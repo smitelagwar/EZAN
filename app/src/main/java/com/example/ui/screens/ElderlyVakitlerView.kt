@@ -44,16 +44,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.model.AlertMode
 import com.example.model.PrayerAlertConfig
 import com.example.model.PrayerType
+import com.example.ui.LiveTickerState
 import com.example.ui.VakitUiState
 import com.example.ui.components.VakitBrandColors
 import com.example.ui.components.prayerIconRes
 import com.example.ui.components.vakitSuccessGreen
 import com.example.ui.theme.LocalAnimationLevel
 import com.example.ui.theme.TabularTimeStyle
+import kotlinx.coroutines.flow.StateFlow
 
 /**
  * Purpose-built simplified Home experience for Büyük Yazı (Kolay Okuma) mode.
@@ -73,6 +76,7 @@ internal fun ElderlyVakitlerView(
     onSelectHomeDayOffset: (Int) -> Unit = {},
     onCycleAlertMode: (PrayerType) -> Unit,
     onConfigurePrayer: (PrayerType) -> Unit,
+    liveTickerFlow: StateFlow<LiveTickerState>? = null,
     modifier: Modifier = Modifier
 ) {
     val green = vakitSuccessGreen()
@@ -91,6 +95,7 @@ internal fun ElderlyVakitlerView(
         item(key = "elderly_hero") {
             ElderlyHeroCard(
                 state = state,
+                liveTickerFlow = liveTickerFlow,
                 green = green,
                 onOpenCityPicker = onOpenCityPicker
             )
@@ -288,10 +293,17 @@ internal fun ElderlyVakitlerView(
 @Composable
 private fun ElderlyHeroCard(
     state: VakitUiState,
+    liveTickerFlow: StateFlow<LiveTickerState>?,
     green: Color,
     onOpenCityPicker: () -> Unit
 ) {
-    val fasting = state.fastingCountdown
+    val ticker = if (liveTickerFlow != null) {
+        liveTickerFlow.collectAsStateWithLifecycle().value
+    } else {
+        null
+    }
+    val countdown = ticker?.countdown ?: state.countdown
+    val fasting = if (ticker != null) ticker.fastingCountdown else state.fastingCountdown
     val showFasting = state.isFastingViewActive && fasting != null
 
     val targetCaption = if (showFasting && fasting != null) {
@@ -302,17 +314,17 @@ private fun ElderlyHeroCard(
     val targetTitleAndTime = if (showFasting && fasting != null) {
         "${fasting.targetTitle} · ${fasting.targetTime}"
     } else {
-        "${state.countdown.nextPrayer.turkishName} · ${state.countdown.nextPrayerTime}"
+        "${countdown.nextPrayer.turkishName} · ${countdown.nextPrayerTime}"
     }
     val countdownText = if (showFasting && fasting != null) {
         fasting.formattedCountdown
     } else {
-        state.countdown.formattedCountdown
+        countdown.formattedCountdown
     }
     val progress = if (showFasting && fasting != null) {
         fasting.periodProgress.coerceIn(0f, 1f)
     } else {
-        state.countdown.periodProgress.coerceIn(0f, 1f)
+        countdown.periodProgress.coerceIn(0f, 1f)
     }
 
     Surface(

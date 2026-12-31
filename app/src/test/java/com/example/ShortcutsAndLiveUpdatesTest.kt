@@ -207,6 +207,7 @@ class ShortcutsAndLiveUpdatesTest {
         assertNotNull(postedProgress)
         assertEquals(LiveCountdownNotificationHelper.CHANNEL_LIVE_UPDATE_PROMOTED, postedProgress!!.channelId)
         assertEquals(NotificationCompat.VISIBILITY_PUBLIC, postedProgress.visibility)
+        assertNotNull("Public version must be attached for lock screen visibility", postedProgress.publicVersion)
         assertNotNull(postedProgress.deleteIntent)
         assertEquals(2, postedProgress.actions?.size ?: 0)
         assertEquals("Bugünlük Sustur", postedProgress.actions[0].title.toString())
@@ -223,27 +224,38 @@ class ShortcutsAndLiveUpdatesTest {
         val postedPrivate = shadowNm.getNotification(LiveCountdownNotificationHelper.NOTIFICATION_ID_LIVE_COUNTDOWN)!!
         assertEquals(LiveCountdownNotificationHelper.CHANNEL_LIVE_COUNTDOWN, postedPrivate.channelId)
         assertEquals(NotificationCompat.VISIBILITY_SECRET, postedPrivate.visibility)
+        assertNull(postedPrivate.publicVersion)
         assertEquals(0, postedPrivate.actions?.size ?: 0)
 
-        // 3. COMPACT style with muted quick action showing "Sesleri Aç"
+        // 3. COMPACT style with lockscreen ON uses silent IMPORTANCE_DEFAULT lockscreen channel
         val compactPrefs = progressPrefs.copy(
             mutedUntilDateIso = today.dateIso,
             liveNotificationStyle = LiveNotificationStyle.COMPACT,
-            liveNotificationShowQuickActions = true
+            liveNotificationShowQuickActions = true,
+            liveNotificationShowOnLockScreen = true
         )
         assertTrue(LiveCountdownNotificationHelper.syncNotification(context, compactPrefs, today, tomorrow, now))
         val postedCompact = shadowNm.getNotification(LiveCountdownNotificationHelper.NOTIFICATION_ID_LIVE_COUNTDOWN)!!
-        assertEquals(LiveCountdownNotificationHelper.CHANNEL_LIVE_COUNTDOWN, postedCompact.channelId)
+        assertEquals(LiveCountdownNotificationHelper.CHANNEL_LIVE_LOCKSCREEN, postedCompact.channelId)
+        assertEquals(NotificationCompat.VISIBILITY_PUBLIC, postedCompact.visibility)
+        assertNotNull(postedCompact.publicVersion)
+        val lockscreenChannel = nm.getNotificationChannel(LiveCountdownNotificationHelper.CHANNEL_LIVE_LOCKSCREEN)
+        assertNotNull(lockscreenChannel)
+        assertEquals(NotificationManager.IMPORTANCE_DEFAULT, lockscreenChannel!!.importance)
+        assertNull("Lockscreen channel must remain silent", lockscreenChannel.sound)
         assertEquals("Sesleri Aç", postedCompact.actions[0].title.toString())
 
-        // 4. DAILY_SCHEDULE style
+        // 4. DAILY_SCHEDULE style with lockscreen ON also uses lockscreen-visible channel
         val schedulePrefs = progressPrefs.copy(
             liveNotificationStyle = LiveNotificationStyle.DAILY_SCHEDULE,
-            liveNotificationShowCity = false
+            liveNotificationShowCity = false,
+            liveNotificationShowOnLockScreen = true
         )
         assertTrue(LiveCountdownNotificationHelper.syncNotification(context, schedulePrefs, today, tomorrow, now))
         val postedSchedule = shadowNm.getNotification(LiveCountdownNotificationHelper.NOTIFICATION_ID_LIVE_COUNTDOWN)!!
-        assertEquals(LiveCountdownNotificationHelper.CHANNEL_LIVE_COUNTDOWN, postedSchedule.channelId)
+        assertEquals(LiveCountdownNotificationHelper.CHANNEL_LIVE_LOCKSCREEN, postedSchedule.channelId)
+        assertEquals(NotificationCompat.VISIBILITY_PUBLIC, postedSchedule.visibility)
+        assertNotNull(postedSchedule.publicVersion)
         assertNotNull(postedSchedule.bigContentView)
 
         // 5. Disabling live countdown cancels notification cleanly
@@ -361,13 +373,13 @@ class ShortcutsAndLiveUpdatesTest {
         }
         composeTestRule.waitForIdle()
 
-        // Navigate into Canlı Bildirim & Kısayollar sub-page
+        // Navigate into Bildirim Paneli sub-page
         composeTestRule.onNodeWithTag("settings_tab_live_notification").assertIsDisplayed().performClick()
         composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithTag("settings_subpage_title")
             .assertIsDisplayed()
-            .assertTextEquals("Canlı Güncelleme & Bildirim")
+            .assertTextEquals("Bildirim Paneli")
         composeTestRule.onNodeWithTag("live_notif_preview_card").assertIsDisplayed()
         composeTestRule.onNodeWithTag("live_preview_status_chip").assertIsDisplayed()
 
@@ -386,16 +398,10 @@ class ShortcutsAndLiveUpdatesTest {
         assertEquals(LiveNotificationStyle.PROGRESS, prefs.liveNotificationStyle)
         composeTestRule.onNodeWithTag("live_preview_status_chip").assertIsDisplayed()
 
-        // Toggle Android 16 promoted switch
-        composeTestRule.onNodeWithTag("settings_live_notification_page")
-            .performScrollToNode(hasTestTag("live_promoted_switch"))
-        composeTestRule.onNodeWithTag("live_promoted_switch").performClick()
-        composeTestRule.waitForIdle()
-        assertFalse(prefs.liveNotificationPromotedEnabled)
-
-        // Toggle content & privacy options
+        // Toggle content & privacy options while live preview stays docked and visible
         composeTestRule.onNodeWithTag("settings_live_notification_page")
             .performScrollToNode(hasTestTag("live_show_city_switch"))
+        composeTestRule.onNodeWithTag("live_notif_preview_card").assertIsDisplayed()
         composeTestRule.onNodeWithTag("live_show_city_switch").performClick()
         composeTestRule.waitForIdle()
         assertTrue(prefs.liveNotificationShowCity)
@@ -417,10 +423,19 @@ class ShortcutsAndLiveUpdatesTest {
         composeTestRule.onNodeWithTag("live_show_lockscreen_switch").performClick()
         composeTestRule.waitForIdle()
         assertFalse(prefs.liveNotificationShowOnLockScreen)
+        composeTestRule.onNodeWithTag("live_notif_preview_card").assertIsDisplayed()
 
-        // Tap 1-tap home-screen shortcut pinning button
+        // Toggle Android 16 promoted switch
+        composeTestRule.onNodeWithTag("settings_live_notification_page")
+            .performScrollToNode(hasTestTag("live_promoted_switch"))
+        composeTestRule.onNodeWithTag("live_promoted_switch").performClick()
+        composeTestRule.waitForIdle()
+        assertFalse(prefs.liveNotificationPromotedEnabled)
+
+        // Tap 1-tap home-screen shortcut pinning button — preview MUST still remain pinned & visible!
         composeTestRule.onNodeWithTag("settings_live_notification_page")
             .performScrollToNode(hasTestTag("pin_mute_shortcut_button"))
+        composeTestRule.onNodeWithTag("live_notif_preview_card").assertIsDisplayed()
         composeTestRule.onNodeWithTag("pin_mute_shortcut_button").performClick()
         composeTestRule.waitForIdle()
         assertTrue(pinShortcutClicked)

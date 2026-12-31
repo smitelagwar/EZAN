@@ -1,6 +1,8 @@
 package com.example.ui.screens.settings
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -10,10 +12,12 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,11 +27,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -40,19 +46,116 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.alarm.LiveCountdownNotificationHelper
+import com.example.domain.DiyanetPrayerCalculator
 import com.example.model.LiveNotificationStyle
 import com.example.model.PrayerType
 import com.example.ui.VakitUiState
 import com.example.ui.components.vakitSuccessGreen
 import com.example.ui.theme.LocalAnimationLevel
 import com.example.ui.theme.TabularTimeStyle
+import java.util.Calendar
+import java.util.Locale
 
 /**
- * Dedicated Android 16 Live Updates & Live Countdown Notification Customization page,
- * plus 1-tap Home-Screen "Bugünlük Sustur" App Shortcut pinning.
+ * Bildirim Paneli customization page with a persistently pinned live preview dock so users
+ * see every toggle and layout change in real time while scrolling through controls.
  */
 @Composable
 internal fun SettingsLiveNotificationPage(
+    state: VakitUiState,
+    onToggleLiveCountdownNotification: (Boolean) -> Unit,
+    onSelectLiveNotificationStyle: (LiveNotificationStyle) -> Unit,
+    onToggleLiveNotificationPromoted: (Boolean) -> Unit,
+    onToggleLiveNotificationShowCity: (Boolean) -> Unit,
+    onToggleLiveNotificationShowNextTime: (Boolean) -> Unit,
+    onToggleLiveNotificationShowQuickActions: (Boolean) -> Unit,
+    onToggleLiveNotificationShowOnLockScreen: (Boolean) -> Unit,
+    onOpenLiveUpdateSettings: () -> Unit,
+    onPinMuteShortcut: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val isWideScreen = maxWidth >= 600.dp
+
+        if (isWideScreen) {
+            Row(modifier = Modifier.fillMaxSize()) {
+                Column(
+                    modifier = Modifier
+                        .weight(0.44f)
+                        .fillMaxHeight()
+                        .padding(start = SettingsGrid.ScreenHorizontal, top = 12.dp, end = 8.dp, bottom = 12.dp)
+                ) {
+                    SettingsSectionHeader("Önizleme")
+                    LiveNotificationPreviewCard(
+                        state = state,
+                        modifier = Modifier.testTag("live_notif_preview_card")
+                    )
+                }
+
+                LiveNotificationControlsList(
+                    state = state,
+                    onToggleLiveCountdownNotification = onToggleLiveCountdownNotification,
+                    onSelectLiveNotificationStyle = onSelectLiveNotificationStyle,
+                    onToggleLiveNotificationPromoted = onToggleLiveNotificationPromoted,
+                    onToggleLiveNotificationShowCity = onToggleLiveNotificationShowCity,
+                    onToggleLiveNotificationShowNextTime = onToggleLiveNotificationShowNextTime,
+                    onToggleLiveNotificationShowQuickActions = onToggleLiveNotificationShowQuickActions,
+                    onToggleLiveNotificationShowOnLockScreen = onToggleLiveNotificationShowOnLockScreen,
+                    onOpenLiveUpdateSettings = onOpenLiveUpdateSettings,
+                    onPinMuteShortcut = onPinMuteShortcut,
+                    modifier = Modifier
+                        .weight(0.56f)
+                        .fillMaxHeight()
+                )
+            }
+        } else {
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Pinned Live Preview Dock — stays fixed at top while controls below scroll
+                Surface(
+                    color = MaterialTheme.colorScheme.background,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        LiveNotificationPreviewCard(
+                            state = state,
+                            modifier = Modifier
+                                .padding(
+                                    start = SettingsGrid.ScreenHorizontal,
+                                    end = SettingsGrid.ScreenHorizontal,
+                                    top = 4.dp,
+                                    bottom = 12.dp
+                                )
+                                .testTag("live_notif_preview_card")
+                        )
+                        HorizontalDivider(
+                            thickness = 0.75.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                        )
+                    }
+                }
+
+                LiveNotificationControlsList(
+                    state = state,
+                    onToggleLiveCountdownNotification = onToggleLiveCountdownNotification,
+                    onSelectLiveNotificationStyle = onSelectLiveNotificationStyle,
+                    onToggleLiveNotificationPromoted = onToggleLiveNotificationPromoted,
+                    onToggleLiveNotificationShowCity = onToggleLiveNotificationShowCity,
+                    onToggleLiveNotificationShowNextTime = onToggleLiveNotificationShowNextTime,
+                    onToggleLiveNotificationShowQuickActions = onToggleLiveNotificationShowQuickActions,
+                    onToggleLiveNotificationShowOnLockScreen = onToggleLiveNotificationShowOnLockScreen,
+                    onOpenLiveUpdateSettings = onOpenLiveUpdateSettings,
+                    onPinMuteShortcut = onPinMuteShortcut,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LiveNotificationControlsList(
     state: VakitUiState,
     onToggleLiveCountdownNotification: (Boolean) -> Unit,
     onSelectLiveNotificationStyle: (LiveNotificationStyle) -> Unit,
@@ -71,40 +174,22 @@ internal fun SettingsLiveNotificationPage(
     val supportsAndroid16 = LiveCountdownNotificationHelper.supportsAndroid16LiveUpdates()
 
     LazyColumn(
-        modifier = modifier
-            .fillMaxSize()
-            .testTag("settings_live_notification_page"),
+        modifier = modifier.testTag("settings_live_notification_page"),
         contentPadding = PaddingValues(
             horizontal = SettingsGrid.ScreenHorizontal,
-            vertical = 12.dp
+            vertical = 14.dp
         ),
         verticalArrangement = Arrangement.spacedBy(SettingsGrid.GroupSpacing)
     ) {
-        // 1. LIVE INTERACTIVE NOTIFICATION & STATUS CHIP PREVIEW
-        item(key = "live_notif_preview") {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                SettingsSectionHeader("Canlı Önizleme")
-                LiveNotificationPreviewCard(
-                    state = state,
-                    modifier = Modifier.testTag("live_notif_preview_card")
-                )
-            }
-        }
-
-        // 2. MASTER SWITCH + STYLE SELECTOR
+        // 1. MASTER SWITCH + STYLE SELECTOR
         item(key = "live_notif_style_group") {
             Column(modifier = Modifier.fillMaxWidth()) {
-                SettingsSectionHeader("Görünüm & Stil")
+                SettingsSectionHeader("Genel")
                 SettingsGroupCard {
                     SettingsSwitchRow(
                         iconRes = R.drawable.ic_vakit_clock,
-                        title = "Canlı Geri Sayım Bildirimi",
-                        subtitle = if (prefs.liveCountdownNotificationEnabled) {
-                            "Durum çubuğu ve bildirim alanında sessizce aktif"
-                        } else {
-                            "Bildirim çubuğunda sürekli geri sayım göster"
-                        },
-                        subtitleAccent = prefs.liveCountdownNotificationEnabled,
+                        title = "Canlı Bildirim",
+                        subtitle = "Bildirim panelinde kalan süreyi göster",
                         checked = prefs.liveCountdownNotificationEnabled,
                         onCheckedChange = onToggleLiveCountdownNotification,
                         switchTag = "live_notif_master_switch"
@@ -119,7 +204,7 @@ internal fun SettingsLiveNotificationPage(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
-                            text = "Bildirim Düzeni",
+                            text = "Görünüm",
                             style = MaterialTheme.typography.titleSmall.copy(
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Medium
@@ -170,23 +255,63 @@ internal fun SettingsLiveNotificationPage(
             }
         }
 
-        // 3. ANDROID 16 LIVE UPDATES (PROMOTED ONGOING + STATUS CHIP)
+        // 2. CONTENT & LOCK SCREEN OPTIONS
+        item(key = "live_notif_content_group") {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                SettingsSectionHeader("İçerik")
+                SettingsGroupCard {
+                    SettingsSwitchRow(
+                        iconRes = R.drawable.ic_vakit_clock,
+                        title = "Vakit Saati",
+                        subtitle = "Sıradaki vaktin saatini ekler (örn. ${state.countdown.nextPrayerTime})",
+                        checked = prefs.liveNotificationShowNextTime,
+                        onCheckedChange = onToggleLiveNotificationShowNextTime,
+                        switchTag = "live_show_next_time_switch"
+                    )
+                    SettingsDivider(insetToText = true)
+                    SettingsSwitchRow(
+                        iconRes = R.drawable.ic_vakit_pin,
+                        title = "Konum Adı",
+                        subtitle = "Seçili şehir veya ilçeyi gösterir",
+                        checked = prefs.liveNotificationShowCity,
+                        onCheckedChange = onToggleLiveNotificationShowCity,
+                        switchTag = "live_show_city_switch"
+                    )
+                    SettingsDivider(insetToText = true)
+                    SettingsSwitchRow(
+                        iconRes = R.drawable.ic_vakit_bell_off,
+                        title = "Hızlı Tuşlar",
+                        subtitle = "Bildirime Sustur ve Kapat tuşlarını ekler",
+                        checked = prefs.liveNotificationShowQuickActions,
+                        onCheckedChange = onToggleLiveNotificationShowQuickActions,
+                        switchTag = "live_show_quick_actions_switch"
+                    )
+                    SettingsDivider(insetToText = true)
+                    SettingsSwitchRow(
+                        iconRes = R.drawable.ic_vakit_phone,
+                        title = "Kilit Ekranı",
+                        subtitle = "Telefon kilitliyken ekranda gösterir",
+                        checked = prefs.liveNotificationShowOnLockScreen,
+                        onCheckedChange = onToggleLiveNotificationShowOnLockScreen,
+                        switchTag = "live_show_lockscreen_switch"
+                    )
+                }
+            }
+        }
+
+        // 3. STATUS BAR LIVE CHIP (ANDROID 16)
         item(key = "live_notif_android16_group") {
             Column(modifier = Modifier.fillMaxWidth()) {
-                SettingsSectionHeader("Android 16 Canlı Güncelleme")
+                SettingsSectionHeader("Durum Çubuğu")
                 SettingsGroupCard {
                     SettingsSwitchRow(
                         iconRes = R.drawable.ic_vakit_sparkle,
-                        title = "Durum Çubuğu Canlı Çipi",
+                        title = "Canlı Çip",
                         subtitle = if (prefs.liveNotificationStyle != LiveNotificationStyle.PROGRESS) {
-                            "Canlı çip için yukarıdan \"İlerleme\" düzenini seçin"
-                        } else if (prefs.liveNotificationPromotedEnabled) {
-                            "Android 16+ cihazlarda durum çubuğu çipi ve kilit ekranında en üstte gösterilir"
+                            "Yalnızca İlerleme görünümünde çalışır"
                         } else {
-                            "Standart bildirim sırasında sessizce gösterilir"
+                            "Durum çubuğunda mini geri sayım çipi"
                         },
-                        subtitleAccent = prefs.liveNotificationPromotedEnabled &&
-                            prefs.liveNotificationStyle == LiveNotificationStyle.PROGRESS,
                         checked = prefs.liveNotificationPromotedEnabled,
                         onCheckedChange = onToggleLiveNotificationPromoted,
                         switchTag = "live_promoted_switch"
@@ -196,8 +321,8 @@ internal fun SettingsLiveNotificationPage(
                         SettingsDivider(insetToText = true)
                         SettingsActionRow(
                             iconRes = R.drawable.ic_vakit_bell,
-                            title = "Canlı Güncelleme İznini Aç",
-                            subtitle = "Sistem ayarından öne çıkarılmış canlı bildirimlere izin ver",
+                            title = "Canlı Çip İzni",
+                            subtitle = "Sistem ayarından canlı güncelleme iznini aç",
                             onClick = onOpenLiveUpdateSettings,
                             testTag = "open_promoted_settings_button"
                         )
@@ -217,7 +342,7 @@ internal fun SettingsLiveNotificationPage(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = "Android 16 Canlı Güncelleme izni etkin",
+                                text = "Canlı çip izni açık",
                                 style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
                                 color = green
                             )
@@ -227,67 +352,15 @@ internal fun SettingsLiveNotificationPage(
             }
         }
 
-        // 4. CONTENT & PRIVACY CUSTOMIZATION
-        item(key = "live_notif_content_group") {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                SettingsSectionHeader("Bildirim İçeriği")
-                SettingsGroupCard {
-                    SettingsSwitchRow(
-                        iconRes = R.drawable.ic_vakit_clock,
-                        title = "Vakit Saatini Göster",
-                        subtitle = "Geri sayımın yanında hedef saat (ör. ${state.countdown.nextPrayerTime})",
-                        checked = prefs.liveNotificationShowNextTime,
-                        onCheckedChange = onToggleLiveNotificationShowNextTime,
-                        switchTag = "live_show_next_time_switch"
-                    )
-                    SettingsDivider(insetToText = true)
-                    SettingsSwitchRow(
-                        iconRes = R.drawable.ic_vakit_pin,
-                        title = "Konum Adını Göster",
-                        subtitle = if (prefs.liveNotificationShowCity) {
-                            state.selectedCity.displayName
-                        } else {
-                            "Sade görünüm için gizli"
-                        },
-                        checked = prefs.liveNotificationShowCity,
-                        onCheckedChange = onToggleLiveNotificationShowCity,
-                        switchTag = "live_show_city_switch"
-                    )
-                    SettingsDivider(insetToText = true)
-                    SettingsSwitchRow(
-                        iconRes = R.drawable.ic_vakit_bell_off,
-                        title = "Hızlı Sustur & Kapat Tuşları",
-                        subtitle = "Uygulamayı açmadan bildirimden bugünlük sustur veya kapat",
-                        checked = prefs.liveNotificationShowQuickActions,
-                        onCheckedChange = onToggleLiveNotificationShowQuickActions,
-                        switchTag = "live_show_quick_actions_switch"
-                    )
-                    SettingsDivider(insetToText = true)
-                    SettingsSwitchRow(
-                        iconRes = R.drawable.ic_vakit_phone,
-                        title = "Kilit Ekranında Göster",
-                        subtitle = if (prefs.liveNotificationShowOnLockScreen) {
-                            "Kilit ekranında kalan süre doğrudan görünür"
-                        } else {
-                            "Kilit ekranında gizlenir, yalnızca kilit açılınca görünür"
-                        },
-                        checked = prefs.liveNotificationShowOnLockScreen,
-                        onCheckedChange = onToggleLiveNotificationShowOnLockScreen,
-                        switchTag = "live_show_lockscreen_switch"
-                    )
-                }
-            }
-        }
-
-        // 5. APP SHORTCUTS (BUGÜNLÜK SUSTUR)
+        // 4. HOME SCREEN SHORTCUT
         item(key = "app_shortcuts_group") {
             Column(modifier = Modifier.fillMaxWidth()) {
-                SettingsSectionHeader("Uygulama Kısayolları")
+                SettingsSectionHeader("Kısayol")
                 SettingsGroupCard {
                     SettingsActionRow(
                         iconRes = R.drawable.ic_vakit_bell_off,
-                        title = "Ana Ekrana \"Bugünlük Sustur\" Ekle",
-                        subtitle = "Tek dokunuşla bugünlük tüm sesleri açıp kapatın · Uygulama simgesine uzun basarak da erişebilirsiniz",
+                        title = "Ana Ekrana Sustur Kısayolu Ekle",
+                        subtitle = "Tek dokunuşla bugünlük sesleri sustur",
                         onClick = onPinMuteShortcut,
                         testTag = "pin_mute_shortcut_button"
                     )
@@ -307,6 +380,7 @@ private fun LiveNotificationPreviewCard(
     val prefs = state.preferences
     val green = vakitSuccessGreen()
     val gold = MaterialTheme.colorScheme.secondary
+    val animLevel = LocalAnimationLevel.current
 
     val targetLabel = LiveCountdownNotificationHelper.formatLiveTargetLabel(
         countdown = state.countdown,
@@ -325,29 +399,39 @@ private fun LiveNotificationPreviewCard(
         isMutedNow = state.isMutedToday
     )
     val countdownClock = String.format(
-        java.util.Locale.US,
+        Locale.US,
         "%02d:%02d",
         state.countdown.remainingHours,
         state.countdown.remainingMinutes
     )
+    val nowClock = DiyanetPrayerCalculator.nowInTurkey().let { cal ->
+        String.format(Locale.US, "%02d:%02d", cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE))
+    }
     val progress = state.countdown.periodProgress.coerceIn(0.08f, 0.94f)
-    val dimmedAlpha = if (prefs.liveCountdownNotificationEnabled) 1f else 0.58f
+    val dimmedAlpha by animateFloatAsState(
+        targetValue = if (prefs.liveCountdownNotificationEnabled) 1f else 0.50f,
+        animationSpec = if (animLevel.allowsMotion) tween(animLevel.duration(180)) else snap(),
+        label = "preview_card_alpha"
+    )
 
     Surface(
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
         modifier = modifier
             .fillMaxWidth()
             .alpha(dimmedAlpha)
+            .animateContentSize(
+                animationSpec = if (animLevel.allowsMotion) tween(animLevel.duration(200)) else snap()
+            )
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Simulated Android Status Bar with Android 16 Live Update Chip
+            // Compact Simulated Status Bar + Lock Screen Status Badge
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -358,8 +442,8 @@ private fun LiveNotificationPreviewCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "14:20",
-                        style = TabularTimeStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+                        text = nowClock,
+                        style = TabularTimeStyle.copy(fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     if (prefs.liveNotificationStyle == LiveNotificationStyle.PROGRESS &&
@@ -371,7 +455,7 @@ private fun LiveNotificationPreviewCard(
                             modifier = Modifier.testTag("live_preview_status_chip")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.5.dp),
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
@@ -379,12 +463,12 @@ private fun LiveNotificationPreviewCard(
                                     painter = painterResource(R.drawable.ic_vakit_nav_prayers),
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.size(11.dp)
+                                    modifier = Modifier.size(10.dp)
                                 )
                                 Text(
                                     text = chipText,
                                     style = TabularTimeStyle.copy(
-                                        fontSize = 11.sp,
+                                        fontSize = 10.5.sp,
                                         fontWeight = FontWeight.Bold
                                     ),
                                     color = MaterialTheme.colorScheme.onPrimary
@@ -393,24 +477,45 @@ private fun LiveNotificationPreviewCard(
                         }
                     }
                 }
-                Text(
-                    text = if (prefs.liveNotificationShowOnLockScreen) "Kilit Ekranı" else "Gizli",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+
+                val badgeLabel = when {
+                    !prefs.liveCountdownNotificationEnabled -> "Kapalı"
+                    prefs.liveNotificationShowOnLockScreen -> "Kilit Ekranında Açık"
+                    else -> "Kilit Ekranında Gizli"
+                }
+                val badgeActive = prefs.liveCountdownNotificationEnabled && prefs.liveNotificationShowOnLockScreen
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = if (badgeActive) {
+                        green.copy(alpha = 0.14f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
+                    modifier = Modifier.testTag("live_preview_lockscreen_badge")
+                ) {
+                    Text(
+                        text = badgeLabel,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Medium
+                        ),
+                        color = if (badgeActive) green else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.5.dp)
+                    )
+                }
             }
 
             // Simulated Notification Card Body
             Surface(
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     // Header line: App icon + name + optional City
                     Row(
@@ -421,7 +526,7 @@ private fun LiveNotificationPreviewCard(
                             painter = painterResource(R.drawable.ic_vakit_nav_prayers),
                             contentDescription = null,
                             tint = green,
-                            modifier = Modifier.size(14.dp)
+                            modifier = Modifier.size(13.dp)
                         )
                         Text(
                             text = buildString {
@@ -454,7 +559,7 @@ private fun LiveNotificationPreviewCard(
                                     targetLabel
                                 },
                                 style = MaterialTheme.typography.titleMedium.copy(
-                                    fontSize = if (prefs.liveNotificationStyle == LiveNotificationStyle.COMPACT) 18.sp else 16.sp,
+                                    fontSize = if (prefs.liveNotificationStyle == LiveNotificationStyle.COMPACT) 17.sp else 15.5.sp,
                                     fontWeight = FontWeight.Bold
                                 ),
                                 color = MaterialTheme.colorScheme.onSurface,
@@ -481,7 +586,7 @@ private fun LiveNotificationPreviewCard(
                         Text(
                             text = countdownClock,
                             style = TabularTimeStyle.copy(
-                                fontSize = if (prefs.liveNotificationStyle == LiveNotificationStyle.COMPACT) 22.sp else 19.sp,
+                                fontSize = if (prefs.liveNotificationStyle == LiveNotificationStyle.COMPACT) 21.sp else 18.5.sp,
                                 fontWeight = FontWeight.Bold
                             ),
                             color = green
@@ -497,28 +602,28 @@ private fun LiveNotificationPreviewCard(
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(7.dp)
+                                        .size(6.dp)
                                         .clip(CircleShape)
                                         .background(green)
                                 )
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(6.dp)
+                                        .height(5.dp)
                                         .clip(RoundedCornerShape(50))
                                         .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
                                 ) {
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth(progress)
-                                            .height(6.dp)
+                                            .height(5.dp)
                                             .clip(RoundedCornerShape(50))
                                             .background(green)
                                     )
                                 }
                                 Box(
                                     modifier = Modifier
-                                        .size(8.dp)
+                                        .size(7.dp)
                                         .clip(CircleShape)
                                         .background(gold)
                                 )
@@ -566,7 +671,7 @@ private fun LiveNotificationPreviewCard(
                     if (prefs.liveNotificationShowQuickActions) {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(16.dp),
-                            modifier = Modifier.padding(top = 2.dp)
+                            modifier = Modifier.padding(top = 1.dp)
                         ) {
                             Text(
                                 text = if (state.isMutedToday) "Sesleri Aç" else "Bugünlük Sustur",
