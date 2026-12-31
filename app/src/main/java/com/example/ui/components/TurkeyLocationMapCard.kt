@@ -72,8 +72,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
@@ -87,11 +85,8 @@ import com.example.ui.branding.logo_morph.isSystemReduceMotionEnabled
 import com.example.ui.theme.LocalAnimationLevel
 import com.example.ui.theme.TabularTimeStyle
 import java.util.Locale
-import kotlin.math.ceil
-import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.pow
-import kotlin.math.roundToInt
 
 private val MapFlightEasing = CubicBezierEasing(0.32f, 0f, 0.18f, 1f)
 
@@ -224,10 +219,9 @@ fun InteractiveTurkeyMap(
     val animateBeacon = !reduceMotion && !isLowEnd && animLevel.allowsRichMotion
     val allowMotion = !reduceMotion && animLevel.allowsMotion
 
-    // Subscribe to cached vector boundary flows + live keyless OSM tile updates
+    // Subscribe to cached real administrative vector boundary flows
     val provinceBoundaries by TurkeyBoundaryRepository.provinces.collectAsState()
     val districtCacheVersion by TurkeyBoundaryRepository.districtCacheVersion.collectAsState()
-    val tileTick by LiveMapTileCache.tileUpdateTick.collectAsState()
 
     var provinceDistrictBoundaries by remember { mutableStateOf<List<AdminBoundaryFeature>>(emptyList()) }
     var hdProvinceBoundary by remember { mutableStateOf<AdminBoundaryFeature?>(null) }
@@ -457,12 +451,8 @@ fun InteractiveTurkeyMap(
                 }
             }
 
-            // LAYER 1: Real Keyless Dark OSM Basemap (Province/District) + Unified Vector Boundaries
+            // LAYER 1: Pure-Vector Obsidian-Black Backdrop + Unified Real Administrative Boundaries
             Canvas(modifier = Modifier.fillMaxSize()) {
-                // Observe tileTick so newly downloaded tiles immediately repaint
-                @Suppress("UNUSED_VARIABLE")
-                val observedTileTick = tileTick
-
                 val w = size.width
                 val h = size.height
                 if (w <= 1f || h <= 1f) return@Canvas
@@ -488,21 +478,25 @@ fun InteractiveTurkeyMap(
                 drawRect(
                     brush = Brush.verticalGradient(colors = listOf(seaTop, seaBottom))
                 )
-                if (isCountryView) {
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = if (isDarkMap) {
-                                listOf(Color(0xFF12363E).copy(alpha = 0.34f), Color.Transparent)
-                            } else {
-                                listOf(Color.White.copy(alpha = 0.28f), Color.Transparent)
-                            },
-                            center = Offset(halfW, halfH),
-                            radius = (maxOf(w, h) * 0.65f).coerceAtLeast(1f)
-                        ),
-                        radius = (maxOf(w, h) * 0.65f).coerceAtLeast(1f),
-                        center = Offset(halfW, halfH)
-                    )
-                }
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = if (isDarkMap) {
+                            listOf(
+                                Color(0xFF12363E).copy(alpha = if (isCountryView) 0.34f else 0.22f),
+                                Color.Transparent
+                            )
+                        } else {
+                            listOf(
+                                Color.White.copy(alpha = if (isCountryView) 0.28f else 0.20f),
+                                Color.Transparent
+                            )
+                        },
+                        center = Offset(halfW, halfH),
+                        radius = (maxOf(w, h) * 0.65f).coerceAtLeast(1f)
+                    ),
+                    radius = (maxOf(w, h) * 0.65f).coerceAtLeast(1f),
+                    center = Offset(halfW, halfH)
+                )
 
                 fun buildMercatorPath(points: List<Pair<Double, Double>>, out: Path) {
                     out.reset()
@@ -604,84 +598,35 @@ fun InteractiveTurkeyMap(
                     drawPath(path = lakeTuzPath, color = lakeRimColor, style = lakeStroke)
                 }
 
-                // 3b) PROVINCE / DISTRICT / LOCALITY VIEW: Real Keyless Dark OSM Basemap (zero API key, zero coarse neighbor clutter)
-                var drewBasemapTiles = false
-                if (!isCountryView) {
-                    // Subtle vector land backdrop so screen is never empty while tiles load or offline
-                    if (provinceBoundaries.isNotEmpty()) {
-                        val offlineLandFill = if (isDarkMap) Color(0xFF101D1A) else Color(0xFFE7EDE9)
-                        val offlineStroke = Stroke(width = 0.7.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-                        val offlineStrokeColor = if (isDarkMap) Color(0xFF28453E).copy(alpha = 0.28f) else Color(0xFF235C4F).copy(alpha = 0.16f)
-                        for (i in provinceBoundaries.indices) {
-                            val prov = provinceBoundaries[i]
-                            if (prov.plateCode == target.plateCode) continue
-                            if (!prov.intersectsWorldBounds(viewMinWx, viewMaxWx, viewMinWy, viewMaxWy)) continue
-                            drawAdminFeature(
-                                feature = prov,
-                                camX = cam.worldX,
-                                camY = cam.worldY,
-                                worldSizePx = worldSizePx,
-                                halfW = halfW,
-                                halfH = halfH,
-                                scratchPath = scratchPath,
-                                fillColor = offlineLandFill,
-                                strokeColor = offlineStrokeColor,
-                                strokeStyle = offlineStroke
-                            )
-                        }
+                // 3b) PROVINCE / DISTRICT / LOCALITY VIEW: Pure-Vector Obsidian Backdrop + Neighboring Real Provinces
+                if (!isCountryView && provinceBoundaries.isNotEmpty()) {
+                    val neighborLandFill = if (isDarkMap) Color(0xFF0E1B18) else Color(0xFFE7EDE9)
+                    val neighborStroke = Stroke(width = 0.75.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    val neighborStrokeColor = if (isDarkMap) {
+                        Color(0xFF355950).copy(alpha = 0.30f)
+                    } else {
+                        Color(0xFF235C4F).copy(alpha = 0.18f)
                     }
-
-                    if (cam.zoom >= 5.8) {
-                        val tileZ = floor(cam.zoom).toInt().coerceIn(5, 12)
-                        val numTiles = 1 shl tileZ
-                        val tilePx = worldSizePx / numTiles.toDouble()
-                        val tileColorFilter = if (isDarkMap) LiveMapTileCache.darkMapColorFilter else null
-                        val tileAlpha = if (isDarkMap) 0.78f else 0.90f
-
-                        val startTileX = floor(viewMinWx.toDouble() * numTiles).toInt().coerceIn(0, numTiles - 1)
-                        val endTileX = ceil(viewMaxWx.toDouble() * numTiles).toInt().coerceIn(0, numTiles - 1)
-                        val startTileY = floor(viewMinWy.toDouble() * numTiles).toInt().coerceIn(0, numTiles - 1)
-                        val endTileY = ceil(viewMaxWy.toDouble() * numTiles).toInt().coerceIn(0, numTiles - 1)
-
-                        for (tx in startTileX..endTileX) {
-                            for (ty in startTileY..endTileY) {
-                                val key = MapTileKey(tileZ, tx, ty)
-                                val cached = LiveMapTileCache.findBestCachedTile(key)
-                                if (cached != null) {
-                                    drewBasemapTiles = true
-                                    val tileLeft = ((tx.toDouble() / numTiles - cam.worldX) * worldSizePx + halfW).toFloat()
-                                    val tileTop = ((ty.toDouble() / numTiles - cam.worldY) * worldSizePx + halfH).toFloat()
-                                    val dstSize = ceil(tilePx).toInt() + 1
-                                    val srcW = (cached.bitmap.width * cached.srcFracSize).roundToInt().coerceAtLeast(1)
-                                    val srcH = (cached.bitmap.height * cached.srcFracSize).roundToInt().coerceAtLeast(1)
-                                    val srcX = (cached.bitmap.width * cached.srcFracX).roundToInt()
-                                    val srcY = (cached.bitmap.height * cached.srcFracY).roundToInt()
-                                    drawImage(
-                                        image = cached.bitmap,
-                                        srcOffset = IntOffset(srcX, srcY),
-                                        srcSize = IntSize(srcW, srcH),
-                                        dstOffset = IntOffset(floor(tileLeft).toInt(), floor(tileTop).toInt()),
-                                        dstSize = IntSize(dstSize, dstSize),
-                                        alpha = tileAlpha,
-                                        colorFilter = tileColorFilter
-                                    )
-                                    if (!cached.isExact && !isFlying) {
-                                        LiveMapTileCache.requestTile(context, key)
-                                    }
-                                } else if (!isFlying) {
-                                    LiveMapTileCache.requestTile(context, key)
-                                }
-                            }
-                        }
-
-                        // Subtle vignette over tiles so vector highlights pop with crisp contrast
-                        if (drewBasemapTiles && isDarkMap) {
-                            drawRect(color = Color(0xFF040B0F).copy(alpha = 0.22f))
-                        }
+                    for (i in provinceBoundaries.indices) {
+                        val prov = provinceBoundaries[i]
+                        if (prov.plateCode == target.plateCode) continue
+                        if (!prov.intersectsWorldBounds(viewMinWx, viewMaxWx, viewMinWy, viewMaxWy)) continue
+                        drawAdminFeature(
+                            feature = prov,
+                            camX = cam.worldX,
+                            camY = cam.worldY,
+                            worldSizePx = worldSizePx,
+                            halfW = halfW,
+                            halfH = halfH,
+                            scratchPath = scratchPath,
+                            fillColor = neighborLandFill,
+                            strokeColor = neighborStrokeColor,
+                            strokeStyle = neighborStroke
+                        )
                     }
                 }
 
-                // 4) SELECTED PROVINCE HIGHLIGHT (strictly unified with OSM districts — NEVER draw coarse ADM1 over OSM ADM2!)
+                // 4) SELECTED PROVINCE HIGHLIGHT (strictly unified with real OSM districts — opaque emerald land over obsidian backdrop)
                 val hasHdMatchedProvince = hdProvinceBoundary != null && hdProvinceBoundary?.plateCode == target.plateCode
                 val canDrawProvinceBoundary = !isCountryView && (
                     hasHdMatchedProvince || (provinceDistrictBoundaries.isEmpty() && selectedProvinceBoundary != null)
@@ -689,19 +634,9 @@ fun InteractiveTurkeyMap(
                 if (canDrawProvinceBoundary && selectedProvinceBoundary != null) {
                     val isProvFocus = target.level == MapFocusLevel.PROVINCE
                     val provFill = if (isDarkMap) {
-                        val baseAlpha = if (drewBasemapTiles) {
-                            if (isProvFocus) 0.16f else 0.08f
-                        } else {
-                            if (isProvFocus) 0.65f else 0.42f
-                        }
-                        Color(0xFF1C6B54).copy(alpha = baseAlpha)
+                        if (isProvFocus) Color(0xFF1A463A) else Color(0xFF15362D)
                     } else {
-                        val baseAlpha = if (drewBasemapTiles) {
-                            if (isProvFocus) 0.14f else 0.07f
-                        } else {
-                            if (isProvFocus) 0.72f else 0.48f
-                        }
-                        Color(0xFF158062).copy(alpha = baseAlpha)
+                        if (isProvFocus) Color(0xFFD0ECE2) else Color(0xFFDCEEE7)
                     }
                     val provOutline = Stroke(
                         width = if (isProvFocus) 2.1.dp.toPx() else 1.35.dp.toPx(),
@@ -741,7 +676,7 @@ fun InteractiveTurkeyMap(
                     )
                 }
 
-                // 5) INTERNAL DISTRICT BORDERS (exact OSM admin_level=6, sub-pixel aligned with HD province & OSM tiles)
+                // 5) INTERNAL DISTRICT BORDERS (exact OSM admin_level=6, sub-pixel aligned with HD province)
                 if (!isCountryView && provinceDistrictBoundaries.isNotEmpty() && cam.zoom >= 6.0) {
                     val zoomReveal = ((cam.zoom - 6.0) / 0.9).toFloat().coerceIn(0f, 1f)
                     val isProvFocus = target.level == MapFocusLevel.PROVINCE
@@ -751,11 +686,11 @@ fun InteractiveTurkeyMap(
                         join = StrokeJoin.Round
                     )
                     val siblingColor = if (isDarkMap) {
-                        Color(0xFF7AF2D8).copy(alpha = (if (isProvFocus) 0.56f else 0.42f) * zoomReveal)
+                        Color(0xFF7AF2D8).copy(alpha = (if (isProvFocus) 0.60f else 0.45f) * zoomReveal)
                     } else {
-                        Color(0xFF0F766E).copy(alpha = (if (isProvFocus) 0.54f else 0.40f) * zoomReveal)
+                        Color(0xFF0F766E).copy(alpha = (if (isProvFocus) 0.56f else 0.42f) * zoomReveal)
                     }
-                    val fallbackProvFill = if (!canDrawProvinceBoundary && !drewBasemapTiles) {
+                    val fallbackProvFill = if (!canDrawProvinceBoundary) {
                         if (isDarkMap) Color(0xFF16382F) else Color(0xFFD9EFE6)
                     } else {
                         null
@@ -780,16 +715,12 @@ fun InteractiveTurkeyMap(
                     }
                 }
 
-                // 6) SELECTED DISTRICT HIGHLIGHT (translucent gold wash so real OSM roads & towns stay crisp underneath)
+                // 6) SELECTED DISTRICT HIGHLIGHT (warm gold fill + crisp real OSM perimeter)
                 if ((target.level == MapFocusLevel.DISTRICT || target.level == MapFocusLevel.LOCALITY) &&
                     selectedDistrictBoundary != null
                 ) {
                     val distColor = if (isDarkMap) Color(0xFFF8C553) else Color(0xFFB57400)
-                    val distFillAlpha = if (drewBasemapTiles) {
-                        if (isDarkMap) 0.17f else 0.14f
-                    } else {
-                        if (isDarkMap) 0.24f else 0.18f
-                    }
+                    val distFillAlpha = if (isDarkMap) 0.26f else 0.20f
                     drawAdminFeature(
                         feature = selectedDistrictBoundary,
                         camX = cam.worldX,

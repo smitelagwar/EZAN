@@ -66,13 +66,9 @@ internal fun SettingsDevicePage(
     onOpenAppBatteryDetails: () -> Unit,
     onToggleUseAlarmClock: (Boolean) -> Unit,
     onToggleAlarmAudioStream: (Boolean) -> Unit,
-    onToggleFullScreenSilence: (Boolean) -> Unit,
-    onTogglePauseEzanDuringCall: (Boolean) -> Unit,
-    onToggleSilenceEzanOnFlip: (Boolean) -> Unit,
-    onToggleSilenceEzanOnVolumeKey: (Boolean) -> Unit,
     onReopenOnboardingWizard: () -> Unit,
     onResetApp: () -> Unit,
-    onToggleMuteToday: () -> Unit = {},
+    onOpenSilenceOptions: () -> Unit = {},
     onSync30Days: () -> Unit = {},
     onOpenSoundSettings: () -> Unit = {},
     onSendTestNotification: () -> Unit = {},
@@ -116,7 +112,7 @@ internal fun SettingsDevicePage(
                             EzanHealthAction.OPEN_BATTERY_SETTINGS -> onOpenBatteryOptimizationSettings()
                             EzanHealthAction.REQUEST_FULL_SCREEN_INTENT -> onRequestFullScreenIntentPermission()
                             EzanHealthAction.ENABLE_ALARM_STREAM -> onToggleAlarmAudioStream(true)
-                            EzanHealthAction.UNMUTE_TODAY -> onToggleMuteToday()
+                            EzanHealthAction.UNMUTE_TODAY -> onOpenSilenceOptions()
                             EzanHealthAction.SYNC_30_DAYS -> onSync30Days()
                             EzanHealthAction.OPEN_SOUND_SETTINGS -> onOpenSoundSettings()
                         }
@@ -304,10 +300,10 @@ internal fun SettingsDevicePage(
             }
         }
 
-        // 2. Alarm & Silence Behavior Controls (distinct icon per row + aligned full/inset dividers)
+        // 2. Alarm Behavior Controls (Silencing controls now live exclusively in Susturma Seçenekleri)
         item(key = "device_alarm_controls") {
             Column(modifier = Modifier.fillMaxWidth()) {
-                SettingsSectionHeader("Alarm & Susturma")
+                SettingsSectionHeader("Alarm")
                 SettingsGroupCard {
                     Column(
                         modifier = Modifier
@@ -331,47 +327,14 @@ internal fun SettingsDevicePage(
                         )
                     }
 
-                    // Full-width divider below iconless segmented section (strict alignment!)
                     SettingsDivider(insetToText = false)
 
-                    SettingsSwitchRow(
-                        iconRes = R.drawable.ic_vakit_bell_off,
-                        title = "Kilit Ekranında Dev Sustur",
-                        checked = state.preferences.fullScreenSilenceEnabled,
-                        onCheckedChange = onToggleFullScreenSilence,
-                        switchTag = "fullscreen_silence_switch"
-                    )
-                    SettingsDivider(insetToText = true)
                     SettingsSwitchRow(
                         iconRes = R.drawable.ic_vakit_alarm,
                         title = "Alarm Ses Kanalı",
                         checked = state.preferences.useAlarmAudioStream,
                         onCheckedChange = onToggleAlarmAudioStream,
                         switchTag = "alarm_stream_switch"
-                    )
-                    SettingsDivider(insetToText = true)
-                    SettingsSwitchRow(
-                        iconRes = R.drawable.ic_vakit_phone,
-                        title = "Aramada Duraklat",
-                        checked = state.preferences.pauseEzanDuringCall,
-                        onCheckedChange = onTogglePauseEzanDuringCall,
-                        switchTag = "pause_during_call_switch"
-                    )
-                    SettingsDivider(insetToText = true)
-                    SettingsSwitchRow(
-                        iconRes = R.drawable.ic_vakit_flip,
-                        title = "Ters Çevirince Sustur",
-                        checked = state.preferences.silenceEzanOnFlip,
-                        onCheckedChange = onToggleSilenceEzanOnFlip,
-                        switchTag = "silence_on_flip_switch"
-                    )
-                    SettingsDivider(insetToText = true)
-                    SettingsSwitchRow(
-                        iconRes = R.drawable.ic_vakit_volume,
-                        title = "Ses Tuşuyla Sustur",
-                        checked = state.preferences.silenceEzanOnVolumeKey,
-                        onCheckedChange = onToggleSilenceEzanOnVolumeKey,
-                        switchTag = "silence_on_volume_key_switch"
                     )
                 }
             }

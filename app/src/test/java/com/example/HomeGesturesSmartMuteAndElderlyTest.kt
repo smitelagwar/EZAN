@@ -89,6 +89,7 @@ class HomeGesturesSmartMuteAndElderlyTest {
         var selectedOffset by mutableIntStateOf(0)
         var longPressedPrayer: PrayerType? = null
         var muteMenuOpened = false
+        var showDaySwitcher by mutableStateOf(false)
 
         composeTestRule.setContent {
             VakitTheme(
@@ -105,7 +106,10 @@ class HomeGesturesSmartMuteAndElderlyTest {
                         tomorrowTimes = tomorrow,
                         selectedHomeDayOffset = selectedOffset,
                         todayIso = today.dateIso,
-                        preferences = UserPreferences(animationLevel = AnimationLevel.OFF)
+                        preferences = UserPreferences(
+                            animationLevel = AnimationLevel.OFF,
+                            showHomeDaySwitcher = showDaySwitcher
+                        )
                     ),
                     onOpenCityPicker = {},
                     onSyncNow = {},
@@ -127,11 +131,19 @@ class HomeGesturesSmartMuteAndElderlyTest {
         composeTestRule.onNodeWithTag("prayer_row_ogle").performTouchInput { longClick() }
         assertEquals(PrayerType.OGLE, longPressedPrayer)
 
-        // Tapping hero mute pill opens Smart Mute menu
-        composeTestRule.onNodeWithTag("hero_mute_today_button").performClick()
-        assertTrue(muteMenuOpened)
+        // No mute button exists on the home screen (silencing lives only in Susturma Seçenekleri + live notification)
+        composeTestRule.onNodeWithTag("hero_mute_today_button").assertDoesNotExist()
+        assertFalse(muteMenuOpened)
 
-        // Switching to Dün and Yarın updates Hero offset view and shows Bugüne Dön
+        // By default, Dün / Bugün / Yarın switcher and pager are hidden (Today only)
+        composeTestRule.onNodeWithTag("day_switch_yesterday").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("day_switch_tomorrow").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("home_day_pager").assertDoesNotExist()
+
+        // Enabling showHomeDaySwitcher from Settings reveals Dün / Bugün / Yarın pills
+        showDaySwitcher = true
+        composeTestRule.waitForIdle()
+
         composeTestRule.onNodeWithTag("day_switch_yesterday").performClick()
         composeTestRule.waitForIdle()
         assertEquals(-1, selectedOffset)
@@ -174,12 +186,8 @@ class HomeGesturesSmartMuteAndElderlyTest {
         composeTestRule.onNodeWithTag("sheet_quick_vibrate").assertIsDisplayed()
         composeTestRule.onNodeWithTag("sheet_quick_silent").assertIsDisplayed()
         composeTestRule.onNodeWithTag("popup_on_time_sound_row").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("popup_category_today").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithTag("sheet_skip_today_row").performScrollTo().assertIsDisplayed()
-
-        composeTestRule.onNodeWithTag("sheet_skip_today_row").performClick()
-        composeTestRule.waitForIdle()
-        assertTrue(skipped)
+        composeTestRule.onNodeWithTag("popup_category_today").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("sheet_skip_today_row").assertDoesNotExist()
     }
 
     @Test

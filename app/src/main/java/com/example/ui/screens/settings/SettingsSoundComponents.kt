@@ -549,17 +549,6 @@ internal fun FridayMosqueStandaloneCard(
 
                     SettingsDivider(insetToText = false)
 
-                    SettingsSwitchRow(
-                        iconRes = R.drawable.ic_vakit_bell_off,
-                        title = "Cuma vaktinde ezan çalmasın",
-                        subtitle = null,
-                        checked = prefs.fridayMuteOgleOnTime,
-                        onCheckedChange = onToggleFridayMuteOgleOnTime,
-                        switchTag = "friday_mute_ogle_switch"
-                    )
-
-                    SettingsDivider(insetToText = false)
-
                     InlineModePickerRow(
                         label = "Uyarı",
                         isVibrate = prefs.fridayReminderMode == AlertMode.VIBRATE,
@@ -606,45 +595,6 @@ internal fun FridayMosqueStandaloneCard(
                                 }
                             }
                         }
-                    }
-
-                    SettingsDivider(insetToText = false)
-
-                    SettingsSwitchRow(
-                        iconRes = R.drawable.ic_vakit_silent,
-                        title = "Namazda Telefonu Sessize Al",
-                        subtitle = if (prefs.fridayAutoSilentEnabled) {
-                            "${prefs.fridayAutoSilentDurationMinutes} dk sessiz"
-                        } else null,
-                        subtitleAccent = prefs.fridayAutoSilentEnabled,
-                        checked = prefs.fridayAutoSilentEnabled,
-                        onCheckedChange = onToggleFridayAutoSilent,
-                        switchTag = "sound_friday_auto_silent_switch"
-                    )
-
-                    AnimatedVisibility(
-                        visible = prefs.fridayAutoSilentEnabled,
-                        enter = if (animLevel.allowsMotion) {
-                            expandVertically(tween(animLevel.duration(210, 110))) + fadeIn(tween(animLevel.duration(170, 90)))
-                        } else EnterTransition.None,
-                        exit = if (animLevel.allowsMotion) {
-                            shrinkVertically(tween(animLevel.duration(170, 90))) + fadeOut(tween(animLevel.duration(130, 80)))
-                        } else ExitTransition.None
-                    ) {
-                        val durs = UserPreferences.FRIDAY_SILENT_DURATIONS
-                        VakitIosMinuteSlider(
-                            options = durs,
-                            selectedMinutes = prefs.fridayAutoSilentDurationMinutes,
-                            onSelectMinutes = onSelectFridayAutoSilentDuration,
-                            title = null,
-                            valueFormatter = { "$it dk" },
-                            optionTestTags = durs.map { "sound_friday_silent_duration_$it" },
-                            modifier = Modifier.padding(
-                                start = SettingsGrid.CardHorizontal,
-                                end = SettingsGrid.CardHorizontal,
-                                bottom = 12.dp
-                            )
-                        )
                     }
                 }
             }

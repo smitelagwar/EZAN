@@ -168,6 +168,39 @@ object DiyanetPrayerCalculator {
         }
     }
 
+    const val RECENTLY_CALLED_WINDOW_SECONDS: Int = 5 * 60
+
+    /**
+     * Returns the prayer whose adhan entered within the last 5 minutes ([0, 300) seconds),
+     * together with elapsed seconds since entry, or null when outside that 5-minute window.
+     */
+    fun findRecentlyCalledPrayer(
+        today: DailyPrayerTimes,
+        now: Calendar = nowInTurkey()
+    ): Pair<PrayerType, Int>? {
+        val nowSeconds = now.get(Calendar.HOUR_OF_DAY) * 3600 +
+            now.get(Calendar.MINUTE) * 60 +
+            now.get(Calendar.SECOND)
+
+        for ((type, hhmm) in today.orderedEntries()) {
+            val prayerSec = parseHhMmToSeconds(hhmm)
+            val elapsed = nowSeconds - prayerSec
+            if (elapsed in 0 until RECENTLY_CALLED_WINDOW_SECONDS) {
+                return type to elapsed
+            }
+        }
+
+        // Midnight wraparound: e.g. Yatsı at 23:57 and clock at 00:01
+        if (nowSeconds < RECENTLY_CALLED_WINDOW_SECONDS) {
+            val yatsiSec = parseHhMmToSeconds(today.yatsi)
+            val wrappedElapsed = (nowSeconds + 86400) - yatsiSec
+            if (wrappedElapsed in 0 until RECENTLY_CALLED_WINDOW_SECONDS) {
+                return PrayerType.YATSI to wrappedElapsed
+            }
+        }
+        return null
+    }
+
     fun computeCountdown(
         today: DailyPrayerTimes,
         tomorrow: DailyPrayerTimes,
@@ -182,7 +215,7 @@ object DiyanetPrayerCalculator {
         }
 
         val nextIdx = entries.indexOfFirst { it.third > nowSeconds }
-
+        val recentlyCalled = findRecentlyCalledPrayer(today, now)
         val nowMillis = now.timeInMillis
 
         return if (nextIdx == -1) {
@@ -200,7 +233,9 @@ object DiyanetPrayerCalculator {
                 remainingMinutes = (remaining % 3600) / 60,
                 remainingSeconds = remaining % 60,
                 periodProgress = progress,
-                targetEpochMillis = nowMillis + remaining * 1_000L
+                targetEpochMillis = nowMillis + remaining * 1_000L,
+                recentlyCalledPrayer = recentlyCalled?.first,
+                recentlyCalledElapsedSeconds = recentlyCalled?.second ?: 0
             )
         } else if (nextIdx == 0) {
             // Before today's İmsak -> still in Yatsı period from previous night
@@ -217,7 +252,9 @@ object DiyanetPrayerCalculator {
                 remainingMinutes = (remaining % 3600) / 60,
                 remainingSeconds = remaining % 60,
                 periodProgress = progress,
-                targetEpochMillis = nowMillis + remaining * 1_000L
+                targetEpochMillis = nowMillis + remaining * 1_000L,
+                recentlyCalledPrayer = recentlyCalled?.first,
+                recentlyCalledElapsedSeconds = recentlyCalled?.second ?: 0
             )
         } else {
             val prev = entries[nextIdx - 1]
@@ -233,7 +270,9 @@ object DiyanetPrayerCalculator {
                 remainingMinutes = (remaining % 3600) / 60,
                 remainingSeconds = remaining % 60,
                 periodProgress = progress,
-                targetEpochMillis = nowMillis + remaining * 1_000L
+                targetEpochMillis = nowMillis + remaining * 1_000L,
+                recentlyCalledPrayer = recentlyCalled?.first,
+                recentlyCalledElapsedSeconds = recentlyCalled?.second ?: 0
             )
         }
     }

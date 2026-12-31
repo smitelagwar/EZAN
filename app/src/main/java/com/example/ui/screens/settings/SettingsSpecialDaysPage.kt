@@ -65,14 +65,6 @@ internal fun SettingsSpecialDaysPage(
     onToggleBuiltInPreview: (String) -> Unit,
     onToggleFridayReminder: (Boolean) -> Unit,
     onSelectFridayReminderMinutes: (Int) -> Unit,
-    onToggleFridayMuteOgleOnTime: (Boolean) -> Unit = {},
-    onToggleFridayAutoSilent: (Boolean) -> Unit,
-    onSelectFridayAutoSilentDuration: (Int) -> Unit,
-    onToggleAutoSilent: (Boolean) -> Unit,
-    onSelectAutoSilentDuration: (Int) -> Unit,
-    onRequestDndPolicyAccess: () -> Unit,
-    onTestAutoSilentNow: () -> Unit,
-    onRestoreRingerNow: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val green = vakitSuccessGreen()
@@ -260,7 +252,7 @@ internal fun SettingsSpecialDaysPage(
             }
         }
 
-        // 2. Friday Special Alerts & Silent Mode
+        // 2. Friday Special Reminder
         item(key = "special_friday") {
             Column(modifier = Modifier.fillMaxWidth()) {
                 SettingsSectionHeader("Cuma")
@@ -269,11 +261,7 @@ internal fun SettingsSpecialDaysPage(
                         iconRes = R.drawable.ic_vakit_bell,
                         title = "Cuma Öncesi Uyarı",
                         subtitle = if (prefs.fridayReminderEnabled) {
-                            if (prefs.fridayMuteOgleOnTime) {
-                                "${prefs.fridayReminderMinutes} dk önce uyarır · Cuma ezanı susturulur"
-                            } else {
-                                "Cuma'dan ${prefs.fridayReminderMinutes} dk önce uyarır"
-                            }
+                            "Cuma'dan ${prefs.fridayReminderMinutes} dk önce uyarır"
                         } else null,
                         subtitleAccent = prefs.fridayReminderEnabled,
                         checked = prefs.fridayReminderEnabled,
@@ -305,173 +293,6 @@ internal fun SettingsSpecialDaysPage(
                                     vertical = 12.dp
                                 )
                             )
-                            SettingsDivider(insetToText = true)
-                            SettingsSwitchRow(
-                                iconRes = R.drawable.ic_vakit_bell_off,
-                                title = "Cuma vaktinde ezan çalmasın",
-                                subtitle = if (prefs.fridayMuteOgleOnTime) {
-                                    "Cuma Öğle ezanı ve bildirimi susturulur"
-                                } else {
-                                    "Cuma günü normal Öğle ezanı da çalar"
-                                },
-                                subtitleAccent = prefs.fridayMuteOgleOnTime,
-                                checked = prefs.fridayMuteOgleOnTime,
-                                onCheckedChange = onToggleFridayMuteOgleOnTime,
-                                switchTag = "special_friday_mute_ogle_switch"
-                            )
-                        }
-                    }
-
-                    SettingsDivider(insetToText = true)
-
-                    SettingsSwitchRow(
-                        iconRes = R.drawable.ic_vakit_silent,
-                        title = "Cuma Sessiz Mod",
-                        checked = prefs.fridayAutoSilentEnabled,
-                        onCheckedChange = onToggleFridayAutoSilent,
-                        switchTag = "friday_auto_silent_switch"
-                    )
-                    AnimatedVisibility(
-                        visible = prefs.fridayAutoSilentEnabled,
-                        enter = if (animLevel.allowsMotion) {
-                            expandVertically(tween(animLevel.duration(210, 110))) + fadeIn(tween(animLevel.duration(170, 90)))
-                        } else EnterTransition.None,
-                        exit = if (animLevel.allowsMotion) {
-                            shrinkVertically(tween(animLevel.duration(170, 90))) + fadeOut(tween(animLevel.duration(130, 80)))
-                        } else ExitTransition.None
-                    ) {
-                        val durs = UserPreferences.FRIDAY_SILENT_DURATIONS
-                        SettingsChipRow(
-                            labels = durs.map { "$it dk" },
-                            selectedIndex = durs.indexOf(prefs.fridayAutoSilentDurationMinutes),
-                            onSelect = { idx -> onSelectFridayAutoSilentDuration(durs[idx]) },
-                            testTags = durs.map { "friday_silent_duration_$it" },
-                            modifier = Modifier.padding(
-                                start = SettingsGrid.CardHorizontal,
-                                end = SettingsGrid.CardHorizontal,
-                                bottom = 12.dp
-                            )
-                        )
-                    }
-
-                    if (prefs.fridayAutoSilentEnabled && !state.hasDndPolicyAccess) {
-                        SettingsDivider(insetToText = true)
-                        VakitPermissionStatusRow(
-                            iconRes = R.drawable.ic_vakit_silent,
-                            title = "Sessiz Mod İzni",
-                            isReady = false,
-                            actionLabel = "Aç",
-                            onAction = onRequestDndPolicyAccess,
-                            testTag = "friday_dnd_policy_btn"
-                        )
-                    }
-                }
-            }
-        }
-
-        // 3. Automatic Prayer Auto-Silent
-        item(key = "special_auto_silent") {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                SettingsSectionHeader("Namazda Sessiz")
-                SettingsGroupCard {
-                    SettingsSwitchRow(
-                        iconRes = R.drawable.ic_vakit_moon,
-                        title = "Ezan Vaktinde Sessiz",
-                        checked = prefs.autoSilentEnabled,
-                        onCheckedChange = onToggleAutoSilent,
-                        switchTag = "auto_silent_switch"
-                    )
-                    AnimatedVisibility(
-                        visible = prefs.autoSilentEnabled,
-                        enter = if (animLevel.allowsMotion) {
-                            expandVertically(tween(animLevel.duration(210, 110))) + fadeIn(tween(animLevel.duration(170, 90)))
-                        } else EnterTransition.None,
-                        exit = if (animLevel.allowsMotion) {
-                            shrinkVertically(tween(animLevel.duration(170, 90))) + fadeOut(tween(animLevel.duration(130, 80)))
-                        } else ExitTransition.None
-                    ) {
-                        val durs = UserPreferences.AUTO_SILENT_DURATIONS
-                        SettingsChipRow(
-                            labels = durs.map { "$it dk" },
-                            selectedIndex = durs.indexOf(prefs.autoSilentDurationMinutes),
-                            onSelect = { idx -> onSelectAutoSilentDuration(durs[idx]) },
-                            testTags = durs.map { "auto_silent_duration_$it" },
-                            modifier = Modifier.padding(
-                                start = SettingsGrid.CardHorizontal,
-                                end = SettingsGrid.CardHorizontal,
-                                bottom = 12.dp
-                            )
-                        )
-                    }
-
-                    SettingsDivider(insetToText = true)
-
-                    VakitPermissionStatusRow(
-                        iconRes = R.drawable.ic_vakit_silent,
-                        title = "Rahatsız Etme İzni",
-                        isReady = state.hasDndPolicyAccess,
-                        readyLabel = "Hazır",
-                        actionLabel = "Aç",
-                        onAction = onRequestDndPolicyAccess,
-                        testTag = "compat_dnd_policy_btn"
-                    )
-
-                    SettingsDivider(insetToText = false)
-
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = SettingsGrid.CardHorizontal, vertical = 12.dp)
-                    ) {
-                        if (state.autoSilentRuntime.isActive) {
-                            val remainingMinutes = ((state.autoSilentRuntime.restoreAtMillis - System.currentTimeMillis())
-                                .coerceAtLeast(0L) / 60_000L) + 1L
-                            Button(
-                                onClick = onRestoreRingerNow,
-                                shape = RoundedCornerShape(13.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = green,
-                                    contentColor = Color.White
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("auto_silent_restore_now_btn")
-                            ) {
-                                Text(
-                                    text = "Sesi Aç (~$remainingMinutes dk kaldı)",
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
-                                )
-                            }
-                        } else {
-                            Surface(
-                                shape = RoundedCornerShape(13.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .clip(RoundedCornerShape(13.dp))
-                                    .clickable {
-                                        if (!state.hasDndPolicyAccess) onRequestDndPolicyAccess()
-                                        else onTestAutoSilentNow()
-                                    }
-                                    .testTag("auto_silent_test_btn")
-                            ) {
-                                Box(
-                                    modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = if (state.hasDndPolicyAccess) {
-                                            "Şimdi ${prefs.autoSilentDurationMinutes} dk Sessize Al"
-                                        } else {
-                                            "Sessiz Mod İznini Aç"
-                                        },
-                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                            }
                         }
                     }
                 }

@@ -53,7 +53,15 @@
     <string name="imsakiye_sync_button">Diyanet Güncelle</string>
     <string name="holidays_days_left">%1$d gün kaldı</string>
     <string name="holidays_today">Bugün</string>
+    <string name="holidays_tomorrow">Yarın</string>
     <string name="holidays_passed">Geçti</string>
+    <string name="holidays_nearest_badge">EN YAKIN</string>
+    <string name="holidays_today_badge">BUGÜN</string>
+    <string name="holidays_tomorrow_badge">YARIN</string>
+    <string name="holidays_days_unit">gün kaldı</string>
+    <string name="holidays_days_short">%1$d gün</string>
+    <string name="holidays_upcoming_section">YAKLAŞAN DİĞER GÜNLER</string>
+    <string name="holidays_empty_title">Yaklaşan dini gün bulunamadı</string>
 
     <!-- Qibla Screen -->
     <string name="qibla_title">Kıble Pusulası</string>
@@ -151,9 +159,10 @@
 
     <!-- Categorized Settings, Elderly Reading Mode & Enhanced Ezan Audio -->
     <string name="settings_cat_ezan">Ses &amp; Uyarılar</string>
-    <string name="settings_cat_cuma_silent">Ramazan, Cuma &amp; Sessiz</string>
+    <string name="settings_cat_cuma_silent">Ramazan &amp; Cuma</string>
     <string name="settings_cat_location_display">Konum &amp; Görünüm</string>
     <string name="settings_cat_battery_device">Pil, İzinler &amp; Cihaz</string>
+    <string name="settings_cat_silence_options">Susturma Seçenekleri</string>
     <string name="elderly_mode_title">Büyük Yazı / Kolay Okuma</string>
     <string name="elderly_mode_desc">Ana ekrandaki vakit saatlerini ve menü yazılarını ekstra büyük ve yüksek kontrastlı yapar.</string>
     <string name="elderly_mode_on_badge">Kolay Okuma Açık</string>
@@ -204,4 +213,5 @@
     <string name="shortcut_unmute_today_long">Bugünlük Susturmayı Kaldır</string>
     <string name="shortcut_qibla_short">Kıble Pusulası</string>
     <string name="shortcut_qibla_long">Kıble Pusulasını Aç</string>
+    <string name="prayer_just_called_badge">Vakit Girdi</string>
 </resources>

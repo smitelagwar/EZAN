@@ -153,10 +153,14 @@ data class VakitUiState(
         get() = preferences.activeMuteShortBadge(todayIso)
 
     val displayedHomeTimes: DailyPrayerTimes
-        get() = when (selectedHomeDayOffset) {
-            -1 -> yesterdayTimes
-            1 -> tomorrowTimes
-            else -> todayTimes
+        get() = if (!preferences.showHomeDaySwitcher) {
+            todayTimes
+        } else {
+            when (selectedHomeDayOffset) {
+                -1 -> yesterdayTimes
+                1 -> tomorrowTimes
+                else -> todayTimes
+            }
         }
 
     val isFastingViewActive: Boolean
@@ -485,6 +489,7 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         if (countdownTickerJob?.isActive == true) return
+        val foregroundSessionStartedMillis = System.currentTimeMillis()
         countdownTickerJob = viewModelScope.launch(Dispatchers.Default) {
             while (isActive) {
                 val now = DiyanetPrayerCalculator.nowInTurkey()
@@ -562,6 +567,7 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                         prevCountdown.currentPeriod != updatedCountdown.currentPeriod ||
                         prevCountdown.nextPrayer != updatedCountdown.nextPrayer ||
                         prevCountdown.nextPrayerTime != updatedCountdown.nextPrayerTime ||
+                        prevCountdown.recentlyCalledPrayer != updatedCountdown.recentlyCalledPrayer ||
                         prevCountdown.remainingHours != updatedCountdown.remainingHours ||
                         prevCountdown.remainingMinutes != updatedCountdown.remainingMinutes ||
                         prevFasting?.isIftarTarget != updatedFasting.isIftarTarget ||
@@ -590,8 +596,166 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                             )
                         }
                     }
+
+                    // Foreground catch-up guard: if a prayer or pre-reminder crossed while the user
+                    // was actively inside the app and OEM AlarmManager delayed or skipped the broadcast,
+                    // dispatch the alert cleanly once (deduplicated with PrayerAlarmReceiver).
+                    if (state.isPreferencesLoaded && state.preferences.hasCompletedSetup) {
+                        maybeDispatchForegroundArrivalAlert(
+                            state = state,
+                            now = now,
+                            todayIso = currentIso,
+                            foregroundSessionStartedMillis = foregroundSessionStartedMillis
+                        )
+                    }
                 }
                 delay(1_000L)
+            }
+        }
+    }
+
+    private suspend fun maybeDispatchForegroundArrivalAlert(
+        state: VakitUiState,
+        now: Calendar,
+        todayIso: String,
+        foregroundSessionStartedMillis: Long
+    ) {
+        val prefs = state.preferences
+        val todayTimes = state.todayTimes
+        if (todayTimes.dateIso != todayIso) return
+        val nowMillis = now.timeInMillis
+
+        fun triggerMillisForHhMm(hhmm: String): Long {
+            val parts = hhmm.take(5).split(":")
+            val h = parts.getOrNull(0)?.toIntOrNull() ?: return 0L
+            val m = parts.getOrNull(1)?.toIntOrNull() ?: return 0L
+            return (now.clone() as Calendar).apply {
+                set(Calendar.HOUR_OF_DAY, h)
+                set(Calendar.MINUTE, m)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
+        }
+
+        for (type in PrayerType.entries) {
+            val config = prefs.alertConfigs[type] ?: continue
+            val prayerTimeStr = todayTimes.timeFor(type)
+            val mainTriggerMillis = triggerMillisForHhMm(prayerTimeStr)
+            if (mainTriggerMillis <= 0L) continue
+
+            // 1) Main on-time prayer catch-up (2s..45s after prayer entered during active session)
+            val mainElapsedMs = nowMillis - mainTriggerMillis
+            if (config.alertMode != AlertMode.SILENT &&
+                mainElapsedMs in 2_000L..45_000L &&
+                foregroundSessionStartedMillis <= mainTriggerMillis + 1_500L
+            ) {
+                val suppressed = prefs.isPrayerSuppressedAt(type, todayIso, mainTriggerMillis, todayIso) ||
+                    com.example.alarm.PrayerAlarmReceiver.shouldSuppressForFriday(
+                        prefs = prefs,
+                        prayerType = type,
+                        isReminder = false,
+                        isFridayReminder = false,
+                        isSahurAlarm = false,
+                        now = now
+                    )
+                val firedKey = PrayerAlarmScheduler.buildFiredKey(type, false, false, false)
+                if (!suppressed && com.example.alarm.PrayerAlarmReceiver.tryClaimDispatch(todayIso, firedKey, nowMillis)) {
+                    withContext(Dispatchers.IO) {
+                        val dispatchConfig = com.example.alarm.PrayerAlarmReceiver.resolveDispatchConfig(
+                            prefs = prefs,
+                            prayerType = type,
+                            isReminder = false,
+                            isFridayReminder = false,
+                            isSahurAlarm = false
+                        )
+                        val fadeInSec = prefs.effectiveFadeInSecondsFor(
+                            prayerType = type,
+                            isPreReminder = false,
+                            isSahurAlarm = false
+                        )
+                        PrayerNotificationHelper.showPrayerNotification(
+                            context = app,
+                            prayerType = type,
+                            cityName = state.selectedCity.displayName,
+                            prayerTime = prayerTimeStr,
+                            config = dispatchConfig,
+                            useAlarmStream = prefs.useAlarmAudioStream,
+                            isPreReminder = false,
+                            reminderMinutes = 0,
+                            pauseDuringCall = prefs.pauseEzanDuringCall,
+                            silenceOnFlip = prefs.silenceEzanOnFlip,
+                            silenceOnVolumeKey = prefs.silenceEzanOnVolumeKey,
+                            ezanVolumePercent = prefs.ezanVolumePercent,
+                            fullScreenSilenceEnabled = prefs.fullScreenSilenceEnabled,
+                            fadeInDurationSeconds = fadeInSec
+                        )
+                        PrayerAlarmScheduler.scheduleUpcomingAlarms(
+                            context = app,
+                            prefs = prefs,
+                            today = todayTimes,
+                            tomorrow = state.tomorrowTimes,
+                            forceReschedule = true,
+                            justFiredKey = firedKey
+                        )
+                    }
+                    return
+                }
+            }
+
+            // 2) Pre-reminder catch-up (2s..45s after pre-reminder entered during active session)
+            if (config.isPreReminderActive(prefs.preReminderEnabled)) {
+                val remTriggerMillis = mainTriggerMillis - config.preReminderMinutes * 60_000L
+                val remElapsedMs = nowMillis - remTriggerMillis
+                if (remElapsedMs in 2_000L..45_000L &&
+                    foregroundSessionStartedMillis <= remTriggerMillis + 1_500L
+                ) {
+                    val suppressed = prefs.isPrayerSuppressedAt(type, todayIso, remTriggerMillis, todayIso) ||
+                        com.example.alarm.PrayerAlarmReceiver.shouldSuppressForFriday(
+                            prefs = prefs,
+                            prayerType = type,
+                            isReminder = true,
+                            isFridayReminder = false,
+                            isSahurAlarm = false,
+                            now = now
+                        )
+                    val firedKey = PrayerAlarmScheduler.buildFiredKey(type, true, false, false)
+                    if (!suppressed && com.example.alarm.PrayerAlarmReceiver.tryClaimDispatch(todayIso, firedKey, nowMillis)) {
+                        withContext(Dispatchers.IO) {
+                            val dispatchConfig = com.example.alarm.PrayerAlarmReceiver.resolveDispatchConfig(
+                                prefs = prefs,
+                                prayerType = type,
+                                isReminder = true,
+                                isFridayReminder = false,
+                                isSahurAlarm = false
+                            )
+                            PrayerNotificationHelper.showPrayerNotification(
+                                context = app,
+                                prayerType = type,
+                                cityName = state.selectedCity.displayName,
+                                prayerTime = prayerTimeStr,
+                                config = dispatchConfig,
+                                useAlarmStream = prefs.useAlarmAudioStream,
+                                isPreReminder = true,
+                                reminderMinutes = config.preReminderMinutes,
+                                pauseDuringCall = prefs.pauseEzanDuringCall,
+                                silenceOnFlip = prefs.silenceEzanOnFlip,
+                                silenceOnVolumeKey = prefs.silenceEzanOnVolumeKey,
+                                ezanVolumePercent = prefs.ezanVolumePercent,
+                                fullScreenSilenceEnabled = prefs.fullScreenSilenceEnabled,
+                                fadeInDurationSeconds = 0
+                            )
+                            PrayerAlarmScheduler.scheduleUpcomingAlarms(
+                                context = app,
+                                prefs = prefs,
+                                today = todayTimes,
+                                tomorrow = state.tomorrowTimes,
+                                forceReschedule = true,
+                                justFiredKey = firedKey
+                            )
+                        }
+                        return
+                    }
+                }
             }
         }
     }
@@ -2588,8 +2752,21 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setHomeDayOffset(offset: Int) {
-        val clamped = offset.coerceIn(-1, 1)
+        val clamped = if (_uiState.value.preferences.showHomeDaySwitcher) {
+            offset.coerceIn(-1, 1)
+        } else {
+            0
+        }
         _uiState.update { it.copy(selectedHomeDayOffset = clamped) }
+    }
+
+    fun setShowHomeDaySwitcher(enabled: Boolean) {
+        if (!enabled) {
+            _uiState.update { it.copy(selectedHomeDayOffset = 0) }
+        }
+        viewModelScope.launch {
+            container.preferencesRepository.setShowHomeDaySwitcher(enabled)
+        }
     }
 
     private fun resolveTodayIso(): String {
@@ -2645,6 +2822,20 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setMuteTwoHoursEnabled(enabled: Boolean) {
+        if (enabled) {
+            muteForHours(2)
+        } else {
+            viewModelScope.launch {
+                PrayerAlarmScheduler.invalidateScheduleCache()
+                container.preferencesRepository.setMutedUntilEpochMillis(0L)
+                _uiState.update {
+                    it.copy(statusMessage = "2 saatlik susturma kapatıldı")
+                }
+            }
+        }
+    }
+
     fun muteNextPrayerOnly() {
         val st = _uiState.value
         val todayIso = resolveTodayIso()
@@ -2656,6 +2847,29 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
             container.preferencesRepository.setPrayerSkippedToday(target, todayIso, skipped = true)
             _uiState.update {
                 it.copy(statusMessage = "${target.turkishName} vakti bugünlük atlandı")
+            }
+        }
+    }
+
+    fun setSkipNextPrayerEnabled(enabled: Boolean) {
+        val st = _uiState.value
+        val todayIso = resolveTodayIso()
+        val target = st.countdown.nextPrayer
+        if (enabled) {
+            EzanAudioFocusPlayer.stop()
+            stopAudioPreview()
+        }
+        viewModelScope.launch {
+            PrayerAlarmScheduler.invalidateScheduleCache()
+            container.preferencesRepository.setPrayerSkippedToday(target, todayIso, skipped = enabled)
+            _uiState.update {
+                it.copy(
+                    statusMessage = if (enabled) {
+                        "${target.turkishName} vakti bugünlük atlandı"
+                    } else {
+                        "${target.turkishName} vakti tekrar açıldı"
+                    }
+                )
             }
         }
     }

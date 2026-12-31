@@ -425,19 +425,14 @@ class ShortcutsAndLiveUpdatesTest {
         assertFalse(prefs.liveNotificationShowOnLockScreen)
         composeTestRule.onNodeWithTag("live_notif_preview_card").assertIsDisplayed()
 
-        // Toggle Android 16 promoted switch
+        // Toggle Android 16 promoted switch — preview MUST still remain pinned & visible!
         composeTestRule.onNodeWithTag("settings_live_notification_page")
             .performScrollToNode(hasTestTag("live_promoted_switch"))
+        composeTestRule.onNodeWithTag("live_notif_preview_card").assertIsDisplayed()
         composeTestRule.onNodeWithTag("live_promoted_switch").performClick()
         composeTestRule.waitForIdle()
         assertFalse(prefs.liveNotificationPromotedEnabled)
-
-        // Tap 1-tap home-screen shortcut pinning button — preview MUST still remain pinned & visible!
-        composeTestRule.onNodeWithTag("settings_live_notification_page")
-            .performScrollToNode(hasTestTag("pin_mute_shortcut_button"))
-        composeTestRule.onNodeWithTag("live_notif_preview_card").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("pin_mute_shortcut_button").performClick()
-        composeTestRule.waitForIdle()
-        assertTrue(pinShortcutClicked)
+        composeTestRule.onNodeWithTag("pin_mute_shortcut_button").assertDoesNotExist()
+        assertFalse(pinShortcutClicked)
     }
 }

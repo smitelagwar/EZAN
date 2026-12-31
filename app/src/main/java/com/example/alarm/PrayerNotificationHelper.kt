@@ -293,6 +293,7 @@ object PrayerNotificationHelper {
                 }
             )
             .setAutoCancel(true)
+            .setOnlyAlertOnce(false)
             .setContentIntent(contentIntent)
             .apply {
                 if (playbackStarted) {

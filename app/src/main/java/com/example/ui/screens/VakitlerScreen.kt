@@ -2,6 +2,17 @@ package com.example.ui.screens
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -41,12 +52,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -98,16 +115,19 @@ fun VakitlerScreen(
         DiyanetPrayerCalculator.nowInTurkey().get(Calendar.DAY_OF_WEEK) == Calendar.FRIDAY
     }
 
+    val showDaySwitcher = state.preferences.showHomeDaySwitcher
+    val effectiveDayOffset = if (showDaySwitcher) state.selectedHomeDayOffset else 0
+
     val pagerState = rememberPagerState(
-        initialPage = (state.selectedHomeDayOffset + 1).coerceIn(0, 2),
+        initialPage = (effectiveDayOffset + 1).coerceIn(0, 2),
         pageCount = { 3 }
     )
 
     // Sync external offset changes (e.g. tapping Dün / Bugün / Yarın pill) -> HorizontalPager
-    LaunchedEffect(state.selectedHomeDayOffset) {
-        val targetPage = (state.selectedHomeDayOffset + 1).coerceIn(0, 2)
+    LaunchedEffect(effectiveDayOffset, showDaySwitcher) {
+        val targetPage = (effectiveDayOffset + 1).coerceIn(0, 2)
         if (pagerState.currentPage != targetPage) {
-            if (animLevel.allowsMotion) {
+            if (animLevel.allowsMotion && showDaySwitcher) {
                 pagerState.animateScrollToPage(targetPage)
             } else {
                 pagerState.scrollToPage(targetPage)
@@ -115,8 +135,9 @@ fun VakitlerScreen(
         }
     }
 
-    // Sync physical swipe gestures -> ViewModel offset
-    LaunchedEffect(pagerState.settledPage) {
+    // Sync physical swipe gestures -> ViewModel offset (only when day switcher is enabled)
+    LaunchedEffect(pagerState.settledPage, showDaySwitcher) {
+        if (!showDaySwitcher) return@LaunchedEffect
         val newOffset = pagerState.settledPage - 1
         if (newOffset != state.selectedHomeDayOffset) {
             onSelectHomeDayOffset(newOffset)
@@ -218,26 +239,43 @@ fun VakitlerScreen(
                         .staggeredLift(heroReveal.value)
                 )
 
-                HorizontalPager(
-                    state = pagerState,
-                    pageSpacing = 12.dp,
-                    modifier = Modifier
-                        .weight(0.53f)
-                        .fillMaxHeight()
-                        .staggeredLift(listReveal.value)
-                        .testTag("home_day_pager")
-                ) { page ->
-                    val isTodayPage = page == 1
+                if (showDaySwitcher) {
+                    HorizontalPager(
+                        state = pagerState,
+                        pageSpacing = 12.dp,
+                        modifier = Modifier
+                            .weight(0.53f)
+                            .fillMaxHeight()
+                            .staggeredLift(listReveal.value)
+                            .testTag("home_day_pager")
+                    ) { page ->
+                        val isTodayPage = page == 1
+                        IosGroupedPrayerCard(
+                            dayTimes = dayTimesForPage(page),
+                            state = state,
+                            isTodayPage = isTodayPage,
+                            isFridayBadgeDay = isTodayPage && isFridayToday,
+                            compact = rowCompact,
+                            fillHeight = true,
+                            onRowSingleTap = { emphasizeLongPressHint = true },
+                            onRowLongPress = onConfigurePrayer,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                } else {
                     IosGroupedPrayerCard(
-                        dayTimes = dayTimesForPage(page),
+                        dayTimes = state.todayTimes,
                         state = state,
-                        isTodayPage = isTodayPage,
-                        isFridayBadgeDay = isTodayPage && isFridayToday,
+                        isTodayPage = true,
+                        isFridayBadgeDay = isFridayToday,
                         compact = rowCompact,
                         fillHeight = true,
                         onRowSingleTap = { emphasizeLongPressHint = true },
                         onRowLongPress = onConfigurePrayer,
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier
+                            .weight(0.53f)
+                            .fillMaxHeight()
+                            .staggeredLift(listReveal.value)
                     )
                 }
             }
@@ -301,26 +339,43 @@ fun VakitlerScreen(
                         modifier = Modifier.staggeredLift(heroReveal.value)
                     )
 
-                    HorizontalPager(
-                        state = pagerState,
-                        pageSpacing = 12.dp,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                            .staggeredLift(listReveal.value)
-                            .testTag("home_day_pager")
-                    ) { page ->
-                        val isTodayPage = page == 1
+                    if (showDaySwitcher) {
+                        HorizontalPager(
+                            state = pagerState,
+                            pageSpacing = 12.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .staggeredLift(listReveal.value)
+                                .testTag("home_day_pager")
+                        ) { page ->
+                            val isTodayPage = page == 1
+                            IosGroupedPrayerCard(
+                                dayTimes = dayTimesForPage(page),
+                                state = state,
+                                isTodayPage = isTodayPage,
+                                isFridayBadgeDay = isTodayPage && isFridayToday,
+                                compact = rowCompact,
+                                fillHeight = true,
+                                onRowSingleTap = { emphasizeLongPressHint = true },
+                                onRowLongPress = onConfigurePrayer,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    } else {
                         IosGroupedPrayerCard(
-                            dayTimes = dayTimesForPage(page),
+                            dayTimes = state.todayTimes,
                             state = state,
-                            isTodayPage = isTodayPage,
-                            isFridayBadgeDay = isTodayPage && isFridayToday,
+                            isTodayPage = true,
+                            isFridayBadgeDay = isFridayToday,
                             compact = rowCompact,
                             fillHeight = true,
                             onRowSingleTap = { emphasizeLongPressHint = true },
                             onRowLongPress = onConfigurePrayer,
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .staggeredLift(listReveal.value)
                         )
                     }
 
@@ -334,10 +389,10 @@ fun VakitlerScreen(
                         label = "long_press_hint_color"
                     )
                     Text(
-                        text = if (emphasizeLongPressHint) {
-                            "Ayarlar ve bugünlük atlama için vakte basılı tutun"
-                        } else {
-                            "Vakit ayarları için basılı tutun · Dün ve yarın için kaydırın"
+                        text = when {
+                            emphasizeLongPressHint -> "Vakit ayarları için vakte basılı tutun"
+                            showDaySwitcher -> "Vakit ayarları için basılı tutun · Dün ve yarın için kaydırın"
+                            else -> "Vakit ayarları için basılı tutun"
                         },
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontSize = 11.5.sp,
@@ -388,6 +443,7 @@ private fun LiveVakitHeroCard(
         todayTimes = state.todayTimes,
         displayedTimes = state.displayedHomeTimes,
         selectedDayOffset = state.selectedHomeDayOffset,
+        showDaySwitcher = state.preferences.showHomeDaySwitcher,
         onSelectDayOffset = onSelectDayOffset,
         countdown = countdown,
         cachedOfflineDaysCount = state.cachedOfflineDaysCount,
@@ -425,6 +481,7 @@ private fun IosGroupedPrayerCard(
     modifier: Modifier = Modifier
 ) {
     val isDark = LocalIsDarkTheme.current
+    val animLevel = LocalAnimationLevel.current
     val entries = dayTimes.orderedEntries()
     val preReminderEnabled = state.preferences.preReminderEnabled
     val radius = if (compact) 20.dp else 22.dp
@@ -445,6 +502,19 @@ private fun IosGroupedPrayerCard(
                 val isGloballyMutedToday = isTodayPage && state.isGloballyMuted
                 val isNext = isTodayPage && state.countdown.nextPrayer == type
                 val isCurrent = isTodayPage && state.countdown.currentPeriod == type
+                val isJustCalled = isTodayPage && state.countdown.recentlyCalledPrayer == type
+
+                val animatedWeight by animateFloatAsState(
+                    targetValue = if (isJustCalled) 1.42f else 1f,
+                    animationSpec = if (animLevel.allowsRichMotion) {
+                        spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow)
+                    } else if (animLevel.allowsMotion) {
+                        tween(180)
+                    } else {
+                        snap()
+                    },
+                    label = "ios_row_weight_${type.key}"
+                )
 
                 IosPrayerRow(
                     prayerType = type,
@@ -457,23 +527,33 @@ private fun IosGroupedPrayerCard(
                     isFridayBadge = isFridayBadgeDay && type == PrayerType.OGLE,
                     isNext = isNext,
                     isCurrent = isCurrent,
+                    isJustCalled = isJustCalled,
                     compact = compact,
                     onSingleTap = { onRowSingleTap(type) },
                     onLongPress = { onRowLongPress(type) },
                     modifier = if (fillHeight) {
                         Modifier
                             .fillMaxWidth()
-                            .weight(1f)
+                            .weight(animatedWeight)
                     } else {
                         Modifier.fillMaxWidth()
                     }
                 )
 
                 if (index < entries.lastIndex) {
+                    val nextEntryJustCalled = isTodayPage &&
+                        state.countdown.recentlyCalledPrayer == entries[index + 1].first
                     HorizontalDivider(
-                        modifier = Modifier.padding(start = 52.dp, end = 16.dp),
+                        modifier = Modifier.padding(
+                            start = if (isJustCalled || nextEntryJustCalled) 16.dp else 52.dp,
+                            end = 16.dp
+                        ),
                         thickness = 0.5.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.34f)
+                        color = if (isJustCalled || nextEntryJustCalled) {
+                            (if (isDark) Color(0xFFF6C453) else Color(0xFFC27803)).copy(alpha = 0.28f)
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.34f)
+                        }
                     )
                 }
             }
@@ -494,6 +574,7 @@ private fun IosPrayerRow(
     isFridayBadge: Boolean,
     isNext: Boolean,
     isCurrent: Boolean,
+    isJustCalled: Boolean,
     compact: Boolean,
     onSingleTap: () -> Unit,
     onLongPress: () -> Unit,
@@ -501,16 +582,87 @@ private fun IosPrayerRow(
 ) {
     val haptic = LocalHapticFeedback.current
     val animLevel = LocalAnimationLevel.current
+    val isDark = LocalIsDarkTheme.current
     val green = vakitSuccessGreen()
     val suppressed = isGloballyMuted || isSkippedToday
 
-    val rowBg by animateColorAsState(
-        targetValue = if (isNext) {
-            green.copy(alpha = 0.09f)
+    // Distinct warm luminous amber-gold accent exclusively for the 5-minute active prayer window
+    val activeGold = if (isDark) Color(0xFFF6C453) else Color(0xFFB86E00)
+    val activeGoldBadgeBg = if (isDark) Color(0xFFF6C453) else Color(0xFFC27803)
+    val activeGoldBadgeFg = if (isDark) Color(0xFF1A1305) else Color.White
+    val activeGoldWashBase = if (isDark) Color(0xFFF6C453) else Color(0xFFF5A623)
+
+    // Minimalist breathing glow + subtle shimmer + live pulsing dot (allocated ONLY while active)
+    val breathPhase: Float
+    val shimmerPhase: Float
+    val dotPulsePhase: Float
+    if (isJustCalled && animLevel.allowsRichMotion) {
+        val infinite = rememberInfiniteTransition(label = "just_called_${prayerType.key}")
+        val breath by infinite.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2200, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "just_called_breath"
+        )
+        val shimmer by infinite.animateFloat(
+            initialValue = -0.35f,
+            targetValue = 1.35f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 3400, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "just_called_shimmer"
+        )
+        val pulse by infinite.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1500, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "just_called_dot_pulse"
+        )
+        breathPhase = breath
+        shimmerPhase = shimmer
+        dotPulsePhase = pulse
+    } else {
+        breathPhase = 0.5f
+        shimmerPhase = -1f
+        dotPulsePhase = 0f
+    }
+
+    val minRowHeight by animateDpAsState(
+        targetValue = if (isJustCalled) (if (compact) 64.dp else 70.dp) else 48.dp,
+        animationSpec = if (animLevel.allowsRichMotion) {
+            spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow)
+        } else if (animLevel.allowsMotion) {
+            tween(180)
         } else {
-            Color.Transparent
+            snap()
         },
-        animationSpec = tween(animLevel.duration(220, 100)),
+        label = "ios_row_min_h_${prayerType.key}"
+    )
+
+    val verticalPad by animateDpAsState(
+        targetValue = if (isJustCalled) (if (compact) 9.dp else 11.dp) else 4.dp,
+        animationSpec = if (animLevel.allowsRichMotion) {
+            spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow)
+        } else {
+            snap()
+        },
+        label = "ios_row_vpad_${prayerType.key}"
+    )
+
+    val rowBg by animateColorAsState(
+        targetValue = when {
+            isJustCalled -> activeGoldWashBase.copy(alpha = if (isDark) 0.14f else 0.13f)
+            isNext -> green.copy(alpha = 0.09f)
+            else -> Color.Transparent
+        },
+        animationSpec = tween(animLevel.duration(260, 100)),
         label = "ios_row_bg_${prayerType.key}"
     )
 
@@ -526,6 +678,7 @@ private fun IosPrayerRow(
     val statusTint = when {
         isSkippedToday -> VakitBrandColors.CoralEnd
         isGloballyMuted -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+        isJustCalled && config.alertMode == AlertMode.SOUND -> activeGold
         config.alertMode == AlertMode.SOUND -> green.copy(alpha = if (isNext) 1f else 0.80f)
         config.alertMode == AlertMode.VIBRATE || preActiveOnly -> MaterialTheme.colorScheme.secondary
         else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
@@ -540,8 +693,56 @@ private fun IosPrayerRow(
 
     Row(
         modifier = modifier
-            .heightIn(min = 48.dp)
+            .heightIn(min = minRowHeight)
             .background(rowBg)
+            .drawBehind {
+                if (!isJustCalled) return@drawBehind
+                val w = size.width
+                val h = size.height
+                if (w <= 1f || h <= 1f) return@drawBehind
+
+                // Subtle breathing warm-gold ambient glow
+                val extraGlowAlpha = (if (isDark) 0.08f else 0.07f) * breathPhase
+                drawRect(
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(
+                            activeGoldWashBase.copy(alpha = extraGlowAlpha * 1.4f),
+                            activeGoldWashBase.copy(alpha = extraGlowAlpha * 0.55f),
+                            Color.Transparent
+                        ),
+                        startX = 0f,
+                        endX = w
+                    )
+                )
+
+                // Soft traveling golden sheen when rich motion is enabled
+                if (shimmerPhase >= -0.35f) {
+                    val bandHalf = w * 0.24f
+                    val centerX = w * shimmerPhase
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                activeGoldWashBase.copy(alpha = if (isDark) 0.11f else 0.09f),
+                                Color.Transparent
+                            ),
+                            startX = centerX - bandHalf,
+                            endX = centerX + bandHalf
+                        )
+                    )
+                }
+
+                // Crisp glowing leading vertical accent bar
+                val barW = 3.5.dp.toPx()
+                val barInsetV = 7.dp.toPx()
+                val barHeight = (h - barInsetV * 2f).coerceAtLeast(8.dp.toPx())
+                drawRoundRect(
+                    color = activeGold.copy(alpha = 0.78f + 0.22f * breathPhase),
+                    topLeft = Offset(0f, barInsetV),
+                    size = Size(barW, barHeight),
+                    cornerRadius = CornerRadius(barW, barW)
+                )
+            }
             .combinedClickable(
                 onClick = onSingleTap,
                 onLongClick = {
@@ -550,22 +751,41 @@ private fun IosPrayerRow(
                 },
                 onLongClickLabel = "${prayerType.turkishName} seçeneklerini aç"
             )
-            .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 4.dp)
+            .padding(start = 16.dp, end = 16.dp, top = verticalPad, bottom = verticalPad)
             .testTag("prayer_row_${prayerType.key}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(
-            painter = painterResource(prayerIconRes(prayerType)),
-            contentDescription = null,
-            tint = when {
-                isNext -> green
-                suppressed -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-                else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f)
-            },
-            modifier = Modifier.size(if (compact) 18.dp else 19.dp)
-        )
-
-        Spacer(modifier = Modifier.width(16.dp))
+        if (isJustCalled) {
+            Box(
+                modifier = Modifier
+                    .size(if (compact) 30.dp else 32.dp)
+                    .background(
+                        color = activeGoldWashBase.copy(alpha = (if (isDark) 0.18f else 0.16f) + 0.08f * breathPhase),
+                        shape = CircleShape
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    painter = painterResource(prayerIconRes(prayerType)),
+                    contentDescription = null,
+                    tint = activeGold,
+                    modifier = Modifier.size(if (compact) 19.dp else 21.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+        } else {
+            Icon(
+                painter = painterResource(prayerIconRes(prayerType)),
+                contentDescription = null,
+                tint = when {
+                    isNext -> green
+                    suppressed -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                    else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f)
+                },
+                modifier = Modifier.size(if (compact) 18.dp else 19.dp)
+            )
+            Spacer(modifier = Modifier.width(16.dp))
+        }
 
         Row(
             modifier = Modifier.weight(1f),
@@ -574,20 +794,70 @@ private fun IosPrayerRow(
             Text(
                 text = displayTitle,
                 style = MaterialTheme.typography.titleMedium.copy(
-                    fontSize = if (compact) 15.5.sp else 16.5.sp,
-                    fontWeight = if (isNext) FontWeight.SemiBold else FontWeight.Medium,
-                    letterSpacing = (-0.1).sp
+                    fontSize = when {
+                        isJustCalled && compact -> 17.5.sp
+                        isJustCalled -> 18.5.sp
+                        compact -> 15.5.sp
+                        else -> 16.5.sp
+                    },
+                    fontWeight = when {
+                        isJustCalled -> FontWeight.Bold
+                        isNext -> FontWeight.SemiBold
+                        else -> FontWeight.Medium
+                    },
+                    letterSpacing = (-0.15).sp
                 ),
-                color = if (suppressed) {
-                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.56f)
-                } else {
-                    MaterialTheme.colorScheme.onSurface
+                color = when {
+                    isJustCalled -> MaterialTheme.colorScheme.onSurface
+                    suppressed -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.56f)
+                    else -> MaterialTheme.colorScheme.onSurface
                 },
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
 
-            if (isSkippedToday) {
+            if (isJustCalled) {
+                Spacer(modifier = Modifier.width(8.dp))
+                Surface(
+                    shape = CircleShape,
+                    color = activeGoldBadgeBg,
+                    modifier = Modifier.testTag("prayer_row_just_called_badge_${prayerType.key}")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .drawBehind {
+                                    if (animLevel.allowsRichMotion) {
+                                        val ringR = size.minDimension * (0.5f + 0.9f * dotPulsePhase)
+                                        drawCircle(
+                                            color = activeGoldBadgeFg.copy(alpha = (1f - dotPulsePhase) * 0.55f),
+                                            radius = ringR
+                                        )
+                                    }
+                                    drawCircle(
+                                        color = activeGoldBadgeFg,
+                                        radius = size.minDimension * 0.42f
+                                    )
+                                }
+                        )
+                        Text(
+                            text = stringResource(R.string.prayer_just_called_badge),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.1.sp
+                            ),
+                            color = activeGoldBadgeFg,
+                            maxLines = 1
+                        )
+                    }
+                }
+            } else if (isSkippedToday) {
                 Spacer(modifier = Modifier.width(8.dp))
                 Surface(
                     shape = CircleShape,
@@ -634,10 +904,20 @@ private fun IosPrayerRow(
         Text(
             text = timeDisplay,
             style = TabularTimeStyle.copy(
-                fontSize = if (compact) 18.5.sp else 20.sp,
-                fontWeight = if (isNext) FontWeight.Bold else FontWeight.SemiBold
+                fontSize = when {
+                    isJustCalled && compact -> 21.5.sp
+                    isJustCalled -> 23.sp
+                    compact -> 18.5.sp
+                    else -> 20.sp
+                },
+                fontWeight = when {
+                    isJustCalled -> FontWeight.ExtraBold
+                    isNext -> FontWeight.Bold
+                    else -> FontWeight.SemiBold
+                }
             ),
             color = when {
+                isJustCalled -> activeGold
                 isNext -> green
                 suppressed -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.50f)
                 else -> MaterialTheme.colorScheme.onSurface
@@ -651,7 +931,7 @@ private fun IosPrayerRow(
             painter = painterResource(statusIconRes),
             contentDescription = null,
             tint = statusTint,
-            modifier = Modifier.size(16.dp)
+            modifier = Modifier.size(if (isJustCalled) 17.dp else 16.dp)
         )
     }
 }

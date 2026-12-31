@@ -1,11 +1,14 @@
 package com.example.ui.components
 
-import androidx.activity.compose.BackHandler
+import android.graphics.drawable.ColorDrawable
+import android.view.KeyEvent as AndroidKeyEvent
+import android.view.WindowManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
@@ -16,9 +19,7 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -47,6 +48,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -55,6 +57,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -66,16 +70,25 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import com.example.R
 import com.example.audio.ActiveEzanPlayback
+import com.example.audio.EzanAudioFocusPlayer
 import com.example.ui.theme.LocalAnimationLevel
 import com.example.ui.theme.LocalElderlyReadingMode
 import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.TabularTimeStyle
+import com.example.ui.util.AppBrightnessController
+import com.example.ui.util.LocalAppBrightnessOverride
 
 /**
- * Seamless in-app full-focus "Sustur" overlay displayed inside [com.example.MainActivity]
+ * Seamless in-app full-focus "Sustur" overlay displayed inside a full-screen [Dialog] window
  * whenever a prayer/chime/test alert plays while the user is actively inside the app.
+ *
+ * Using a dedicated full-screen Dialog window guarantees the silence UI renders ABOVE every
+ * open ModalBottomSheet, AlertDialog, Splash overlay, and Onboarding step.
  */
 @Composable
 fun ActivePlaybackSilenceOverlay(
@@ -83,42 +96,72 @@ fun ActivePlaybackSilenceOverlay(
     onSilence: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val playback = activePlayback ?: return
     val animLevel = LocalAnimationLevel.current
+    val appBrightness = LocalAppBrightnessOverride.current
 
-    // Keep last non-null snapshot during brief exit transition so text never flickers blank
-    val lastKnown = remember { arrayOf<ActiveEzanPlayback?>(null) }
-    if (activePlayback != null) {
-        lastKnown[0] = activePlayback
-    }
-    val visiblePlayback = activePlayback ?: lastKnown[0]
-
-    if (activePlayback != null) {
-        BackHandler(onBack = onSilence)
-    }
-
-    AnimatedVisibility(
-        visible = activePlayback != null,
-        enter = if (animLevel.allowsRichMotion) {
-            fadeIn(tween(220, easing = FastOutSlowInEasing)) +
-                scaleIn(initialScale = 0.96f, animationSpec = tween(260, easing = VakitMotionEase))
-        } else if (animLevel.allowsMotion) {
-            fadeIn(tween(120))
-        } else {
-            EnterTransition.None
-        },
-        exit = if (animLevel.allowsRichMotion) {
-            fadeOut(tween(170, easing = FastOutSlowInEasing)) +
-                scaleOut(targetScale = 0.98f, animationSpec = tween(170))
-        } else if (animLevel.allowsMotion) {
-            fadeOut(tween(90))
-        } else {
-            ExitTransition.None
-        },
-        modifier = modifier.fillMaxSize()
+    Dialog(
+        onDismissRequest = onSilence,
+        properties = DialogProperties(
+            dismissOnBackPress = true,
+            dismissOnClickOutside = false,
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
-        if (visiblePlayback != null) {
+        val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+        DisposableEffect(dialogWindow, appBrightness) {
+            dialogWindow?.let { win ->
+                win.setLayout(
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.MATCH_PARENT
+                )
+                win.setDimAmount(0f)
+                win.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
+                win.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                AppBrightnessController.applyRawToWindow(
+                    window = win,
+                    targetBrightness = appBrightness,
+                    force = true
+                )
+            }
+            onDispose {
+                dialogWindow?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
+
+        val visibleState = remember(animLevel) {
+            MutableTransitionState(!animLevel.allowsMotion).apply { targetState = true }
+        }
+
+        AnimatedVisibility(
+            visibleState = visibleState,
+            enter = if (animLevel.allowsRichMotion) {
+                fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                    scaleIn(initialScale = 0.96f, animationSpec = tween(260, easing = VakitMotionEase))
+            } else if (animLevel.allowsMotion) {
+                fadeIn(tween(120))
+            } else {
+                EnterTransition.None
+            },
+            exit = ExitTransition.None,
+            modifier = modifier
+                .fillMaxSize()
+                .onPreviewKeyEvent { keyEvent ->
+                    val native = keyEvent.nativeKeyEvent
+                    if (native.action == AndroidKeyEvent.ACTION_DOWN &&
+                        (native.keyCode == AndroidKeyEvent.KEYCODE_VOLUME_DOWN ||
+                            native.keyCode == AndroidKeyEvent.KEYCODE_VOLUME_UP) &&
+                        EzanAudioFocusPlayer.handleForegroundVolumeKeyPress()
+                    ) {
+                        true
+                    } else {
+                        false
+                    }
+                }
+        ) {
             GiantSilenceScreenContent(
-                playback = visiblePlayback,
+                playback = playback,
                 isCompletedNaturally = false,
                 onSilence = onSilence
             )

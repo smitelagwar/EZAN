@@ -47,6 +47,7 @@ import com.example.model.PrayerType
 import com.example.model.ThemeMode
 import com.example.ui.VakitUiState
 import com.example.ui.components.PrayerAlertSheetTab
+import com.example.ui.components.VakitBrandColors
 import com.example.ui.components.VakitMotionEase
 import com.example.ui.components.vakitSuccessGreen
 import com.example.ui.screens.settings.SettingsActionRow
@@ -59,10 +60,10 @@ import com.example.ui.screens.settings.SettingsLiveNotificationPage
 import com.example.ui.screens.settings.SettingsLocationAppearancePage
 import com.example.ui.screens.settings.SettingsNavRow
 import com.example.ui.screens.settings.SettingsSectionHeader
+import com.example.ui.screens.settings.SettingsSilenceOptionsPage
 import com.example.ui.screens.settings.SettingsSoundPage
 import com.example.ui.screens.settings.SettingsSpecialDaysPage
 import com.example.ui.screens.settings.SettingsSubPageTopBar
-import com.example.ui.screens.settings.SettingsSwitchRow
 import com.example.ui.theme.LocalAnimationLevel
 
 enum class SettingsCategory(
@@ -94,6 +95,11 @@ enum class SettingsCategory(
         key = "live_notification",
         labelRes = R.string.settings_cat_live_notif,
         iconRes = R.drawable.ic_vakit_sparkle
+    ),
+    SILENCE_OPTIONS(
+        key = "silence_options",
+        labelRes = R.string.settings_cat_silence_options,
+        iconRes = R.drawable.ic_vakit_bell_off
     )
 }
 
@@ -108,6 +114,7 @@ fun SettingsScreen(
     onCancelAnnualCache: () -> Unit = {},
     onClearPrayerCache: () -> Unit = {},
     onToggleBackgroundAutoRefresh: (Boolean) -> Unit,
+    onToggleShowHomeDaySwitcher: (Boolean) -> Unit = {},
     onPinHomeWidget: () -> Unit,
     onToggleElderlyReadingMode: (Boolean) -> Unit,
     onToggleAppBrightness: (Boolean) -> Unit = {},
@@ -166,6 +173,9 @@ fun SettingsScreen(
     onOpenLiveUpdateSettings: () -> Unit = {},
     onPinMuteShortcut: () -> Unit = {},
     onToggleMuteToday: () -> Unit,
+    onToggleMuteTwoHours: (Boolean) -> Unit = {},
+    onToggleSkipNextPrayer: (Boolean) -> Unit = {},
+    onUnmuteAllTemporary: () -> Unit = {},
     onSelectFastingViewMode: (FastingViewMode) -> Unit,
     onToggleSahurAlarm: (Boolean) -> Unit,
     onSelectSahurAlarmMinutes: (Int) -> Unit,
@@ -207,8 +217,6 @@ fun SettingsScreen(
             SettingsHubContent(
                 state = state,
                 onOpenSubPage = { activeSubPage = it },
-                onToggleMuteToday = onToggleMuteToday,
-                onToggleLiveCountdownNotification = onToggleLiveCountdownNotification,
                 onPreviewSilenceScreen = onPreviewSilenceScreen,
                 onSendTestNotification = onSendTestNotification
             )
@@ -258,14 +266,6 @@ fun SettingsScreen(
                         onToggleBuiltInPreview = onToggleBuiltInPreview,
                         onToggleFridayReminder = onToggleFridayReminder,
                         onSelectFridayReminderMinutes = onSelectFridayReminderMinutes,
-                        onToggleFridayMuteOgleOnTime = onToggleFridayMuteOgleOnTime,
-                        onToggleFridayAutoSilent = onToggleFridayAutoSilent,
-                        onSelectFridayAutoSilentDuration = onSelectFridayAutoSilentDuration,
-                        onToggleAutoSilent = onToggleAutoSilent,
-                        onSelectAutoSilentDuration = onSelectAutoSilentDuration,
-                        onRequestDndPolicyAccess = onRequestDndPolicyAccess,
-                        onTestAutoSilentNow = onTestAutoSilentNow,
-                        onRestoreRingerNow = onRestoreRingerNow,
                         modifier = Modifier.weight(1f)
                     )
 
@@ -279,6 +279,7 @@ fun SettingsScreen(
                         onCancelAnnualCache = onCancelAnnualCache,
                         onClearPrayerCache = onClearPrayerCache,
                         onToggleBackgroundAutoRefresh = onToggleBackgroundAutoRefresh,
+                        onToggleShowHomeDaySwitcher = onToggleShowHomeDaySwitcher,
                         onToggleElderlyReadingMode = onToggleElderlyReadingMode,
                         onToggleAppBrightness = onToggleAppBrightness,
                         onChangeAppBrightnessPercent = onChangeAppBrightnessPercent,
@@ -299,13 +300,9 @@ fun SettingsScreen(
                         onOpenAppBatteryDetails = onOpenAppBatteryDetails,
                         onToggleUseAlarmClock = onToggleUseAlarmClock,
                         onToggleAlarmAudioStream = onToggleAlarmAudioStream,
-                        onToggleFullScreenSilence = onToggleFullScreenSilence,
-                        onTogglePauseEzanDuringCall = onTogglePauseEzanDuringCall,
-                        onToggleSilenceEzanOnFlip = onToggleSilenceEzanOnFlip,
-                        onToggleSilenceEzanOnVolumeKey = onToggleSilenceEzanOnVolumeKey,
                         onReopenOnboardingWizard = onReopenOnboardingWizard,
                         onResetApp = onResetApp,
-                        onToggleMuteToday = onToggleMuteToday,
+                        onOpenSilenceOptions = { activeSubPage = SettingsCategory.SILENCE_OPTIONS },
                         onSync30Days = onSync30Days,
                         onOpenSoundSettings = { activeSubPage = SettingsCategory.EZAN_SOUND },
                         onSendTestNotification = onSendTestNotification,
@@ -325,6 +322,28 @@ fun SettingsScreen(
                         onPinMuteShortcut = onPinMuteShortcut,
                         modifier = Modifier.weight(1f)
                     )
+
+                    SettingsCategory.SILENCE_OPTIONS -> SettingsSilenceOptionsPage(
+                        state = state,
+                        onToggleMuteToday = onToggleMuteToday,
+                        onToggleMuteTwoHours = onToggleMuteTwoHours,
+                        onToggleSkipNextPrayer = onToggleSkipNextPrayer,
+                        onUnmuteAllTemporary = onUnmuteAllTemporary,
+                        onToggleFullScreenSilence = onToggleFullScreenSilence,
+                        onRequestFullScreenIntentPermission = onRequestFullScreenIntentPermission,
+                        onToggleSilenceEzanOnFlip = onToggleSilenceEzanOnFlip,
+                        onToggleSilenceEzanOnVolumeKey = onToggleSilenceEzanOnVolumeKey,
+                        onTogglePauseEzanDuringCall = onTogglePauseEzanDuringCall,
+                        onToggleAutoSilent = onToggleAutoSilent,
+                        onSelectAutoSilentDuration = onSelectAutoSilentDuration,
+                        onToggleFridayAutoSilent = onToggleFridayAutoSilent,
+                        onSelectFridayAutoSilentDuration = onSelectFridayAutoSilentDuration,
+                        onToggleFridayMuteOgleOnTime = onToggleFridayMuteOgleOnTime,
+                        onRequestDndPolicyAccess = onRequestDndPolicyAccess,
+                        onTestAutoSilentNow = onTestAutoSilentNow,
+                        onRestoreRingerNow = onRestoreRingerNow,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
         }
@@ -335,19 +354,11 @@ fun SettingsScreen(
 private fun SettingsHubContent(
     state: VakitUiState,
     onOpenSubPage: (SettingsCategory) -> Unit,
-    onToggleMuteToday: () -> Unit,
-    onToggleLiveCountdownNotification: (Boolean) -> Unit,
     onPreviewSilenceScreen: () -> Unit,
     onSendTestNotification: () -> Unit
 ) {
     val green = vakitSuccessGreen()
     val prefs = state.preferences
-
-    val livePreviewText = LiveCountdownNotificationHelper.formatLiveTitle(
-        countdown = state.countdown,
-        fastingCountdown = state.fastingCountdown,
-        isFastingModeActive = state.isFastingViewActive
-    )
 
     val maxSteps = state.volumeMaxSteps.coerceAtLeast(1)
     val currentStep = EzanAudioFocusPlayer.percentToHardwareStep(prefs.ezanVolumePercent, maxSteps)
@@ -358,16 +369,26 @@ private fun SettingsHubContent(
     val themeSummary = prefs.themeMode.label
     val specialSummary = remember(
         prefs.sahurAlarmEnabled,
-        prefs.fridayReminderEnabled,
-        prefs.fridayAutoSilentEnabled,
-        prefs.autoSilentEnabled
+        prefs.fridayReminderEnabled
     ) {
         buildList {
             if (prefs.sahurAlarmEnabled) add("Sahur")
-            if (prefs.fridayReminderEnabled || prefs.fridayAutoSilentEnabled) add("Cuma")
-            if (prefs.autoSilentEnabled) add("Sessiz")
+            if (prefs.fridayReminderEnabled) add("Cuma")
         }.takeIf { it.isNotEmpty() }?.joinToString(" · ") ?: "Standart"
     }
+    val silenceSummary = remember(
+        state.activeMuteBadgeLabel,
+        prefs.autoSilentEnabled,
+        prefs.fridayAutoSilentEnabled
+    ) {
+        state.activeMuteBadgeLabel ?: when {
+            prefs.autoSilentEnabled && prefs.fridayAutoSilentEnabled -> "Otomatik"
+            prefs.autoSilentEnabled -> "Namazda sessiz"
+            prefs.fridayAutoSilentEnabled -> "Cuma sessiz"
+            else -> "Standart"
+        }
+    }
+    val silenceTrailingColor = if (state.hasAnyTemporaryMute) VakitBrandColors.CoralEnd else null
 
     val healthReport = remember(
         state.hasNotificationPermission,
@@ -421,47 +442,7 @@ private fun SettingsHubContent(
             )
         }
 
-        // Group 1: Quick Daily Toggles
-        item(key = "hub_quick_controls") {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                SettingsSectionHeader("Hızlı Kontrol")
-                SettingsGroupCard {
-                    SettingsSwitchRow(
-                        iconRes = if (state.isMutedToday) R.drawable.ic_vakit_bell_off else R.drawable.ic_vakit_silent,
-                        title = "Bugünlük Sustur",
-                        subtitle = if (state.isMutedToday) "Yarın otomatik açılır" else null,
-                        subtitleAccent = true,
-                        checked = state.isMutedToday,
-                        onCheckedChange = { onToggleMuteToday() },
-                        switchTag = "mute_today_switch"
-                    )
-                    SettingsDivider(insetToText = true)
-                    SettingsSwitchRow(
-                        iconRes = R.drawable.ic_vakit_clock,
-                        title = "Canlı Geri Sayım",
-                        subtitle = if (prefs.liveCountdownNotificationEnabled) livePreviewText else null,
-                        subtitleAccent = true,
-                        checked = prefs.liveCountdownNotificationEnabled,
-                        onCheckedChange = onToggleLiveCountdownNotification,
-                        switchTag = "live_countdown_switch"
-                    )
-                    SettingsDivider(insetToText = true)
-                    SettingsNavRow(
-                        iconRes = SettingsCategory.LIVE_NOTIFICATION.iconRes,
-                        title = stringResource(SettingsCategory.LIVE_NOTIFICATION.labelRes),
-                        trailingValue = if (prefs.liveCountdownNotificationEnabled) {
-                            prefs.liveNotificationStyle.label
-                        } else {
-                            "Kapalı"
-                        },
-                        onClick = { onOpenSubPage(SettingsCategory.LIVE_NOTIFICATION) },
-                        testTag = "settings_tab_${SettingsCategory.LIVE_NOTIFICATION.key}"
-                    )
-                }
-            }
-        }
-
-        // Group 2: Calm 4-Row Categorized Settings Drill-Down
+        // Unified Categorized Settings Drill-Down (all categories together cleanly)
         item(key = "hub_categories") {
             Column(modifier = Modifier.fillMaxWidth()) {
                 SettingsSectionHeader("Ayarlar")
@@ -490,6 +471,27 @@ private fun SettingsHubContent(
                         trailingValue = "$activeSoundTitle · $currentStep/$maxSteps",
                         onClick = { onOpenSubPage(SettingsCategory.EZAN_SOUND) },
                         testTag = "settings_tab_${SettingsCategory.EZAN_SOUND.key}"
+                    )
+                    SettingsDivider(insetToText = true)
+                    SettingsNavRow(
+                        iconRes = SettingsCategory.SILENCE_OPTIONS.iconRes,
+                        title = stringResource(SettingsCategory.SILENCE_OPTIONS.labelRes),
+                        trailingValue = silenceSummary,
+                        trailingValueColor = silenceTrailingColor,
+                        onClick = { onOpenSubPage(SettingsCategory.SILENCE_OPTIONS) },
+                        testTag = "settings_tab_${SettingsCategory.SILENCE_OPTIONS.key}"
+                    )
+                    SettingsDivider(insetToText = true)
+                    SettingsNavRow(
+                        iconRes = SettingsCategory.LIVE_NOTIFICATION.iconRes,
+                        title = stringResource(SettingsCategory.LIVE_NOTIFICATION.labelRes),
+                        trailingValue = if (prefs.liveCountdownNotificationEnabled) {
+                            prefs.liveNotificationStyle.label
+                        } else {
+                            "Kapalı"
+                        },
+                        onClick = { onOpenSubPage(SettingsCategory.LIVE_NOTIFICATION) },
+                        testTag = "settings_tab_${SettingsCategory.LIVE_NOTIFICATION.key}"
                     )
                     SettingsDivider(insetToText = true)
                     SettingsNavRow(

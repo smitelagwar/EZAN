@@ -475,6 +475,7 @@ data class UserPreferences(
     val sahurAlarmSoundId: String = "zil_uyari",
     val animationLevel: AnimationLevel = AnimationLevel.FULL,
     val fullScreenSilenceEnabled: Boolean = true,
+    val showHomeDaySwitcher: Boolean = false,
     val alertConfigs: Map<PrayerType, PrayerAlertConfig> = PrayerType.entries.associateWith {
         PrayerAlertConfig(prayerType = it)
     }
@@ -613,7 +614,9 @@ data class NextPrayerCountdown(
     val remainingMinutes: Int,
     val remainingSeconds: Int,
     val periodProgress: Float,
-    val targetEpochMillis: Long = 0L
+    val targetEpochMillis: Long = 0L,
+    val recentlyCalledPrayer: PrayerType? = null,
+    val recentlyCalledElapsedSeconds: Int = 0
 ) {
     val formattedCountdown: String
         get() = String.format(

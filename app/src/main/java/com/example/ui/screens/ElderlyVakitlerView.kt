@@ -1,6 +1,15 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -33,6 +42,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -55,6 +65,7 @@ import com.example.ui.components.VakitBrandColors
 import com.example.ui.components.prayerIconRes
 import com.example.ui.components.vakitSuccessGreen
 import com.example.ui.theme.LocalAnimationLevel
+import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.TabularTimeStyle
 import kotlinx.coroutines.flow.StateFlow
 
@@ -82,7 +93,8 @@ internal fun ElderlyVakitlerView(
     val green = vakitSuccessGreen()
     val haptic = LocalHapticFeedback.current
     val preReminderEnabled = state.preferences.preReminderEnabled
-    val isTodaySelected = state.selectedHomeDayOffset == 0
+    val showDaySwitcher = state.preferences.showHomeDaySwitcher
+    val isTodaySelected = !showDaySwitcher || state.selectedHomeDayOffset == 0
 
     LazyColumn(
         modifier = modifier
@@ -101,142 +113,88 @@ internal fun ElderlyVakitlerView(
             )
         }
 
-        // 2. Two Giant High-Contrast Daily Quick Actions (Mute Today & Change City)
+        // 2. High-Contrast Quick Action: Change City (Silencing lives exclusively in Susturma Seçenekleri)
         item(key = "elderly_quick_actions") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.6.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 60.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .clickable(role = Role.Button, onClick = onOpenCityPicker)
+                    .testTag("elderly_change_city_btn")
             ) {
-                val muted = state.isGloballyMuted
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = if (muted) green else MaterialTheme.colorScheme.surfaceContainer,
-                    border = BorderStroke(
-                        width = 1.6.dp,
-                        color = if (muted) green else MaterialTheme.colorScheme.outline
-                    ),
+                Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 60.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .combinedClickable(
-                            role = Role.Button,
-                            onClick = onToggleMuteToday,
-                            onLongClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onOpenMuteMenu()
-                            }
-                        )
-                        .testTag("elderly_mute_today_btn")
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 14.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            painter = painterResource(
-                                if (muted) R.drawable.ic_vakit_bell else R.drawable.ic_vakit_bell_off
-                            ),
-                            contentDescription = null,
-                            tint = if (muted) Color.White else MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = if (muted) "Sesleri Aç" else "Bugün Sustur",
-                            style = MaterialTheme.typography.titleSmall.copy(
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = if (muted) Color.White else MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    border = BorderStroke(1.6.dp, MaterialTheme.colorScheme.outline),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 60.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .clickable(role = Role.Button, onClick = onOpenCityPicker)
-                        .testTag("elderly_change_city_btn")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 14.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_vakit_pin),
-                            contentDescription = null,
-                            tint = green,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Şehir Değiştir",
-                            style = MaterialTheme.typography.titleSmall.copy(
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    Icon(
+                        painter = painterResource(R.drawable.ic_vakit_pin),
+                        contentDescription = null,
+                        tint = green,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Şehir Değiştir",
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }
 
-        // 3. Giant High-Contrast Dün / Bugün / Yarın Switcher
-        item(key = "elderly_day_switcher") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                val options = listOf(
-                    Triple(-1, "Dün", "day_switch_yesterday"),
-                    Triple(0, "Bugün", "day_switch_today"),
-                    Triple(1, "Yarın", "day_switch_tomorrow")
-                )
-                options.forEach { (offsetVal, label, tag) ->
-                    val selected = state.selectedHomeDayOffset == offsetVal
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = if (selected) green else MaterialTheme.colorScheme.surfaceContainer,
-                        border = BorderStroke(
-                            width = 1.6.dp,
-                            color = if (selected) green else MaterialTheme.colorScheme.outlineVariant
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 54.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .clickable(role = Role.Button) { onSelectHomeDayOffset(offsetVal) }
-                            .testTag(tag)
-                    ) {
-                        Box(
-                            modifier = Modifier.fillMaxWidth(),
-                            contentAlignment = Alignment.Center
+        // 3. Optional Giant High-Contrast Dün / Bugün / Yarın Switcher
+        if (showDaySwitcher) {
+            item(key = "elderly_day_switcher") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val options = listOf(
+                        Triple(-1, "Dün", "day_switch_yesterday"),
+                        Triple(0, "Bugün", "day_switch_today"),
+                        Triple(1, "Yarın", "day_switch_tomorrow")
+                    )
+                    options.forEach { (offsetVal, label, tag) ->
+                        val selected = state.selectedHomeDayOffset == offsetVal
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = if (selected) green else MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(
+                                width = 1.6.dp,
+                                color = if (selected) green else MaterialTheme.colorScheme.outlineVariant
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 54.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable(role = Role.Button) { onSelectHomeDayOffset(offsetVal) }
+                                .testTag(tag)
                         ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.titleMedium.copy(
-                                    fontSize = 17.sp,
-                                    fontWeight = FontWeight.Bold
-                                ),
-                                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface
-                            )
+                            Box(
+                                modifier = Modifier.fillMaxWidth(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontSize = 17.sp,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
                         }
                     }
                 }
@@ -278,6 +236,7 @@ internal fun ElderlyVakitlerView(
                 isFastingViewActive = state.isFastingViewActive,
                 isFridayBadge = isFridayToday && type == PrayerType.OGLE,
                 isNext = isTodaySelected && state.countdown.nextPrayer == type,
+                isJustCalled = isTodaySelected && state.countdown.recentlyCalledPrayer == type,
                 green = green,
                 onClick = { onConfigurePrayer(type) },
                 onQuickToggleAlert = { onCycleAlertMode(type) }
@@ -494,27 +453,75 @@ private fun ElderlyPrayerRowCard(
     isFastingViewActive: Boolean,
     isFridayBadge: Boolean,
     isNext: Boolean,
+    isJustCalled: Boolean,
     green: Color,
     onClick: () -> Unit,
     onQuickToggleAlert: () -> Unit
 ) {
     val animLevel = LocalAnimationLevel.current
+    val isDark = LocalIsDarkTheme.current
     val haptic = LocalHapticFeedback.current
     val suppressed = isMutedToday || isSkippedToday
 
-    val containerColor by animateColorAsState(
-        targetValue = if (isNext) {
-            green.copy(alpha = 0.16f)
+    val activeGold = if (isDark) Color(0xFFF6C453) else Color(0xFFB86E00)
+    val activeGoldBadgeBg = if (isDark) Color(0xFFF6C453) else Color(0xFFC27803)
+    val activeGoldBadgeFg = if (isDark) Color(0xFF1A1305) else Color.White
+    val activeGoldWashBase = if (isDark) Color(0xFFF6C453) else Color(0xFFF5A623)
+
+    val breathPhase: Float
+    val dotPulsePhase: Float
+    if (isJustCalled && animLevel.allowsRichMotion) {
+        val infinite = rememberInfiniteTransition(label = "elderly_just_called_${prayerType.key}")
+        val breath by infinite.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2200, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "elderly_breath"
+        )
+        val pulse by infinite.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1500, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "elderly_dot_pulse"
+        )
+        breathPhase = breath
+        dotPulsePhase = pulse
+    } else {
+        breathPhase = 0.5f
+        dotPulsePhase = 0f
+    }
+
+    val minCardHeight by animateDpAsState(
+        targetValue = if (isJustCalled) 102.dp else 82.dp,
+        animationSpec = if (animLevel.allowsRichMotion) {
+            spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow)
+        } else if (animLevel.allowsMotion) {
+            tween(180)
         } else {
-            MaterialTheme.colorScheme.surfaceContainer
+            snap()
+        },
+        label = "elderly_card_height"
+    )
+
+    val containerColor by animateColorAsState(
+        targetValue = when {
+            isJustCalled -> activeGoldWashBase.copy(alpha = (if (isDark) 0.17f else 0.16f) + 0.06f * breathPhase)
+            isNext -> green.copy(alpha = 0.16f)
+            else -> MaterialTheme.colorScheme.surfaceContainer
         },
         animationSpec = tween(animLevel.duration(220, 90)),
         label = "elderly_row_bg"
     )
-    val borderStroke = if (isNext) {
-        BorderStroke(2.2.dp, green)
-    } else {
-        BorderStroke(1.2.dp, MaterialTheme.colorScheme.outlineVariant)
+    val borderStroke = when {
+        isJustCalled -> BorderStroke(2.6.dp, activeGold.copy(alpha = 0.78f + 0.22f * breathPhase))
+        isNext -> BorderStroke(2.2.dp, green)
+        else -> BorderStroke(1.2.dp, MaterialTheme.colorScheme.outlineVariant)
     }
 
     val preActiveOnly = config.alertMode == AlertMode.SILENT &&
@@ -539,6 +546,7 @@ private fun ElderlyPrayerRowCard(
     val alertBg = when {
         isSkippedToday -> VakitBrandColors.CoralStart.copy(alpha = 0.16f)
         isMutedToday -> MaterialTheme.colorScheme.surfaceContainerHigh
+        isJustCalled && config.alertMode == AlertMode.SOUND -> activeGoldWashBase.copy(alpha = 0.22f)
         config.alertMode == AlertMode.SOUND -> green.copy(alpha = 0.18f)
         config.alertMode == AlertMode.VIBRATE || preActiveOnly -> MaterialTheme.colorScheme.secondaryContainer
         else -> MaterialTheme.colorScheme.surfaceContainerHigh
@@ -546,6 +554,7 @@ private fun ElderlyPrayerRowCard(
     val alertFg = when {
         isSkippedToday -> VakitBrandColors.CoralEnd
         isMutedToday -> MaterialTheme.colorScheme.onSurfaceVariant
+        isJustCalled && config.alertMode == AlertMode.SOUND -> activeGold
         config.alertMode == AlertMode.SOUND -> green
         config.alertMode == AlertMode.VIBRATE || preActiveOnly -> MaterialTheme.colorScheme.onSecondaryContainer
         else -> MaterialTheme.colorScheme.onSurfaceVariant
@@ -564,7 +573,7 @@ private fun ElderlyPrayerRowCard(
         border = borderStroke,
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 82.dp)
+            .heightIn(min = minCardHeight)
             .clip(RoundedCornerShape(20.dp))
             .combinedClickable(
                 onClick = onClick,
@@ -578,23 +587,31 @@ private fun ElderlyPrayerRowCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(horizontal = 14.dp, vertical = if (isJustCalled) 16.dp else 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .size(44.dp)
+                    .size(if (isJustCalled) 50.dp else 44.dp)
                     .background(
-                        color = if (isNext) green.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceContainerHigh,
-                        shape = RoundedCornerShape(13.dp)
+                        color = when {
+                            isJustCalled -> activeGoldWashBase.copy(alpha = 0.26f)
+                            isNext -> green.copy(alpha = 0.22f)
+                            else -> MaterialTheme.colorScheme.surfaceContainerHigh
+                        },
+                        shape = RoundedCornerShape(14.dp)
                     ),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     painter = painterResource(prayerIconRes(prayerType)),
                     contentDescription = null,
-                    tint = if (isNext) green else MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(24.dp)
+                    tint = when {
+                        isJustCalled -> activeGold
+                        isNext -> green
+                        else -> MaterialTheme.colorScheme.onSurface
+                    },
+                    modifier = Modifier.size(if (isJustCalled) 27.dp else 24.dp)
                 )
             }
 
@@ -608,14 +625,53 @@ private fun ElderlyPrayerRowCard(
                     Text(
                         text = displayTitle,
                         style = MaterialTheme.typography.titleLarge.copy(
-                            fontSize = 21.sp,
+                            fontSize = if (isJustCalled) 23.sp else 21.sp,
                             fontWeight = FontWeight.Bold
                         ),
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    if (isNext) {
+                    if (isJustCalled) {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Surface(
+                            shape = CircleShape,
+                            color = activeGoldBadgeBg,
+                            modifier = Modifier.testTag("prayer_row_just_called_badge_${prayerType.key}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .drawBehind {
+                                            if (animLevel.allowsRichMotion) {
+                                                val ringR = size.minDimension * (0.5f + 0.9f * dotPulsePhase)
+                                                drawCircle(
+                                                    color = activeGoldBadgeFg.copy(alpha = (1f - dotPulsePhase) * 0.55f),
+                                                    radius = ringR
+                                                )
+                                            }
+                                            drawCircle(
+                                                color = activeGoldBadgeFg,
+                                                radius = size.minDimension * 0.42f
+                                            )
+                                        }
+                                )
+                                Text(
+                                    text = stringResource(R.string.prayer_just_called_badge),
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = activeGoldBadgeFg
+                                )
+                            }
+                        }
+                    } else if (isNext) {
                         Spacer(modifier = Modifier.width(8.dp))
                         Surface(
                             shape = CircleShape,
@@ -636,11 +692,15 @@ private fun ElderlyPrayerRowCard(
                 Text(
                     text = timeDisplay,
                     style = TabularTimeStyle.copy(
-                        fontSize = 30.sp,
-                        lineHeight = 34.sp,
+                        fontSize = if (isJustCalled) 34.sp else 30.sp,
+                        lineHeight = if (isJustCalled) 38.sp else 34.sp,
                         fontWeight = FontWeight.ExtraBold
                     ),
-                    color = if (isNext) green else MaterialTheme.colorScheme.onSurface,
+                    color = when {
+                        isJustCalled -> activeGold
+                        isNext -> green
+                        else -> MaterialTheme.colorScheme.onSurface
+                    },
                     maxLines = 1
                 )
             }

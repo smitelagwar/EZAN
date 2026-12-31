@@ -319,21 +319,20 @@ class FadeInHealthAndElderlyModeTest {
         }
         composeTestRule.waitForIdle()
 
-        // Simplified elderly layout is active with giant hero + 2 unmistakable action buttons
+        // Simplified elderly layout is active with giant hero + city button (no inline mute button)
         composeTestRule.onNodeWithTag("elderly_vakitler_view").assertIsDisplayed()
         composeTestRule.onNodeWithTag("elderly_hero_card").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("elderly_mute_today_btn").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("elderly_mute_today_btn").assertDoesNotExist()
         composeTestRule.onNodeWithTag("elderly_change_city_btn").assertIsDisplayed()
 
         // Quick city button opens city picker
         composeTestRule.onNodeWithTag("elderly_change_city_btn").performClick()
         assertTrue(cityPickerOpened)
 
-        // Toggling mute today shows honest muted banner & updates button label
-        composeTestRule.onNodeWithTag("elderly_mute_today_btn").performClick()
+        // When muted via Susturma Seçenekleri, honest muted banner is still shown
+        mutedTodayIso = "2026-12-30"
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("elderly_muted_banner").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Sesleri Aç").assertIsDisplayed()
 
         // Spacious prayer rows preserve all standard test tags and quick-cycle alerts cleanly
         composeTestRule.onNodeWithTag("elderly_vakitler_view")

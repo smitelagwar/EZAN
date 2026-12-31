@@ -141,6 +141,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        com.example.alarm.AlertPresentationPolicy.isAppInForeground = true
+    }
+
+    override fun onStop() {
+        com.example.alarm.AlertPresentationPolicy.isAppInForeground = false
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
         AppBrightnessController.applyCachedToWindow(this, window, force = true)
@@ -190,7 +200,6 @@ private fun VakitAppRoot(
     val snackbarHostState = remember { SnackbarHostState() }
 
     var showCityPicker by remember { mutableStateOf(false) }
-    var showMuteDurationSheet by remember { mutableStateOf(false) }
     var editingPrayerType by remember { mutableStateOf<PrayerType?>(null) }
     var editingPrayerTab by remember { mutableStateOf(PrayerAlertSheetTab.ON_TIME) }
     // Mode C — Cold Launch fast #26 splash (runs once on returning cold launch, never repeats on task-switch)
@@ -417,6 +426,10 @@ private fun VakitAppRoot(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(VakitBrandColors.BrandEmerald)
+            )
+            ActivePlaybackSilenceOverlay(
+                activePlayback = activePlayback,
+                onSilence = { viewModel.silenceActivePlayback() }
             )
             return@VakitTheme
         }
@@ -699,7 +712,6 @@ private fun VakitAppRoot(
                                         editingPrayerType = it
                                     },
                                     onToggleMuteToday = { viewModel.toggleMuteToday() },
-                                    onOpenMuteMenu = { showMuteDurationSheet = true },
                                     onSelectHomeDayOffset = { viewModel.setHomeDayOffset(it) },
                                     onToggleFastingQuickView = { viewModel.toggleFastingQuickView() },
                                     staggerRevealNonce = homeStaggerRevealNonce
@@ -739,6 +751,7 @@ private fun VakitAppRoot(
                                     onCancelAnnualCache = { viewModel.cancelAnnualDiyanetSync() },
                                     onClearPrayerCache = { viewModel.clearOfflinePrayerCache() },
                                     onToggleBackgroundAutoRefresh = { viewModel.setBackgroundAutoRefreshEnabled(it) },
+                                    onToggleShowHomeDaySwitcher = { viewModel.setShowHomeDaySwitcher(it) },
                                     onPinHomeWidget = { viewModel.requestPinHomeWidget() },
                                     onToggleElderlyReadingMode = { viewModel.setElderlyReadingMode(it) },
                                     onToggleAppBrightness = {
@@ -854,6 +867,9 @@ private fun VakitAppRoot(
                                     },
                                     onPinMuteShortcut = { viewModel.requestPinMuteShortcut() },
                                     onToggleMuteToday = { viewModel.toggleMuteToday() },
+                                    onToggleMuteTwoHours = { viewModel.setMuteTwoHoursEnabled(it) },
+                                    onToggleSkipNextPrayer = { viewModel.setSkipNextPrayerEnabled(it) },
+                                    onUnmuteAllTemporary = { viewModel.unmuteAllTemporary() },
                                     onSelectFastingViewMode = { viewModel.setFastingViewMode(it) },
                                     onToggleSahurAlarm = { enabled ->
                                         if (enabled && !state.hasNotificationPermission) {
@@ -923,30 +939,6 @@ private fun VakitAppRoot(
                 )
             }
 
-            if (showMuteDurationSheet) {
-                com.example.ui.components.MuteDurationSheet(
-                    nextPrayer = state.countdown.nextPrayer,
-                    nextPrayerTime = state.countdown.nextPrayerTime,
-                    activeMuteBadge = state.activeMuteBadgeLabel,
-                    hasAnyTemporaryMute = state.hasAnyTemporaryMute,
-                    isMutedToday = state.isMutedToday,
-                    isTimedMuteActive = state.preferences.isTimedMuteActive(),
-                    isNextPrayerSkipped = state.preferences.isPrayerSkippedToday(
-                        state.countdown.nextPrayer,
-                        state.todayIso
-                    ),
-                    onMuteNextPrayer = { viewModel.muteNextPrayerOnly() },
-                    onMuteTwoHours = { viewModel.muteForHours(2) },
-                    onMuteToday = {
-                        if (!state.isMutedToday) {
-                            viewModel.toggleMuteToday()
-                        }
-                    },
-                    onUnmuteAll = { viewModel.unmuteAllTemporary() },
-                    onDismiss = { showMuteDurationSheet = false }
-                )
-            }
-
             val prayerToEdit = editingPrayerType
             if (prayerToEdit != null) {
                 val cfg = state.preferences.alertConfigs[prayerToEdit] ?: PrayerAlertConfig(prayerToEdit)
@@ -964,15 +956,9 @@ private fun VakitAppRoot(
                         editingPrayerType = null
                     },
                     initialTab = editingPrayerTab,
-                    isFridayOgleSuppressed = state.preferences.shouldSuppressFridayOgleAlert,
-                    isSkippedToday = state.preferences.isPrayerSkippedToday(prayerToEdit, state.todayIso),
-                    onToggleSkipToday = { viewModel.toggleSkipPrayerToday(prayerToEdit) }
+                    isFridayOgleSuppressed = state.preferences.shouldSuppressFridayOgleAlert
                 )
             }
-            ActivePlaybackSilenceOverlay(
-                activePlayback = activePlayback,
-                onSilence = { viewModel.silenceActivePlayback() }
-            )
             // Mode C — Daily Fast Cold Launch (~520ms, never shown during or right after Mode B Finale)
             if (showReturningFastSplash &&
                 !isShowingOnboardingFinale &&
@@ -1008,6 +994,13 @@ private fun VakitAppRoot(
                     }
                 )
             }
+
+            // Full-screen Dialog window mounted at absolute root so ezan Sustur screen always
+            // rises above every open ModalBottomSheet, AlertDialog, Splash, and Onboarding step.
+            ActivePlaybackSilenceOverlay(
+                activePlayback = activePlayback,
+                onSilence = { viewModel.silenceActivePlayback() }
+            )
         }
     }
     }

@@ -439,10 +439,7 @@ class SoundAndFridayAlertsRobolectricTest {
         composeTestRule.onNodeWithTag("friday_reminder_5").performClick()
         composeTestRule.waitForIdle()
         assertEquals(5, prefs.fridayReminderMinutes)
-
-        composeTestRule.onNodeWithTag("settings_sound_page")
-            .performScrollToNode(hasTestTag("friday_mute_ogle_switch"))
-        composeTestRule.onNodeWithTag("friday_mute_ogle_switch").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("friday_mute_ogle_switch").assertDoesNotExist()
     }
 
     @Test

@@ -63,7 +63,32 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
                         now = now
                     )
 
-                    if (!isSuppressed && !suppressedForFriday) {
+                    val tomorrow = (now.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 1) }
+                    val todayTimes = container.prayerRepository.getDayImmediate(
+                        city = city,
+                        year = now.get(Calendar.YEAR),
+                        month1Based = now.get(Calendar.MONTH) + 1,
+                        dayOfMonth = now.get(Calendar.DAY_OF_MONTH),
+                        temkinOffsetMinutes = prefs.temkinOffsetMinutes
+                    )
+                    val tomorrowTimes = container.prayerRepository.getDayImmediate(
+                        city = city,
+                        year = tomorrow.get(Calendar.YEAR),
+                        month1Based = tomorrow.get(Calendar.MONTH) + 1,
+                        dayOfMonth = tomorrow.get(Calendar.DAY_OF_MONTH),
+                        temkinOffsetMinutes = prefs.temkinOffsetMinutes
+                    )
+                    val resolvedPrayerTime = prayerTimeExtra.ifBlank { todayTimes.timeFor(prayerType) }
+                    val firedKey = PrayerAlarmScheduler.buildFiredKey(
+                        prayerType = prayerType,
+                        isReminder = isReminder,
+                        isFridayReminder = isFridayReminder,
+                        isSahurAlarm = isSahurAlarm
+                    )
+
+                    if (!isSuppressed && !suppressedForFriday &&
+                        tryClaimDispatch(todayIso, firedKey, now.timeInMillis)
+                    ) {
                         val dispatchConfig = resolveDispatchConfig(
                             prefs = prefs,
                             prayerType = prayerType,
@@ -82,7 +107,7 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
                             context = context,
                             prayerType = prayerType,
                             cityName = cityNameExtra ?: city.displayName,
-                            prayerTime = prayerTimeExtra,
+                            prayerTime = resolvedPrayerTime,
                             config = dispatchConfig,
                             useAlarmStream = prefs.useAlarmAudioStream || isSahurAlarm,
                             isPreReminder = isReminder,
@@ -98,28 +123,14 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
                         )
                     }
 
-                    // Chain-schedule next day's alarms cleanly
-                    val tomorrow = (now.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 1) }
-                    val todayTimes = container.prayerRepository.getDayImmediate(
-                        city = city,
-                        year = now.get(Calendar.YEAR),
-                        month1Based = now.get(Calendar.MONTH) + 1,
-                        dayOfMonth = now.get(Calendar.DAY_OF_MONTH),
-                        temkinOffsetMinutes = prefs.temkinOffsetMinutes
-                    )
-                    val tomorrowTimes = container.prayerRepository.getDayImmediate(
-                        city = city,
-                        year = tomorrow.get(Calendar.YEAR),
-                        month1Based = tomorrow.get(Calendar.MONTH) + 1,
-                        dayOfMonth = tomorrow.get(Calendar.DAY_OF_MONTH),
-                        temkinOffsetMinutes = prefs.temkinOffsetMinutes
-                    )
+                    // Chain-schedule next day's alarms cleanly without skipping any other imminent prayer
                     PrayerAlarmScheduler.scheduleUpcomingAlarms(
                         context = context,
                         prefs = prefs,
                         today = todayTimes,
                         tomorrow = tomorrowTimes,
-                        forceReschedule = true
+                        forceReschedule = true,
+                        justFiredKey = firedKey
                     )
                     LiveCountdownNotificationHelper.syncNotification(
                         context = context,
@@ -140,6 +151,38 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
     }
 
     companion object {
+        private const val DISPATCH_DEDUP_WINDOW_MS = 10 * 60_000L
+        private val dispatchedLock = Any()
+        private val dispatchedTimestamps = HashMap<String, Long>()
+
+        /**
+         * Claims exclusive dispatch rights for a specific prayer alarm on [dateIso] so delayed
+         * AlarmManager retries or foreground catch-up ticks can never double-ring the same alert.
+         */
+        fun tryClaimDispatch(dateIso: String, firedKey: String, nowMillis: Long): Boolean {
+            val compoundKey = "$dateIso|$firedKey"
+            synchronized(dispatchedLock) {
+                val prev = dispatchedTimestamps[compoundKey]
+                if (prev != null && (nowMillis - prev) in 0L..DISPATCH_DEDUP_WINDOW_MS) {
+                    return false
+                }
+                // Prune stale entries from prior days
+                if (dispatchedTimestamps.size > 32) {
+                    dispatchedTimestamps.entries.removeIf { (_, ts) ->
+                        (nowMillis - ts) > DISPATCH_DEDUP_WINDOW_MS
+                    }
+                }
+                dispatchedTimestamps[compoundKey] = nowMillis
+                return true
+            }
+        }
+
+        internal fun clearDispatchHistoryForTest() {
+            synchronized(dispatchedLock) {
+                dispatchedTimestamps.clear()
+            }
+        }
+
         internal fun shouldSuppressForFriday(
             prefs: com.example.model.UserPreferences,
             prayerType: PrayerType,

@@ -29,6 +29,21 @@ object PrayerAlarmScheduler {
     private const val REQUEST_CODE_ALARM_CLOCK_SHOW = 3502
     private const val REQUEST_CODE_SAHUR_ALARM = 3503
 
+    private const val NORMAL_FUTURE_BUFFER_MS = 500L
+    private const val JUST_FIRED_SKIP_BUFFER_MS = 60_000L
+
+    fun buildFiredKey(
+        prayerType: PrayerType,
+        isReminder: Boolean,
+        isFridayReminder: Boolean,
+        isSahurAlarm: Boolean
+    ): String = when {
+        isSahurAlarm -> "sahur"
+        isFridayReminder -> "friday"
+        isReminder -> "pre:${prayerType.key}"
+        else -> "main:${prayerType.key}"
+    }
+
     @Volatile
     private var lastScheduleFingerprint: String? = null
 
@@ -59,7 +74,8 @@ object PrayerAlarmScheduler {
         today: DailyPrayerTimes,
         tomorrow: DailyPrayerTimes,
         forceReschedule: Boolean = false,
-        nowCalOverride: Calendar? = null
+        nowCalOverride: Calendar? = null,
+        justFiredKey: String? = null
     ): Boolean {
         val alarmManager = context.getSystemService(AlarmManager::class.java) ?: return false
         val canExact = canScheduleExactAlarms(context)
@@ -95,6 +111,11 @@ object PrayerAlarmScheduler {
 
             // 1. Main on-time prayer alarm (scheduled when on-time alert is SOUND or VIBRATE)
             if (config.alertMode != AlertMode.SILENT) {
+                val mainBufferMs = if (justFiredKey == buildFiredKey(type, false, false, false)) {
+                    JUST_FIRED_SKIP_BUFFER_MS
+                } else {
+                    NORMAL_FUTURE_BUFFER_MS
+                }
                 val avoidFridayForMain = type == PrayerType.OGLE && prefs.shouldSuppressFridayOgleAlert
                 val (mainTrigger, mainTimeStr) = if (avoidFridayForMain) {
                     resolveNextTriggerAvoidingFriday(
@@ -106,9 +127,10 @@ object PrayerAlarmScheduler {
                         nowMillis = nowMillis,
                         temkinOffsetMinutes = prefs.temkinOffsetMinutes,
                         deltaMillis = 0L,
-                        skipToday = suppressMainToday
+                        skipToday = suppressMainToday,
+                        futureBufferMs = mainBufferMs
                     )
-                } else if (!suppressMainToday && todayTrigger > nowMillis + 5_000L) {
+                } else if (!suppressMainToday && todayTrigger > nowMillis + mainBufferMs) {
                     todayTrigger to today.timeFor(type)
                 } else {
                     triggerMillisFor(tomorrowCal, tomorrow.timeFor(type)) to tomorrow.timeFor(type)
@@ -133,6 +155,11 @@ object PrayerAlarmScheduler {
 
             // 2. Pre-prayer reminder alarm (independent of on-time alert; works even if on-time is off)
             if (config.isPreReminderActive(prefs.preReminderEnabled)) {
+                val preBufferMs = if (justFiredKey == buildFiredKey(type, true, false, false)) {
+                    JUST_FIRED_SKIP_BUFFER_MS
+                } else {
+                    NORMAL_FUTURE_BUFFER_MS
+                }
                 val offsetMs = config.preReminderMinutes * 60_000L
                 val todayRemTrigger = todayTrigger - offsetMs
                 val suppressPreToday = prefs.isPrayerSuppressedAt(
@@ -152,10 +179,11 @@ object PrayerAlarmScheduler {
                         nowMillis = nowMillis,
                         temkinOffsetMinutes = prefs.temkinOffsetMinutes,
                         deltaMillis = -offsetMs,
-                        skipToday = suppressPreToday
+                        skipToday = suppressPreToday,
+                        futureBufferMs = preBufferMs
                     )
                 } else {
-                    if (!suppressPreToday && todayRemTrigger > nowMillis + 5_000L) {
+                    if (!suppressPreToday && todayRemTrigger > nowMillis + preBufferMs) {
                         todayRemTrigger to today.timeFor(type)
                     } else {
                         (triggerMillisFor(tomorrowCal, tomorrow.timeFor(type)) - offsetMs) to tomorrow.timeFor(type)
@@ -192,7 +220,8 @@ object PrayerAlarmScheduler {
             tomorrowCal = tomorrowCal,
             nowMillis = nowMillis,
             mutedToday = mutedToday,
-            canExact = canExact
+            canExact = canExact,
+            futureBufferMs = if (justFiredKey == "sahur") JUST_FIRED_SKIP_BUFFER_MS else NORMAL_FUTURE_BUFFER_MS
         )
 
         // Schedule dedicated Friday (Cuma) special pre-reminder alarm
@@ -206,7 +235,8 @@ object PrayerAlarmScheduler {
             nowCal = nowCal,
             nowMillis = nowMillis,
             mutedToday = mutedToday,
-            canExact = canExact
+            canExact = canExact,
+            futureBufferMs = if (justFiredKey == "friday") JUST_FIRED_SKIP_BUFFER_MS else NORMAL_FUTURE_BUFFER_MS
         )
 
         // Schedule or cancel automatic phone silencing for daily prayers + separate Friday Cuma silent option
@@ -290,7 +320,8 @@ object PrayerAlarmScheduler {
         tomorrowCal: Calendar,
         nowMillis: Long,
         mutedToday: Boolean,
-        canExact: Boolean
+        canExact: Boolean,
+        futureBufferMs: Long = NORMAL_FUTURE_BUFFER_MS
     ) {
         cancelAlarm(context, alarmManager, REQUEST_CODE_SAHUR_ALARM)
         if (!prefs.sahurAlarmEnabled || prefs.sahurAlarmMinutesBeforeImsak <= 0) return
@@ -303,7 +334,7 @@ object PrayerAlarmScheduler {
             triggerMillis = todaySahurTrigger,
             todayIso = today.dateIso
         )
-        val (triggerAt, imsakTime) = if (!suppressSahurToday && todaySahurTrigger > nowMillis + 5_000L) {
+        val (triggerAt, imsakTime) = if (!suppressSahurToday && todaySahurTrigger > nowMillis + futureBufferMs) {
             todaySahurTrigger to today.imsak
         } else {
             (triggerMillisFor(tomorrowCal, tomorrow.imsak) - offsetMs) to tomorrow.imsak
@@ -336,7 +367,8 @@ object PrayerAlarmScheduler {
         nowCal: Calendar,
         nowMillis: Long,
         mutedToday: Boolean,
-        canExact: Boolean
+        canExact: Boolean,
+        futureBufferMs: Long = NORMAL_FUTURE_BUFFER_MS
     ) {
         cancelAlarm(context, alarmManager, REQUEST_CODE_FRIDAY_REMINDER)
         if (!prefs.fridayReminderEnabled || prefs.fridayReminderMinutes <= 0) return
@@ -350,7 +382,8 @@ object PrayerAlarmScheduler {
             nowMillis = nowMillis,
             temkinOffsetMinutes = prefs.temkinOffsetMinutes,
             deltaMillisFromOgle = -offsetMs,
-            skipToday = mutedToday
+            skipToday = mutedToday,
+            futureBufferMs = futureBufferMs
         )
 
         scheduleSingle(
@@ -415,7 +448,7 @@ object PrayerAlarmScheduler {
                 ).first
             } else {
                 val todayTrigger = triggerMillisFor(nowCal, today.timeFor(type)) + soundDelayMs
-                if (todayTrigger > nowMillis + 5_000L) {
+                if (todayTrigger > nowMillis + NORMAL_FUTURE_BUFFER_MS) {
                     todayTrigger
                 } else {
                     triggerMillisFor(tomorrowCal, tomorrow.timeFor(type)) + soundDelayMs
@@ -471,7 +504,8 @@ object PrayerAlarmScheduler {
         nowMillis: Long,
         temkinOffsetMinutes: Int,
         deltaMillis: Long,
-        skipToday: Boolean
+        skipToday: Boolean,
+        futureBufferMs: Long = NORMAL_FUTURE_BUFFER_MS
     ): Pair<Long, String> {
         for (dayOffset in 0..7) {
             if (skipToday && dayOffset == 0) continue
@@ -491,7 +525,7 @@ object PrayerAlarmScheduler {
                 ).timeFor(type)
             }
             val triggerMillis = triggerMillisFor(targetCal, timeStr) + deltaMillis
-            if (triggerMillis > nowMillis + 5_000L) {
+            if (triggerMillis > nowMillis + futureBufferMs) {
                 return triggerMillis to timeStr
             }
         }
@@ -514,7 +548,8 @@ object PrayerAlarmScheduler {
         nowMillis: Long,
         temkinOffsetMinutes: Int,
         deltaMillisFromOgle: Long,
-        skipToday: Boolean = false
+        skipToday: Boolean = false,
+        futureBufferMs: Long = NORMAL_FUTURE_BUFFER_MS
     ): Pair<Long, String> {
         val currentDow = nowCal.get(Calendar.DAY_OF_WEEK)
         val daysUntilFriday = (Calendar.FRIDAY - currentDow + 7) % 7
@@ -539,7 +574,7 @@ object PrayerAlarmScheduler {
         }
 
         val firstCandidate = computeForOffset(daysUntilFriday)
-        return if (!(skipToday && daysUntilFriday == 0) && firstCandidate.first > nowMillis + 5_000L) {
+        return if (!(skipToday && daysUntilFriday == 0) && firstCandidate.first > nowMillis + futureBufferMs) {
             firstCandidate
         } else {
             computeForOffset(daysUntilFriday + 7)

@@ -106,13 +106,15 @@ class SettingsHubUiRobolectricTest {
         }
         composeTestRule.waitForIdle()
 
-        // 1. Calm Root Hub: header, quick controls, 4 sub-page nav rows, zero redundant Büyük Yazı chip
+        // 1. Calm Root Hub: header, unified 6-row categories card, zero Hızlı Kontrol switches
         composeTestRule.onNodeWithTag("settings_list").assertIsDisplayed()
         composeTestRule.onNodeWithTag("quick_elderly_mode_chip").assertDoesNotExist()
-        composeTestRule.onNodeWithTag("mute_today_switch").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("live_countdown_switch").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("mute_today_switch").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("live_countdown_switch").assertDoesNotExist()
         composeTestRule.onNodeWithTag("settings_tab_location_display").assertIsDisplayed()
         composeTestRule.onNodeWithTag("settings_tab_ezan").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("settings_tab_silence_options").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("settings_tab_live_notification").assertIsDisplayed()
         composeTestRule.onNodeWithTag("settings_tab_cuma_silent").assertIsDisplayed()
         composeTestRule.onNodeWithTag("settings_tab_battery_device").assertIsDisplayed()
 
@@ -126,7 +128,26 @@ class SettingsHubUiRobolectricTest {
         assertTrue(previewSilenceClicked)
         assertTrue(testNotifClicked)
 
-        // 2. Drill down into Ses & Uyarılar -> verify top bar + volume bar -> return to Hub
+        // 2. Drill down into Susturma Seçenekleri -> verify centralized iOS silence switches -> back
+        composeTestRule.onNodeWithTag("settings_list")
+            .performScrollToNode(androidx.compose.ui.test.hasTestTag("settings_tab_silence_options"))
+        composeTestRule.onNodeWithTag("settings_tab_silence_options").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("settings_subpage_title").assertIsDisplayed().assertTextEquals("Susturma Seçenekleri")
+        composeTestRule.onNodeWithTag("mute_today_switch").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("mute_two_hours_switch").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("skip_next_prayer_switch").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("settings_silence_options_page")
+            .performScrollToNode(androidx.compose.ui.test.hasTestTag("fullscreen_silence_switch"))
+        composeTestRule.onNodeWithTag("fullscreen_silence_switch").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("settings_silence_options_page")
+            .performScrollToNode(androidx.compose.ui.test.hasTestTag("auto_silent_switch"))
+        composeTestRule.onNodeWithTag("auto_silent_switch").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("settings_subpage_back").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("settings_list").assertIsDisplayed()
+
+        // 3. Drill down into Ses & Uyarılar -> verify top bar + volume bar -> return to Hub
         composeTestRule.onNodeWithTag("settings_list")
             .performScrollToNode(androidx.compose.ui.test.hasTestTag("settings_tab_ezan"))
         composeTestRule.onNodeWithTag("settings_tab_ezan").performClick()
@@ -139,21 +160,24 @@ class SettingsHubUiRobolectricTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("settings_list").assertIsDisplayed()
 
-        // 3. Drill down into Konum & Görünüm -> verify top bar -> back
+        // 4. Drill down into Konum & Görünüm -> verify top bar & Dün/Bugün/Yarın switch -> back
         composeTestRule.onNodeWithTag("settings_tab_location_display").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("settings_subpage_title").assertIsDisplayed().assertTextEquals("Konum & Görünüm")
+        composeTestRule.onNodeWithTag("settings_location_appearance_page")
+            .performScrollToNode(androidx.compose.ui.test.hasTestTag("show_home_day_switcher_switch"))
+        composeTestRule.onNodeWithTag("show_home_day_switcher_switch").assertIsDisplayed()
         composeTestRule.onNodeWithTag("settings_subpage_back").performClick()
         composeTestRule.waitForIdle()
 
-        // 4. Drill down into Ramazan, Cuma & Sessiz -> verify top bar -> back
+        // 5. Drill down into Ramazan & Cuma -> verify top bar -> back
         composeTestRule.onNodeWithTag("settings_tab_cuma_silent").performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("settings_subpage_title").assertIsDisplayed().assertTextEquals("Ramazan, Cuma & Sessiz")
+        composeTestRule.onNodeWithTag("settings_subpage_title").assertIsDisplayed().assertTextEquals("Ramazan & Cuma")
         composeTestRule.onNodeWithTag("settings_subpage_back").performClick()
         composeTestRule.waitForIdle()
 
-        // 5. Drill down into Pil, İzinler & Cihaz -> verify top bar & permissions -> back
+        // 6. Drill down into Pil, İzinler & Cihaz -> verify top bar & permissions -> back
         composeTestRule.onNodeWithTag("settings_tab_battery_device").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("settings_subpage_title").assertIsDisplayed().assertTextEquals("Pil, İzinler & Cihaz")

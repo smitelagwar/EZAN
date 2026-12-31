@@ -40,7 +40,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -53,20 +52,12 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.domain.DiyanetPrayerCalculator
 import com.example.model.DailyPrayerTimes
-import com.example.model.ReligiousHoliday
 import com.example.ui.VakitUiState
-import com.example.ui.components.VakitBrandColors
-import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalElderlyReadingMode
 import com.example.ui.theme.TabularCompactTimeStyle
-import com.example.ui.theme.VakitSuccessEmeraldDark
 import java.util.Calendar
 
 private val SHORT_WEEKDAYS_TR = arrayOf("", "Pz", "Pt", "Sa", "Ça", "Pe", "Cu", "Ct")
-private val SHORT_MONTHS_TR = arrayOf(
-    "OCA", "ŞUB", "MAR", "NİS", "MAY", "HAZ",
-    "TEM", "AĞU", "EYL", "EKİ", "KAS", "ARA"
-)
 
 @Composable
 fun ImsakiyeScreen(
@@ -664,260 +655,6 @@ private fun TableTimeCell(
     )
 }
 
-@Composable
-private fun ReligiousHolidaysView(holidays: List<ReligiousHoliday>) {
-    val upcoming = remember(holidays) { holidays.filter { it.daysRemaining >= 0 } }
-    val nextHoliday = upcoming.firstOrNull()
-    val remainingHolidays = remember(upcoming) {
-        if (upcoming.size > 1) upcoming.drop(1) else emptyList()
-    }
-
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .testTag("holidays_list"),
-        contentPadding = PaddingValues(bottom = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        // 1. Clean Spotlight Hero for the Next Upcoming Religious Day (Zero Fluff)
-        if (nextHoliday != null) {
-            item(key = "hero_${nextHoliday.name}_${nextHoliday.gregorianIso}") {
-                NextHolidaySpotlightCard(holiday = nextHoliday)
-            }
-        }
-
-        // 2. Minimal Calendar Timeline Card for the Rest of the Year
-        if (remainingHolidays.isNotEmpty()) {
-            item(key = "timeline_container") {
-                Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    border = BorderStroke(
-                        1.dp,
-                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        remainingHolidays.forEachIndexed { idx, item ->
-                            HolidayTimelineRow(holiday = item)
-                            if (idx < remainingHolidays.lastIndex) {
-                                HorizontalDivider(
-                                    modifier = Modifier.padding(start = 74.dp, end = 16.dp),
-                                    thickness = 0.5.dp,
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun NextHolidaySpotlightCard(holiday: ReligiousHoliday) {
-    val gradient = Brush.linearGradient(
-        colors = listOf(
-            VakitBrandColors.GunInk,
-            VakitBrandColors.ObsidianSurface,
-            VakitBrandColors.ObsidianCard
-        )
-    )
-
-    Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = Color.Transparent,
-        border = BorderStroke(0.9.dp, Color.White.copy(alpha = 0.09f)),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(gradient)
-                .padding(horizontal = 20.dp, vertical = 18.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "SIRADAKİ",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        letterSpacing = 1.4.sp,
-                        fontWeight = FontWeight.SemiBold
-                    ),
-                    color = VakitSuccessEmeraldDark
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = holiday.name,
-                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = VakitBrandColors.GunPaper
-                )
-                Spacer(modifier = Modifier.height(5.dp))
-                Text(
-                    text = "${holiday.gregorianDisplay}  ·  ${holiday.hijriDisplay}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = VakitBrandColors.TextSecondary
-                )
-            }
-
-            Spacer(modifier = Modifier.width(12.dp))
-
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = Color.White.copy(alpha = 0.07f),
-                border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.10f))
-            ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    if (holiday.daysRemaining == 0) {
-                        Text(
-                            text = stringResource(R.string.holidays_today),
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = VakitSuccessEmeraldDark
-                        )
-                    } else {
-                        Text(
-                            text = "${holiday.daysRemaining}",
-                            style = MaterialTheme.typography.headlineMedium.copy(
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 28.sp
-                            ),
-                            color = VakitBrandColors.GunPaper
-                        )
-                        Text(
-                            text = "gün",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = VakitSuccessEmeraldDark
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun HolidayTimelineRow(holiday: ReligiousHoliday) {
-    val elderly = LocalElderlyReadingMode.current
-    val (dayNum, monthShort) = remember(holiday.gregorianIso) {
-        parseIsoDayMonthBadge(holiday.gregorianIso)
-    }
-    val isSoon = holiday.daysRemaining in 0..30
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = if (elderly) 15.dp else 12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        // Compact Calendar Tile
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = if (isSoon) {
-                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f)
-            } else {
-                MaterialTheme.colorScheme.surfaceContainerHigh
-            },
-            modifier = Modifier.size(if (elderly) 56.dp else 48.dp)
-        ) {
-            Column(
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    text = dayNum,
-                    style = MaterialTheme.typography.titleSmall.copy(
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = if (elderly) 18.sp else 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        lineHeight = if (elderly) 20.sp else 16.sp
-                    ),
-                    color = if (isSoon) {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    }
-                )
-                Text(
-                    text = monthShort,
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = if (elderly) 11.5.sp else 9.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        lineHeight = if (elderly) 13.sp else 11.sp
-                    ),
-                    color = if (isSoon) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    }
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.width(12.dp))
-
-        // Clean Name + Hijri Date (No Verbose Paragraphs)
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = holiday.name,
-                style = MaterialTheme.typography.titleSmall.copy(
-                    fontSize = if (elderly) 18.sp else 14.5.sp,
-                    fontWeight = if (elderly) FontWeight.Bold else FontWeight.SemiBold
-                ),
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = if (elderly) 2 else 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = holiday.hijriDisplay,
-                style = MaterialTheme.typography.bodySmall.copy(
-                    fontSize = if (elderly) 14.5.sp else 12.sp
-                ),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-
-        Spacer(modifier = Modifier.width(8.dp))
-
-        // Minimal Countdown Badge
-        val countdownLabel = when {
-            holiday.daysRemaining == 0 -> stringResource(R.string.holidays_today)
-            holiday.daysRemaining > 0 -> "${holiday.daysRemaining} gün"
-            else -> stringResource(R.string.holidays_passed)
-        }
-        Surface(
-            shape = RoundedCornerShape(10.dp),
-            color = if (isSoon) {
-                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
-            } else {
-                MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.7f)
-            }
-        ) {
-            Text(
-                text = countdownLabel,
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontWeight = if (isSoon) FontWeight.SemiBold else FontWeight.Medium
-                ),
-                color = if (isSoon) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-            )
-        }
-    }
-}
-
 private fun parseIsoDayMeta(dateIso: String): Triple<String, String, Boolean> {
     val parts = dateIso.split("-")
     val y = parts.getOrNull(0)?.toIntOrNull() ?: 2026
@@ -931,12 +668,4 @@ private fun parseIsoDayMeta(dateIso: String): Triple<String, String, Boolean> {
     val dow = cal.get(Calendar.DAY_OF_WEEK)
     val weekdayShort = SHORT_WEEKDAYS_TR.getOrElse(dow) { "" }
     return Triple(d.toString(), weekdayShort, dow == Calendar.FRIDAY)
-}
-
-private fun parseIsoDayMonthBadge(dateIso: String): Pair<String, String> {
-    val parts = dateIso.split("-")
-    val m = parts.getOrNull(1)?.toIntOrNull() ?: 1
-    val d = parts.getOrNull(2)?.toIntOrNull() ?: 1
-    val monthShort = SHORT_MONTHS_TR.getOrElse((m - 1).coerceIn(0, 11)) { "" }
-    return d.toString() to monthShort
 }

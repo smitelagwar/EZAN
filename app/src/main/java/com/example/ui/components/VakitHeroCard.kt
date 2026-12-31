@@ -104,6 +104,7 @@ fun VakitHeroCard(
     onToggleMuteToday: () -> Unit = {},
     displayedTimes: DailyPrayerTimes = todayTimes,
     selectedDayOffset: Int = 0,
+    showDaySwitcher: Boolean = false,
     onSelectDayOffset: (Int) -> Unit = {},
     isRamadanToday: Boolean = false,
     isFastingViewActive: Boolean = false,
@@ -149,7 +150,7 @@ fun VakitHeroCard(
         label = "celestial_progress"
     )
 
-    val effectiveMuteLabel = activeMuteBadgeLabel ?: if (isMutedToday) "Bugün sessiz" else null
+    val effectiveDayOffset = if (showDaySwitcher) selectedDayOffset else 0
 
     val cardRadius = when (density) {
         HeroDensity.COMPACT -> 24.dp
@@ -270,10 +271,10 @@ fun VakitHeroCard(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = if (fillHeight) Arrangement.SpaceBetween else Arrangement.Top
             ) {
-                // iPhone-minimal Top Row: ONLY City Pill (left) + Smart Mute Pill/Button (right)
+                // iPhone-minimal Top Row: Clean City Selector Pill
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.Start,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Surface(
@@ -337,69 +338,13 @@ fun VakitHeroCard(
                             )
                         }
                     }
-
-                    Spacer(modifier = Modifier.width(8.dp))
-
-                    if (effectiveMuteLabel != null) {
-                        Surface(
-                            color = VakitBrandColors.CoralStart.copy(alpha = 0.22f),
-                            shape = CircleShape,
-                            border = BorderStroke(0.85.dp, VakitBrandColors.CoralEnd.copy(alpha = 0.45f)),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clip(CircleShape)
-                                .clickable(onClick = onToggleMuteToday)
-                                .testTag("hero_mute_today_button")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_vakit_bell_off),
-                                    contentDescription = stringResource(R.string.unmute_today_cd),
-                                    tint = VakitBrandColors.CoralEnd,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Spacer(modifier = Modifier.width(5.dp))
-                                Text(
-                                    text = effectiveMuteLabel,
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 11.5.sp
-                                    ),
-                                    color = VakitBrandColors.CoralEnd,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                    } else {
-                        IconButton(
-                            onClick = onToggleMuteToday,
-                            modifier = Modifier.testTag("hero_mute_today_button")
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .background(Color.White.copy(alpha = 0.08f), CircleShape),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_vakit_bell_off),
-                                    contentDescription = stringResource(R.string.mute_today_cd),
-                                    tint = targetAtmo.onSkyMuted,
-                                    modifier = Modifier.size(17.dp)
-                                )
-                            }
-                        }
-                    }
                 }
 
                 Spacer(modifier = Modifier.height(if (density == HeroDensity.COMPACT) 4.dp else 8.dp))
 
                 // Center Focus Area: Live Countdown (Today) vs Serene Day Focus (Yesterday / Tomorrow)
                 AnimatedContent(
-                    targetState = selectedDayOffset,
+                    targetState = effectiveDayOffset,
                     transitionSpec = {
                         if (!animLevel.allowsMotion) {
                             EnterTransition.None togetherWith ExitTransition.None
@@ -549,13 +494,13 @@ fun VakitHeroCard(
 
                 Spacer(modifier = Modifier.height(if (density == HeroDensity.COMPACT) 6.dp else 10.dp))
 
-                // Minimal iOS Date + Seamless Dün / Bugün / Yarın Strip
+                // Minimal iOS Date + Optional Dün / Bugün / Yarın Strip
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    if (selectedDayOffset == 0) {
+                    if (effectiveDayOffset == 0) {
                         Text(
                             text = "${displayedTimes.gregorianDisplay} · ${displayedTimes.hijriDisplay}",
                             style = MaterialTheme.typography.bodySmall.copy(
@@ -568,51 +513,53 @@ fun VakitHeroCard(
                         )
                     }
 
-                    // Serene Glass Pill Switcher: Dün | Bugün | Yarın
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(Color.White.copy(alpha = 0.07f), CircleShape)
-                            .padding(3.dp),
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        val dayItems = listOf(
-                            Triple(-1, "Dün", "day_switch_yesterday"),
-                            Triple(0, "Bugün", "day_switch_today"),
-                            Triple(1, "Yarın", "day_switch_tomorrow")
-                        )
-                        dayItems.forEach { (offsetVal, label, tag) ->
-                            val selected = selectedDayOffset == offsetVal
-                            val bgColor by animateColorAsState(
-                                targetValue = if (selected) {
-                                    Color.White.copy(alpha = 0.17f)
-                                } else {
-                                    Color.Transparent
-                                },
-                                animationSpec = tween(animLevel.duration(180, 90)),
-                                label = "day_pill_bg_$offsetVal"
+                    if (showDaySwitcher) {
+                        // Serene Glass Pill Switcher: Dün | Bugün | Yarın
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(Color.White.copy(alpha = 0.07f), CircleShape)
+                                .padding(3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            val dayItems = listOf(
+                                Triple(-1, "Dün", "day_switch_yesterday"),
+                                Triple(0, "Bugün", "day_switch_today"),
+                                Triple(1, "Yarın", "day_switch_tomorrow")
                             )
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 36.dp)
-                                    .minimumInteractiveComponentSize()
-                                    .clip(CircleShape)
-                                    .background(bgColor)
-                                    .clickable { onSelectDayOffset(offsetVal) }
-                                    .testTag(tag),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontSize = 12.5.sp,
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                                    ),
-                                    color = if (selected) targetAtmo.onSkyPrimary else targetAtmo.onSkyMuted,
-                                    maxLines = 1
+                            dayItems.forEach { (offsetVal, label, tag) ->
+                                val selected = effectiveDayOffset == offsetVal
+                                val bgColor by animateColorAsState(
+                                    targetValue = if (selected) {
+                                        Color.White.copy(alpha = 0.17f)
+                                    } else {
+                                        Color.Transparent
+                                    },
+                                    animationSpec = tween(animLevel.duration(180, 90)),
+                                    label = "day_pill_bg_$offsetVal"
                                 )
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 36.dp)
+                                        .minimumInteractiveComponentSize()
+                                        .clip(CircleShape)
+                                        .background(bgColor)
+                                        .clickable { onSelectDayOffset(offsetVal) }
+                                        .testTag(tag),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontSize = 12.5.sp,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                        ),
+                                        color = if (selected) targetAtmo.onSkyPrimary else targetAtmo.onSkyMuted,
+                                        maxLines = 1
+                                    )
+                                }
                             }
                         }
                     }

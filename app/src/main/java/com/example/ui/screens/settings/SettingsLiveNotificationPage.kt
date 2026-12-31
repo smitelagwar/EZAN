@@ -352,22 +352,6 @@ private fun LiveNotificationControlsList(
             }
         }
 
-        // 4. HOME SCREEN SHORTCUT
-        item(key = "app_shortcuts_group") {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                SettingsSectionHeader("Kısayol")
-                SettingsGroupCard {
-                    SettingsActionRow(
-                        iconRes = R.drawable.ic_vakit_bell_off,
-                        title = "Ana Ekrana Sustur Kısayolu Ekle",
-                        subtitle = "Tek dokunuşla bugünlük sesleri sustur",
-                        onClick = onPinMuteShortcut,
-                        testTag = "pin_mute_shortcut_button"
-                    )
-                }
-            }
-        }
-
         item(key = "live_notif_footer") { SettingsFooterSpacer() }
     }
 }

@@ -115,6 +115,7 @@ internal fun SettingsLocationAppearancePage(
     onCancelAnnualCache: () -> Unit = {},
     onClearPrayerCache: () -> Unit = {},
     onToggleBackgroundAutoRefresh: (Boolean) -> Unit,
+    onToggleShowHomeDaySwitcher: (Boolean) -> Unit = {},
     onToggleElderlyReadingMode: (Boolean) -> Unit,
     onToggleAppBrightness: (Boolean) -> Unit = {},
     onChangeAppBrightnessPercent: (Int) -> Unit = {},
@@ -299,6 +300,22 @@ internal fun SettingsLocationAppearancePage(
                         onToggleEnabled = onToggleAppBrightness,
                         onSelectPercent = onChangeAppBrightnessPercent,
                         onPreviewPercent = onPreviewAppBrightnessPercent
+                    )
+
+                    SettingsDivider(insetToText = false)
+
+                    SettingsSwitchRow(
+                        iconRes = R.drawable.ic_vakit_nav_calendar,
+                        title = "Dün / Bugün / Yarın",
+                        subtitle = if (state.preferences.showHomeDaySwitcher) {
+                            "Ana ekranda günler arası geçiş açık"
+                        } else {
+                            "Ana ekranda yalnızca bugün gösterilir"
+                        },
+                        subtitleAccent = state.preferences.showHomeDaySwitcher,
+                        checked = state.preferences.showHomeDaySwitcher,
+                        onCheckedChange = onToggleShowHomeDaySwitcher,
+                        switchTag = "show_home_day_switcher_switch"
                     )
 
                     SettingsDivider(insetToText = false)

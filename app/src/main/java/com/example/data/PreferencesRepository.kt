@@ -82,6 +82,7 @@ class PreferencesRepository(private val context: Context) {
     private val keySahurAlarmSoundId = stringPreferencesKey("sahur_alarm_sound_id")
     private val keyAnimationLevel = stringPreferencesKey("animation_level")
     private val keyFullScreenSilence = booleanPreferencesKey("full_screen_silence_enabled")
+    private val keyShowHomeDaySwitcher = booleanPreferencesKey("show_home_day_switcher")
 
     private fun modeKey(type: PrayerType) = stringPreferencesKey("alert_mode_${type.key}")
     private fun soundKey(type: PrayerType) = stringPreferencesKey("alert_sound_${type.key}")
@@ -188,6 +189,7 @@ class PreferencesRepository(private val context: Context) {
             sahurAlarmSoundId = prefs[keySahurAlarmSoundId]?.takeIf { it.isNotBlank() } ?: "zil_uyari",
             animationLevel = AnimationLevel.fromKey(prefs[keyAnimationLevel]),
             fullScreenSilenceEnabled = prefs[keyFullScreenSilence] ?: true,
+            showHomeDaySwitcher = prefs[keyShowHomeDaySwitcher] ?: false,
             alertConfigs = configs
         )
     }
@@ -600,6 +602,12 @@ class PreferencesRepository(private val context: Context) {
     suspend fun setFullScreenSilenceEnabled(enabled: Boolean) {
         context.vakitDataStore.edit { prefs ->
             prefs[keyFullScreenSilence] = enabled
+        }
+    }
+
+    suspend fun setShowHomeDaySwitcher(enabled: Boolean) {
+        context.vakitDataStore.edit { prefs ->
+            prefs[keyShowHomeDaySwitcher] = enabled
         }
     }
 
