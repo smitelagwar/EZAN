@@ -1,7 +1,6 @@
 package com.example.ui.components
 
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
@@ -10,8 +9,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -42,9 +39,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
@@ -54,7 +53,6 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
@@ -67,17 +65,19 @@ import com.example.R
 import com.example.audio.EzanAudioFocusPlayer
 import com.example.ui.theme.LocalAnimationLevel
 import com.example.ui.theme.LocalIsDarkTheme
-import kotlin.math.ceil
+import kotlin.math.roundToInt
 
 /**
- * Minimalist iOS-style horizontal volume bar (horizontal counterpart to the iPhone volume HUD).
+ * Horizontal phone Control-Center / Volume-HUD style capsule slider (exact horizontal twin of the
+ * vertical frosted-glass iOS / HyperOS volume slider).
  *
- * Visual & tactile details:
- * - Zero step counters (no "6 / 7") and zero tick dividers — pure continuous capsule
- * - Smooth pill track that gently expands vertically under touch/drag like iOS 17/18 volume bars
- * - Silky 1:1 visual tracking while dragging, snapping accurately to Android hardware steps
- *   with subtle per-step haptic detents
- * - Minimalist flanking SF-style low/high speaker buttons with 48.dp touch targets
+ * Visual details:
+ * - Full-pill frosted translucent outer capsule (54.dp tall, full semicircular ends)
+ * - Luminous white inner full-pill fill whose leading edge is a clean semicircle and whose base
+ *   gently softens behind the crisp dark speaker glyph embedded inside the left end
+ * - Zero step numbers ("6/7"), zero tick lines, zero external flanking buttons
+ * - Buttery 1:1 finger tracking while dragging, snapping accurately to Android hardware volume
+ *   steps with per-step haptic detents
  */
 @Composable
 fun VakitHardwareVolumeBar(
@@ -92,13 +92,19 @@ fun VakitHardwareVolumeBar(
     trackTestTag: String = "hardware_volume_bar",
     @Suppress("UNUSED_PARAMETER")
     stepLabelTestTag: String = "hardware_volume_step_label",
+    @Suppress("UNUSED_PARAMETER")
     decreaseButtonTestTag: String = "hardware_volume_minus",
+    @Suppress("UNUSED_PARAMETER")
     increaseButtonTestTag: String = "hardware_volume_plus",
     previewButtonTestTag: String = "ezan_volume_test_btn"
 ) {
     val safeMaxSteps = maxSteps.coerceAtLeast(1)
     val currentStep = EzanAudioFocusPlayer.percentToHardwareStep(volumePercent, safeMaxSteps)
-    val stepFraction = (currentStep.toFloat() / safeMaxSteps.toFloat()).coerceIn(0f, 1f)
+    val normalizedStep = if (safeMaxSteps > 1) {
+        ((currentStep - 1).toFloat() / (safeMaxSteps - 1).toFloat()).coerceIn(0f, 1f)
+    } else {
+        1f
+    }
 
     val isDark = forceObsidianDark || LocalIsDarkTheme.current
     val animLevel = LocalAnimationLevel.current
@@ -107,12 +113,6 @@ fun VakitHardwareVolumeBar(
     val accentColor = if (isDark) VakitBrandColors.EmeraldStart else MaterialTheme.colorScheme.primary
     val textPrimary = if (forceObsidianDark) VakitBrandColors.TextPrimary else MaterialTheme.colorScheme.onSurface
     val textSecondary = if (forceObsidianDark) VakitBrandColors.TextSecondary else MaterialTheme.colorScheme.onSurfaceVariant
-
-    val trackColor = if (isDark) {
-        Color.White.copy(alpha = 0.14f)
-    } else {
-        Color.Black.copy(alpha = 0.10f)
-    }
 
     val latestStep by rememberUpdatedState(currentStep)
     val latestMaxSteps by rememberUpdatedState(safeMaxSteps)
@@ -127,49 +127,39 @@ fun VakitHardwareVolumeBar(
     }
 
     var isDragging by remember { mutableStateOf(false) }
-    var dragFraction by remember { mutableFloatStateOf(stepFraction) }
+    var dragNormalized by remember { mutableFloatStateOf(normalizedStep) }
     var trackWidthPx by remember { mutableFloatStateOf(0f) }
+    var trackHeightPx by remember { mutableFloatStateOf(0f) }
     var lastHapticStep by remember { mutableIntStateOf(currentStep) }
 
-    val targetVisualFraction = if (isDragging) {
-        dragFraction.coerceIn(0.06f, 1f)
-    } else {
-        stepFraction
-    }
+    val targetProgress = if (isDragging) dragNormalized else normalizedStep
 
-    val animatedFillFraction by animateFloatAsState(
-        targetValue = targetVisualFraction,
+    val animatedProgress by animateFloatAsState(
+        targetValue = targetProgress,
         animationSpec = when {
             !animLevel.allowsMotion -> snap()
-            isDragging -> tween(durationMillis = 36)
+            isDragging -> tween(durationMillis = 32)
             animLevel.allowsRichMotion -> spring(
                 dampingRatio = Spring.DampingRatioNoBouncy,
                 stiffness = Spring.StiffnessMediumLow
             )
             else -> tween(durationMillis = 90)
         },
-        label = "ios_volume_fill"
+        label = "hud_volume_progress"
     )
 
-    val capsuleHeight by animateDpAsState(
-        targetValue = if (isDragging) 16.dp else 10.dp,
+    val capsuleScale by animateFloatAsState(
+        targetValue = if (isDragging && animLevel.allowsRichMotion) 1.015f else 1f,
         animationSpec = if (animLevel.allowsRichMotion) {
             spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium)
-        } else if (animLevel.allowsMotion) {
-            tween(durationMillis = 120)
         } else {
             snap()
         },
-        label = "ios_volume_capsule_height"
+        label = "hud_volume_scale"
     )
 
-    val fillColor = if (isDark) {
-        Color.White.copy(alpha = if (isDragging) 0.96f else 0.88f)
-    } else {
-        MaterialTheme.colorScheme.onSurface.copy(alpha = if (isDragging) 0.90f else 0.78f)
-    }
-
     val showHeader = title.isNotBlank() || onPreviewClick != null
+    val capsuleHorizontalPadding = if (showHeader) 16.dp else 0.dp
 
     Column(modifier = modifier.fillMaxWidth()) {
         if (showHeader) {
@@ -225,243 +215,260 @@ fun VakitHardwareVolumeBar(
                     }
                 }
             }
-            Spacer(modifier = Modifier.height(if (onPreviewClick != null) 0.dp else 4.dp))
+            Spacer(modifier = Modifier.height(if (onPreviewClick != null) 4.dp else 10.dp))
         }
 
-        // Minimalist iOS Horizontal Volume Row: [ Low Speaker ] [ Smooth Continuous Capsule ] [ High Speaker ]
-        Row(
+        // Pure horizontal Control-Center frosted volume capsule (speaker embedded inside left cap)
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            VolumeEdgeStepButton(
-                isHigh = false,
-                enabled = currentStep > 1,
-                emphasized = isDragging && animatedFillFraction < 0.25f,
-                tint = textSecondary,
-                activeTint = textPrimary,
-                contentDesc = "Sesi bir adım kıs",
-                onClick = { selectStep(currentStep - 1) },
-                testTag = decreaseButtonTestTag
-            )
-
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(48.dp)
-                    .onSizeChanged { trackWidthPx = it.width.toFloat() }
-                    .semantics {
-                        val labelPrefix = title.ifBlank { "Ses seviyesi" }
-                        contentDescription = "$labelPrefix, $safeMaxSteps adımdan $currentStep. adım"
-                        stateDescription = "$currentStep / $safeMaxSteps"
-                        setProgress { targetFraction ->
-                            val mapped = ceil(targetFraction.coerceIn(0f, 1f) * latestMaxSteps)
-                                .toInt()
-                                .coerceIn(1, latestMaxSteps)
+                .padding(horizontal = capsuleHorizontalPadding)
+                .height(54.dp)
+                .graphicsLayer {
+                    scaleX = capsuleScale
+                    scaleY = capsuleScale
+                }
+                .onSizeChanged {
+                    trackWidthPx = it.width.toFloat()
+                    trackHeightPx = it.height.toFloat()
+                }
+                .semantics {
+                    val labelPrefix = title.ifBlank { "Ses seviyesi" }
+                    contentDescription = "$labelPrefix, $safeMaxSteps adımdan $currentStep. adım"
+                    stateDescription = "$currentStep / $safeMaxSteps"
+                    setProgress { targetFraction ->
+                        val frac = targetFraction.coerceIn(0f, 1f)
+                        val mapped = if (latestMaxSteps > 1) {
+                            (1 + (frac * (latestMaxSteps - 1)).roundToInt()).coerceIn(1, latestMaxSteps)
+                        } else {
+                            1
+                        }
+                        selectStep(mapped)
+                        true
+                    }
+                }
+                .pointerInput(safeMaxSteps) {
+                    fun xToNorm(x: Float): Float {
+                        val cap = trackHeightPx.coerceAtMost(trackWidthPx)
+                        val usable = (trackWidthPx - cap).coerceAtLeast(1f)
+                        return ((x - cap * 0.5f) / usable).coerceIn(0f, 1f)
+                    }
+                    fun normToStep(norm: Float): Int {
+                        return if (latestMaxSteps > 1) {
+                            (1 + (norm * (latestMaxSteps - 1)).roundToInt()).coerceIn(1, latestMaxSteps)
+                        } else {
+                            1
+                        }
+                    }
+                    detectTapGestures { offset ->
+                        if (trackWidthPx > 0f) {
+                            val norm = xToNorm(offset.x)
+                            val mapped = normToStep(norm)
+                            lastHapticStep = mapped
                             selectStep(mapped)
-                            true
                         }
                     }
-                    .pointerInput(safeMaxSteps) {
-                        detectTapGestures { offset ->
+                }
+                .pointerInput(safeMaxSteps) {
+                    fun xToNorm(x: Float): Float {
+                        val cap = trackHeightPx.coerceAtMost(trackWidthPx)
+                        val usable = (trackWidthPx - cap).coerceAtLeast(1f)
+                        return ((x - cap * 0.5f) / usable).coerceIn(0f, 1f)
+                    }
+                    fun normToStep(norm: Float): Int {
+                        return if (latestMaxSteps > 1) {
+                            (1 + (norm * (latestMaxSteps - 1)).roundToInt()).coerceIn(1, latestMaxSteps)
+                        } else {
+                            1
+                        }
+                    }
+                    detectHorizontalDragGestures(
+                        onDragStart = { offset ->
+                            isDragging = true
+                            lastHapticStep = latestStep
                             if (trackWidthPx > 0f) {
-                                val raw = (offset.x / trackWidthPx).coerceIn(0.001f, 1f)
-                                val mapped = ceil(raw * latestMaxSteps).toInt().coerceIn(1, latestMaxSteps)
-                                lastHapticStep = mapped
-                                selectStep(mapped)
+                                val norm = xToNorm(offset.x)
+                                dragNormalized = norm
+                                val mapped = normToStep(norm)
+                                if (mapped != lastHapticStep) {
+                                    lastHapticStep = mapped
+                                    selectStep(mapped)
+                                }
+                            }
+                        },
+                        onDragEnd = { isDragging = false },
+                        onDragCancel = { isDragging = false },
+                        onHorizontalDrag = { change, _ ->
+                            change.consume()
+                            if (trackWidthPx > 0f) {
+                                val norm = xToNorm(change.position.x)
+                                dragNormalized = norm
+                                val mapped = normToStep(norm)
+                                if (mapped != lastHapticStep) {
+                                    lastHapticStep = mapped
+                                    selectStep(mapped)
+                                }
                             }
                         }
-                    }
-                    .pointerInput(safeMaxSteps) {
-                        detectHorizontalDragGestures(
-                            onDragStart = { offset ->
-                                isDragging = true
-                                lastHapticStep = latestStep
-                                if (trackWidthPx > 0f) {
-                                    val raw = (offset.x / trackWidthPx).coerceIn(0.001f, 1f)
-                                    dragFraction = raw
-                                    val mapped = ceil(raw * latestMaxSteps).toInt().coerceIn(1, latestMaxSteps)
-                                    if (mapped != lastHapticStep) {
-                                        lastHapticStep = mapped
-                                        selectStep(mapped)
-                                    }
-                                }
-                            },
-                            onDragEnd = { isDragging = false },
-                            onDragCancel = { isDragging = false },
-                            onHorizontalDrag = { change, _ ->
-                                change.consume()
-                                if (trackWidthPx > 0f) {
-                                    val raw = (change.position.x / trackWidthPx).coerceIn(0.001f, 1f)
-                                    dragFraction = raw
-                                    val mapped = ceil(raw * latestMaxSteps).toInt().coerceIn(1, latestMaxSteps)
-                                    if (mapped != lastHapticStep) {
-                                        lastHapticStep = mapped
-                                        selectStep(mapped)
-                                    }
-                                }
-                            }
+                    )
+                }
+                .testTag(trackTestTag),
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp)
+            ) {
+                val w = size.width
+                val h = size.height
+                if (w <= 0f || h <= 0f) return@Canvas
+
+                val radius = h * 0.5f
+                val corner = CornerRadius(radius, radius)
+                val outerPath = Path().apply {
+                    addRoundRect(
+                        RoundRect(
+                            rect = Rect(0f, 0f, w, h),
+                            cornerRadius = corner
+                        )
+                    )
+                }
+
+                // 1. Frosted translucent outer capsule track
+                val trackBrush = if (isDark) {
+                    Brush.horizontalGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.14f),
+                            Color.White.copy(alpha = 0.10f)
+                        ),
+                        startX = 0f,
+                        endX = w
+                    )
+                } else {
+                    Brush.horizontalGradient(
+                        colors = listOf(
+                            Color.Black.copy(alpha = 0.09f),
+                            Color.Black.copy(alpha = 0.065f)
+                        ),
+                        startX = 0f,
+                        endX = w
+                    )
+                }
+                drawRoundRect(
+                    brush = trackBrush,
+                    topLeft = Offset.Zero,
+                    size = Size(w, h),
+                    cornerRadius = corner
+                )
+
+                // 2. Luminous white full-pill active fill (soft translucent fade at icon base -> pure white dome)
+                val minCapW = h.coerceAtMost(w)
+                val fillW = (minCapW + (w - minCapW) * animatedProgress).coerceIn(minCapW, w)
+
+                clipPath(outerPath) {
+                    // Subtle elevation shadow under the white fill in light mode
+                    if (!isDark) {
+                        drawRoundRect(
+                            color = Color.Black.copy(alpha = 0.07f),
+                            topLeft = Offset(0f, 1.dp.toPx()),
+                            size = Size(fillW, h),
+                            cornerRadius = corner
                         )
                     }
-                    .testTag(trackTestTag),
-                contentAlignment = Alignment.Center
-            ) {
-                Canvas(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(24.dp)
-                ) {
-                    val w = size.width
-                    val h = size.height
-                    if (w <= 0f || h <= 0f) return@Canvas
 
-                    val barH = capsuleHeight.toPx().coerceAtMost(h)
-                    val topY = (h - barH) * 0.5f
-                    val radius = barH * 0.5f
-                    val corner = CornerRadius(radius, radius)
-
-                    // Recessed translucent iOS pill track
+                    val fillBrush = if (isDark) {
+                        Brush.horizontalGradient(
+                            0.0f to Color.White.copy(alpha = if (isDragging) 0.80f else 0.72f),
+                            0.38f to Color.White.copy(alpha = if (isDragging) 0.97f else 0.94f),
+                            1.0f to Color.White.copy(alpha = 0.99f),
+                            startX = 0f,
+                            endX = fillW.coerceAtLeast(1f)
+                        )
+                    } else {
+                        Brush.horizontalGradient(
+                            0.0f to Color.White.copy(alpha = 0.86f),
+                            0.42f to Color.White.copy(alpha = 0.98f),
+                            1.0f to Color.White,
+                            startX = 0f,
+                            endX = fillW.coerceAtLeast(1f)
+                        )
+                    }
                     drawRoundRect(
-                        color = trackColor,
-                        topLeft = Offset(0f, topY),
-                        size = Size(w, barH),
+                        brush = fillBrush,
+                        topLeft = Offset.Zero,
+                        size = Size(fillW, h),
                         cornerRadius = corner
                     )
-
-                    // Pure smooth continuous fill clipped inside the capsule (exact iOS HUD feel)
-                    val minFill = (barH * 0.55f).coerceAtMost(w)
-                    val fillW = (w * animatedFillFraction).coerceIn(minFill, w)
-                    val pillPath = Path().apply {
-                        addRoundRect(
-                            RoundRect(
-                                rect = Rect(0f, topY, w, topY + barH),
-                                cornerRadius = corner
-                            )
-                        )
-                    }
-                    clipPath(pillPath) {
-                        drawRect(
-                            color = fillColor,
-                            topLeft = Offset(0f, topY),
-                            size = Size(fillW, barH)
-                        )
-                    }
                 }
-            }
 
-            VolumeEdgeStepButton(
-                isHigh = true,
-                enabled = currentStep < safeMaxSteps,
-                emphasized = isDragging && animatedFillFraction > 0.85f,
-                tint = textSecondary,
-                activeTint = textPrimary,
-                contentDesc = "Sesi bir adım aç",
-                onClick = { selectStep(currentStep + 1) },
-                testTag = increaseButtonTestTag
-            )
-        }
-    }
-}
-
-/**
- * Minimalist SF-style solid speaker button flanking the horizontal iOS volume capsule.
- * Reserves a full 48.dp touch target and steps down/up by 1 real hardware volume step.
- */
-@Composable
-private fun VolumeEdgeStepButton(
-    isHigh: Boolean,
-    enabled: Boolean,
-    emphasized: Boolean,
-    tint: Color,
-    activeTint: Color,
-    contentDesc: String,
-    onClick: () -> Unit,
-    testTag: String
-) {
-    val animLevel = LocalAnimationLevel.current
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val targetScale = when {
-        pressed && enabled -> 0.86f
-        emphasized -> 1.10f
-        else -> 1f
-    }
-    val scale by animateFloatAsState(
-        targetValue = if (animLevel.allowsRichMotion) targetScale else 1f,
-        animationSpec = if (animLevel.allowsRichMotion) {
-            spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium)
-        } else {
-            snap()
-        },
-        label = "volume_edge_btn_scale"
-    )
-
-    Box(
-        modifier = Modifier
-            .size(48.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .semantics { contentDescription = contentDesc }
-            .clickable(
-                enabled = enabled,
-                interactionSource = interactionSource,
-                indication = androidx.compose.material3.ripple(bounded = false, radius = 20.dp),
-                role = Role.Button,
-                onClick = onClick
-            )
-            .testTag(testTag),
-        contentAlignment = Alignment.Center
-    ) {
-        val glyphColor = when {
-            emphasized -> activeTint.copy(alpha = 0.92f)
-            enabled && pressed -> activeTint
-            enabled -> tint.copy(alpha = 0.78f)
-            else -> tint.copy(alpha = 0.28f)
-        }
-        Canvas(
-            modifier = Modifier
-                .size(18.dp)
-                .graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
-                }
-        ) {
-            val w = size.width
-            val h = size.height
-            val strokeW = 1.55.dp.toPx()
-
-            // Solid Apple SF-style minimalist speaker cone
-            val body = Path().apply {
-                moveTo(w * 0.14f, h * 0.39f)
-                lineTo(w * 0.31f, h * 0.39f)
-                lineTo(w * 0.51f, h * 0.21f)
-                lineTo(w * 0.51f, h * 0.79f)
-                lineTo(w * 0.31f, h * 0.61f)
-                lineTo(w * 0.14f, h * 0.61f)
-                close()
-            }
-            drawPath(path = body, color = glyphColor)
-
-            // Low speaker: single quiet arc; High speaker: twin crisp arcs
-            drawArc(
-                color = glyphColor,
-                startAngle = -42f,
-                sweepAngle = 84f,
-                useCenter = false,
-                topLeft = Offset(w * 0.44f, h * 0.33f),
-                size = Size(w * 0.24f, h * 0.34f),
-                style = Stroke(width = strokeW, cap = StrokeCap.Round)
-            )
-            if (isHigh) {
-                drawArc(
-                    color = glyphColor,
-                    startAngle = -48f,
-                    sweepAngle = 96f,
-                    useCenter = false,
-                    topLeft = Offset(w * 0.53f, h * 0.18f),
-                    size = Size(w * 0.35f, h * 0.64f),
-                    style = Stroke(width = strokeW, cap = StrokeCap.Round)
+                // 3. Delicate glass rim hairline around the full capsule
+                val strokePx = 0.75.dp.toPx()
+                drawRoundRect(
+                    color = if (isDark) {
+                        Color.White.copy(alpha = 0.11f)
+                    } else {
+                        Color.Black.copy(alpha = 0.07f)
+                    },
+                    topLeft = Offset(strokePx * 0.5f, strokePx * 0.5f),
+                    size = Size((w - strokePx).coerceAtLeast(0f), (h - strokePx).coerceAtLeast(0f)),
+                    cornerRadius = corner,
+                    style = Stroke(width = strokePx)
                 )
+
+                // 4. Crisp dark outline speaker glyph centered inside the left circular end (just like the reference HUD)
+                val iconSize = (22.dp.toPx()).coerceAtMost(minCapW * 0.52f)
+                if (iconSize >= 6f) {
+                    val cx = minCapW * 0.5f
+                    val cy = h * 0.5f
+                    val left = cx - iconSize * 0.5f
+                    val top = cy - iconSize * 0.5f
+                    val glyphColor = Color(0xFF14171A)
+                    val glyphStroke = 1.75.dp.toPx()
+
+                    val speakerBody = Path().apply {
+                        moveTo(left + iconSize * 0.10f, top + iconSize * 0.37f)
+                        lineTo(left + iconSize * 0.28f, top + iconSize * 0.37f)
+                        lineTo(left + iconSize * 0.50f, top + iconSize * 0.19f)
+                        lineTo(left + iconSize * 0.50f, top + iconSize * 0.81f)
+                        lineTo(left + iconSize * 0.28f, top + iconSize * 0.63f)
+                        lineTo(left + iconSize * 0.10f, top + iconSize * 0.63f)
+                        close()
+                    }
+                    drawPath(
+                        path = speakerBody,
+                        color = glyphColor,
+                        style = Stroke(
+                            width = glyphStroke,
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round
+                        )
+                    )
+
+                    // Dynamic sound wave arcs reflecting current volume level
+                    if (animatedProgress > 0.08f) {
+                        drawArc(
+                            color = glyphColor,
+                            startAngle = -42f,
+                            sweepAngle = 84f,
+                            useCenter = false,
+                            topLeft = Offset(left + iconSize * 0.44f, top + iconSize * 0.32f),
+                            size = Size(iconSize * 0.24f, iconSize * 0.36f),
+                            style = Stroke(width = glyphStroke, cap = StrokeCap.Round)
+                        )
+                    }
+                    if (animatedProgress > 0.52f) {
+                        drawArc(
+                            color = glyphColor,
+                            startAngle = -48f,
+                            sweepAngle = 96f,
+                            useCenter = false,
+                            topLeft = Offset(left + iconSize * 0.54f, top + iconSize * 0.17f),
+                            size = Size(iconSize * 0.36f, iconSize * 0.66f),
+                            style = Stroke(width = glyphStroke, cap = StrokeCap.Round)
+                        )
+                    }
+                }
             }
         }
     }

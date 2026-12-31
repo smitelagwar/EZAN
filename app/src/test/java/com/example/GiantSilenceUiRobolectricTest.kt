@@ -3,12 +3,14 @@ package com.example
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import com.example.audio.ActiveEzanPlayback
 import com.example.model.AnimationLevel
 import com.example.model.PrayerType
@@ -177,30 +179,30 @@ class GiantSilenceUiRobolectricTest {
         }
         composeTestRule.waitForIdle()
 
-        // Minimalist iOS volume bar omits visible "2 / 3" clutter while keeping exact state semantics
+        // Minimalist horizontal HUD capsule omits visible "2 / 3" clutter while keeping exact state semantics
         composeTestRule.onNodeWithTag("hardware_volume_step_label").assertDoesNotExist()
         composeTestRule.onNodeWithTag("hardware_volume_bar").assertIsDisplayed()
         assertEquals(2, com.example.audio.EzanAudioFocusPlayer.percentToHardwareStep(volumePercent, 3))
 
-        // Tap + once -> jumps straight to 3 / 3 (100%)
-        composeTestRule.onNodeWithTag("hardware_volume_plus").performClick()
+        // Slide to full (1.0f) -> jumps straight to 3 / 3 (100%)
+        composeTestRule.onNodeWithTag("hardware_volume_bar")
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(1.0f) }
         composeTestRule.waitForIdle()
         assertEquals(3, com.example.audio.EzanAudioFocusPlayer.percentToHardwareStep(volumePercent, 3))
         assertEquals(100, volumePercent)
 
-        // Tap - twice -> steps 3 -> 2 -> 1 cleanly
-        composeTestRule.onNodeWithTag("hardware_volume_minus").performClick()
-        composeTestRule.waitForIdle()
-        assertEquals(2, com.example.audio.EzanAudioFocusPlayer.percentToHardwareStep(volumePercent, 3))
-        composeTestRule.onNodeWithTag("hardware_volume_minus").performClick()
+        // Slide to minimum (0.0f) -> steps cleanly to 1 / 3
+        composeTestRule.onNodeWithTag("hardware_volume_bar")
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(0.0f) }
         composeTestRule.waitForIdle()
         assertEquals(1, com.example.audio.EzanAudioFocusPlayer.percentToHardwareStep(volumePercent, 3))
 
-        // Switch to a 10-step phone at step 8 -> + moves to step 9 (90%)
+        // Switch to a 10-step phone and slide to step 9 (normalized 8/9) -> 90%
         maxSteps = 10
         volumePercent = com.example.audio.EzanAudioFocusPlayer.hardwareStepToPercent(8, 10)
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("hardware_volume_plus").performClick()
+        composeTestRule.onNodeWithTag("hardware_volume_bar")
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(8f / 9f) }
         composeTestRule.waitForIdle()
         assertEquals(9, com.example.audio.EzanAudioFocusPlayer.percentToHardwareStep(volumePercent, 10))
         assertEquals(90, volumePercent)

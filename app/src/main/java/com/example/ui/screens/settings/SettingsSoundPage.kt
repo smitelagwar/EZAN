@@ -134,22 +134,19 @@ internal fun SettingsSoundPage(
                         )
                     }
                 }
-                SettingsGroupCard {
-                    VakitHardwareVolumeBar(
-                        title = "",
-                        volumePercent = prefs.ezanVolumePercent,
-                        maxSteps = state.volumeMaxSteps,
-                        onChangeVolumePercent = onChangeEzanVolumePercent,
-                        isPlayingPreview = state.playingSoundId != null,
-                        onPreviewClick = null,
-                        trackTestTag = "ezan_volume_slider",
-                        stepLabelTestTag = "ezan_volume_step_label",
-                        decreaseButtonTestTag = "ezan_volume_minus_btn",
-                        increaseButtonTestTag = "ezan_volume_plus_btn",
-                        previewButtonTestTag = "ezan_volume_test_btn",
-                        modifier = Modifier.padding(vertical = 8.dp)
-                    )
-                }
+                VakitHardwareVolumeBar(
+                    title = "",
+                    volumePercent = prefs.ezanVolumePercent,
+                    maxSteps = state.volumeMaxSteps,
+                    onChangeVolumePercent = onChangeEzanVolumePercent,
+                    isPlayingPreview = state.playingSoundId != null,
+                    onPreviewClick = null,
+                    trackTestTag = "ezan_volume_slider",
+                    stepLabelTestTag = "ezan_volume_step_label",
+                    decreaseButtonTestTag = "ezan_volume_minus_btn",
+                    increaseButtonTestTag = "ezan_volume_plus_btn",
+                    previewButtonTestTag = "ezan_volume_test_btn"
+                )
             }
         }
 

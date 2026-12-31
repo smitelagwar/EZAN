@@ -3,6 +3,7 @@ package com.example
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -10,6 +11,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import com.example.audio.EzanAudioFocusPlayer
 import com.example.model.AnimationLevel
 import com.example.model.UserPreferences
@@ -267,12 +269,17 @@ class SettingsHubUiRobolectricTest {
         composeTestRule.onNodeWithTag("ezan_volume_step_label").assertDoesNotExist()
         composeTestRule.onNodeWithTag("ezan_volume_slider").assertIsDisplayed()
         assertEquals(4, EzanAudioFocusPlayer.percentToHardwareStep(volumePercent, 7))
-        composeTestRule.onNodeWithTag("ezan_volume_plus_btn").performClick()
-        composeTestRule.waitForIdle()
-        assertEquals(5, EzanAudioFocusPlayer.percentToHardwareStep(volumePercent, 7))
 
-        composeTestRule.onNodeWithTag("ezan_volume_minus_btn").performClick()
+        // Slide progress to step 6 of 7 (normalized 5/6)
+        composeTestRule.onNodeWithTag("ezan_volume_slider")
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(5f / 6f) }
         composeTestRule.waitForIdle()
-        assertEquals(4, EzanAudioFocusPlayer.percentToHardwareStep(volumePercent, 7))
+        assertEquals(6, EzanAudioFocusPlayer.percentToHardwareStep(volumePercent, 7))
+
+        // Slide progress down to step 2 of 7 (normalized 1/6)
+        composeTestRule.onNodeWithTag("ezan_volume_slider")
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(1f / 6f) }
+        composeTestRule.waitForIdle()
+        assertEquals(2, EzanAudioFocusPlayer.percentToHardwareStep(volumePercent, 7))
     }
 }
