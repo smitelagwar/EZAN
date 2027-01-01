@@ -63,7 +63,7 @@ object LiveMapTileCache {
     private const val DISK_CACHE_BYTES = 28L * 1024L * 1024L
     private const val CACHE_DIR_NAME = "vakit_map_tiles_v2"
     private const val LEGACY_CACHE_DIR_NAME = "vakit_map_tiles_v1"
-    private const val USER_AGENT = "EzanVaktiTR/1.2 (com.aistudio.ezanvakti.qrmztx; Android)"
+    private const val USER_AGENT = "EzanVaktiTR/1.2 (com.aistudio.ezanvakti.nvkpwb; Android)"
 
     private val scope = CoroutineScope(
         SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, _ -> }

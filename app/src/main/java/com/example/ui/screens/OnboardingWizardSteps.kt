@@ -308,21 +308,37 @@ internal fun AudioStepContent(
 }
 
 /**
- * Step 4: Crystal-Clear iPhone-Settings-style Permissions Checklist.
- * Zero long explanations; every completed permission celebrates with a bouncing green checkmark.
+ * Step 4: Crystal-Clear, Well-Ordered iPhone-Settings-style Complete Permissions Hub.
+ * Groups all grantable permissions cleanly into:
+ * 1. Temel Alarm İzinleri (Bildirimler, Tam Zamanlı Alarm, Tam Ekran Alarm, Pil Optimizasyonu)
+ * 2. Ek İzinler (Rahatsız Etme Erişimi, Konum İzni, Android 16+ Canlı Bildirimler)
+ * 3. Cihaz / Marka İzinleri (All actionable OEM steps e.g. Xiaomi Autostart, Pil Tasarrufu, Kilit Ekranı Açılır Pencere + Uygulama Bilgileri)
+ * 4. Alarm Davranışı (Çalar Saat Modu)
  */
 @Composable
 internal fun PermissionsStepContent(
     state: VakitUiState,
     onRequestNotificationPermission: () -> Unit,
     onRequestExactAlarmPermission: () -> Unit,
+    onOpenFullScreenAlarmSettings: () -> Unit = {},
     onToggleUseAlarmClock: (Boolean) -> Unit,
     onOpenBatteryOptimizationSettings: () -> Unit,
+    onRequestDndPolicyAccess: () -> Unit = {},
+    onRequestLocationPermission: () -> Unit = {},
+    onOpenLiveUpdateSettings: () -> Unit = {},
+    onOpenOemStepSetting: (com.example.alarm.OemBatteryBrand, com.example.alarm.OemStepActionType, String) -> Unit = { _, _, _ -> },
+    onOpenAppDetailsSettings: () -> Unit = {},
     onContinue: () -> Unit
 ) {
     val context = LocalContext.current
     val requiresFullScreenPermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
-    val permissionFlags = buildList {
+    val supportsLiveUpdates = com.example.alarm.LiveCountdownNotificationHelper.supportsAndroid16LiveUpdates()
+    val oemProfile = state.oemBatteryProfile
+    val actionableOemSteps = remember(oemProfile) {
+        oemProfile.actionSteps.filter { it.buttonLabel != null }
+    }
+
+    val corePermissionFlags = buildList {
         add(state.hasNotificationPermission)
         add(state.canScheduleExactAlarms)
         if (requiresFullScreenPermission) {
@@ -330,9 +346,9 @@ internal fun PermissionsStepContent(
         }
         add(state.isIgnoringBatteryOptimizations)
     }
-    val totalCount = permissionFlags.size
-    val readyCount = permissionFlags.count { it }
-    val allReady = readyCount == totalCount
+    val totalCoreCount = corePermissionFlags.size
+    val readyCoreCount = corePermissionFlags.count { it }
+    val allCoreReady = readyCoreCount == totalCoreCount
 
     Column(
         modifier = Modifier
@@ -344,9 +360,9 @@ internal fun PermissionsStepContent(
                 .fillMaxWidth()
                 .weight(1f)
                 .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(4.dp))
 
             // Minimal Header + Animated Completion Pill
             Row(
@@ -364,7 +380,7 @@ internal fun PermissionsStepContent(
                 )
 
                 val pillBg by animateColorAsState(
-                    targetValue = if (allReady) {
+                    targetValue = if (allCoreReady) {
                         VakitBrandColors.EmeraldStart.copy(alpha = 0.16f)
                     } else {
                         VakitBrandColors.ObsidianCard
@@ -377,7 +393,7 @@ internal fun PermissionsStepContent(
                     color = pillBg,
                     border = BorderStroke(
                         1.dp,
-                        if (allReady) {
+                        if (allCoreReady) {
                             VakitBrandColors.EmeraldStart.copy(alpha = 0.45f)
                         } else {
                             VakitBrandColors.ObsidianBorder.copy(alpha = 0.6f)
@@ -388,7 +404,7 @@ internal fun PermissionsStepContent(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (allReady) {
+                        if (allCoreReady) {
                             Icon(
                                 painter = painterResource(R.drawable.ic_vakit_check),
                                 contentDescription = null,
@@ -398,22 +414,24 @@ internal fun PermissionsStepContent(
                             Spacer(modifier = Modifier.width(5.dp))
                         }
                         Text(
-                            text = if (allReady) "Tamamlandı" else "$readyCount / $totalCount",
+                            text = if (allCoreReady) "Temel İzinler Hazır" else "$readyCoreCount / $totalCoreCount Temel",
                             style = TabularTimeStyle.copy(
-                                fontSize = 13.sp,
+                                fontSize = 12.5.sp,
                                 fontWeight = FontWeight.SemiBold
                             ),
-                            color = if (allReady) VakitBrandColors.EmeraldEnd else VakitBrandColors.TextSecondary
+                            color = if (allCoreReady) VakitBrandColors.EmeraldEnd else VakitBrandColors.TextSecondary
                         )
                     }
                 }
             }
 
-            // Single iPhone-Settings Grouped Permissions Card
+            // 1. TEMEL ALARM İZİNLERİ
+            PermissionSectionHeader(title = "TEMEL ALARM İZİNLERİ")
             IosGroupedCard {
                 IosPermissionRow(
                     iconRes = R.drawable.ic_vakit_bell,
                     title = "Bildirimler",
+                    subtitle = "Vakit girdiğinde ezan ve uyarı gösterimi",
                     isReady = state.hasNotificationPermission,
                     actionLabel = "İzin Ver",
                     onAction = onRequestNotificationPermission,
@@ -423,6 +441,7 @@ internal fun PermissionsStepContent(
                 IosPermissionRow(
                     iconRes = R.drawable.ic_vakit_alarm,
                     title = "Tam Zamanlı Alarm",
+                    subtitle = "Saniyesi saniyesine vakit zamanlaması",
                     isReady = state.canScheduleExactAlarms,
                     actionLabel = "Aç",
                     onAction = onRequestExactAlarmPermission,
@@ -431,13 +450,12 @@ internal fun PermissionsStepContent(
                 if (requiresFullScreenPermission) {
                     IosInsetDivider(startPadding = 64.dp)
                     IosPermissionRow(
-                        iconRes = R.drawable.ic_vakit_bell,
+                        iconRes = R.drawable.ic_vakit_phone,
                         title = "Tam Ekran Alarm",
+                        subtitle = "Kilit ekranında tam ekran çalar saat",
                         isReady = state.canUseFullScreenIntent,
                         actionLabel = "Aç",
-                        onAction = {
-                            com.example.alarm.AlertPresentationPolicy.openFullScreenIntentSettings(context)
-                        },
+                        onAction = onOpenFullScreenAlarmSettings,
                         testTag = "oobe_perm_fullscreen_btn"
                     )
                 }
@@ -445,6 +463,7 @@ internal fun PermissionsStepContent(
                 IosPermissionRow(
                     iconRes = R.drawable.ic_vakit_battery,
                     title = "Pil Optimizasyonu",
+                    subtitle = "Uyku modunda alarmın engellenmemesi",
                     isReady = state.isIgnoringBatteryOptimizations,
                     actionLabel = "Aç",
                     onAction = onOpenBatteryOptimizationSettings,
@@ -452,12 +471,119 @@ internal fun PermissionsStepContent(
                 )
             }
 
-            // Clean Single Grouped Toggle Row
+            // 2. EK İZİNLER
+            Spacer(modifier = Modifier.height(2.dp))
+            PermissionSectionHeader(title = "EK İZİNLER")
+            IosGroupedCard {
+                IosPermissionRow(
+                    iconRes = R.drawable.ic_vakit_silent,
+                    title = "Rahatsız Etme Erişimi",
+                    subtitle = "Namazda telefonu otomatik sessize alma",
+                    isReady = state.hasDndPolicyAccess,
+                    actionLabel = "Aç",
+                    onAction = onRequestDndPolicyAccess,
+                    testTag = "oobe_perm_dnd_btn"
+                )
+                IosInsetDivider(startPadding = 64.dp)
+                IosPermissionRow(
+                    iconRes = R.drawable.ic_vakit_gps,
+                    title = "Konum İzni (GPS)",
+                    subtitle = "İl ve ilçeyi çevrimdışı otomatik algılar",
+                    isReady = state.hasLocationPermission,
+                    actionLabel = "İzin Ver",
+                    onAction = onRequestLocationPermission,
+                    testTag = "oobe_perm_location_btn"
+                )
+                if (supportsLiveUpdates) {
+                    IosInsetDivider(startPadding = 64.dp)
+                    IosPermissionRow(
+                        iconRes = R.drawable.ic_vakit_sparkle,
+                        title = "Canlı Bildirimler",
+                        subtitle = "Durum çubuğunda canlı vakit sayacı",
+                        isReady = state.canPostPromotedLiveUpdates,
+                        actionLabel = "Aç",
+                        onAction = onOpenLiveUpdateSettings,
+                        testTag = "oobe_perm_live_btn"
+                    )
+                }
+            }
+
+            // 3. CİHAZ / MARKA İZİNLERİ (Xiaomi, Samsung, Huawei, Oppo, Vivo, or Generic App Info)
+            Spacer(modifier = Modifier.height(2.dp))
+            val oemHeaderTitle = if (oemProfile.isAggressiveOem) {
+                "${oemProfile.brand.shortLabel.uppercase(java.util.Locale("tr", "TR"))} CİHAZ İZİNLERİ"
+            } else {
+                "UYGULAMA SİSTEM AYARLARI"
+            }
+            PermissionSectionHeader(title = oemHeaderTitle)
+            IosGroupedCard {
+                actionableOemSteps.forEachIndexed { index, step ->
+                    if (index > 0) {
+                        IosInsetDivider(startPadding = 64.dp)
+                    }
+                    val stepCompleted = step.id in state.preferences.completedOemSteps
+                    val (stepIcon, shortTitle, shortSub) = when (step.actionType) {
+                        com.example.alarm.OemStepActionType.AUTOSTART -> Triple(
+                            R.drawable.ic_vakit_sync,
+                            "Otomatik Başlatma",
+                            "Arka planda ezanın kesintisiz başlaması"
+                        )
+                        com.example.alarm.OemStepActionType.BATTERY_SAVER -> Triple(
+                            R.drawable.ic_vakit_battery,
+                            "Pil Tasarrufu: Kısıtlama Yok",
+                            "Cihaz pil yöneticisinin alarmı kapatmaması"
+                        )
+                        com.example.alarm.OemStepActionType.LOCK_SCREEN_POPUP -> Triple(
+                            R.drawable.ic_vakit_phone,
+                            "Kilit Ekranı Açılır Pencere",
+                            "Kilitli ekranda tam ekran alarmın açılması"
+                        )
+                        else -> Triple(
+                            R.drawable.ic_vakit_info,
+                            step.title,
+                            "Uygulama izinleri ve arka plan kontrolü"
+                        )
+                    }
+                    IosPermissionRow(
+                        iconRes = stepIcon,
+                        title = shortTitle,
+                        subtitle = shortSub,
+                        isReady = stepCompleted,
+                        readyLabel = "Açıldı",
+                        actionLabel = "Aç",
+                        onAction = {
+                            onOpenOemStepSetting(oemProfile.brand, step.actionType, step.id)
+                        },
+                        testTag = "oobe_oem_${step.id}_btn"
+                    )
+                }
+
+                // Always offer a direct App Info row if the OEM list didn't already include APP_INFO
+                if (actionableOemSteps.none { it.actionType == com.example.alarm.OemStepActionType.APP_INFO }) {
+                    if (actionableOemSteps.isNotEmpty()) {
+                        IosInsetDivider(startPadding = 64.dp)
+                    }
+                    IosPermissionRow(
+                        iconRes = R.drawable.ic_vakit_info,
+                        title = "Uygulama Bilgileri",
+                        subtitle = "Tüm sistem izinlerini tek ekranda gör",
+                        isReady = false,
+                        actionLabel = "Aç",
+                        onAction = onOpenAppDetailsSettings,
+                        testTag = "oobe_perm_app_info_btn"
+                    )
+                }
+            }
+
+            // 4. ALARM DAVRANIŞI
+            Spacer(modifier = Modifier.height(2.dp))
+            PermissionSectionHeader(title = "ALARM DAVRANIŞI")
             IosGroupedCard {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .heightIn(min = 64.dp)
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     val active = state.preferences.useAlarmClockForPrayers
@@ -471,15 +597,26 @@ internal fun PermissionsStepContent(
                         }
                     )
                     Spacer(modifier = Modifier.width(12.dp))
-                    Text(
-                        text = "Çalar Saat Modu",
-                        style = MaterialTheme.typography.titleSmall.copy(
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Medium
-                        ),
-                        color = VakitBrandColors.TextPrimary,
-                        modifier = Modifier.weight(1f)
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Çalar Saat Modu",
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium
+                            ),
+                            color = VakitBrandColors.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "Derin uykuda bile en yüksek öncelikle çalar",
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                            color = VakitBrandColors.TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
                     Switch(
                         checked = active,
                         onCheckedChange = onToggleUseAlarmClock,
@@ -489,74 +626,7 @@ internal fun PermissionsStepContent(
                 }
             }
 
-            // Aggressive OEM (Xiaomi MIUI/HyperOS, Samsung, Huawei, Oppo, Vivo) critical shortcut card
-            val oemProfile = remember { com.example.alarm.BatteryHealthHelper.detectCurrentOemProfile() }
-            if (oemProfile.isAggressiveOem) {
-                val quickSteps = remember(oemProfile) {
-                    oemProfile.actionSteps.filter {
-                        it.actionType == com.example.alarm.OemStepActionType.AUTOSTART ||
-                            it.actionType == com.example.alarm.OemStepActionType.LOCK_SCREEN_POPUP
-                    }
-                }
-                if (quickSteps.isNotEmpty()) {
-                    IosGroupedCard {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = "${oemProfile.displayName} İçin Önerilen",
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = FontWeight.SemiBold,
-                                    letterSpacing = 0.2.sp
-                                ),
-                                color = VakitBrandColors.EmeraldEnd
-                            )
-                            Text(
-                                text = "Vakit geldiğinde tam ekran alarmın kesintisiz açılması için aşağıdaki cihaz izinlerini açın.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = VakitBrandColors.TextSecondary
-                            )
-                            quickSteps.forEach { step ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Text(
-                                        text = step.title,
-                                        style = MaterialTheme.typography.bodyMedium.copy(
-                                            fontWeight = FontWeight.Medium
-                                        ),
-                                        color = VakitBrandColors.TextPrimary,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    TextButton(
-                                        onClick = {
-                                            com.example.alarm.BatteryHealthHelper.openOemStepSetting(
-                                                context = context,
-                                                brand = oemProfile.brand,
-                                                actionType = step.actionType
-                                            )
-                                        },
-                                        modifier = Modifier
-                                            .heightIn(min = 48.dp)
-                                            .testTag("oobe_oem_${step.id}_btn")
-                                    ) {
-                                        Text(
-                                            text = step.buttonLabel ?: "Aç",
-                                            color = VakitBrandColors.EmeraldEnd,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            Spacer(modifier = Modifier.height(6.dp))
         }
 
         Spacer(modifier = Modifier.height(10.dp))
@@ -567,6 +637,20 @@ internal fun PermissionsStepContent(
             testTag = "oobe_permissions_next_btn"
         )
     }
+}
+
+@Composable
+private fun PermissionSectionHeader(title: String) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.labelSmall.copy(
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.7.sp
+        ),
+        color = VakitBrandColors.TextSecondary.copy(alpha = 0.85f),
+        modifier = Modifier.padding(start = 6.dp, top = 2.dp)
+    )
 }
 
 /**
@@ -978,7 +1062,9 @@ private fun IosSoundRow(
 private fun IosPermissionRow(
     @DrawableRes iconRes: Int,
     title: String,
+    subtitle: String? = null,
     isReady: Boolean,
+    readyLabel: String = "Hazır",
     actionLabel: String,
     onAction: () -> Unit,
     testTag: String
@@ -994,12 +1080,26 @@ private fun IosPermissionRow(
         previousReady = isReady
     }
 
+    val rowInteractionSource = remember { MutableInteractionSource() }
+    val pressed by rowInteractionSource.collectIsPressedAsState()
+    val btnScale by animateFloatAsState(
+        targetValue = if (pressed && !isReady) 0.95f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        label = "perm_btn_scale"
+    )
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 64.dp)
             .background(VakitBrandColors.EmeraldStart.copy(alpha = flashAlpha.value))
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .clickable(
+                interactionSource = rowInteractionSource,
+                indication = androidx.compose.material3.ripple(color = VakitBrandColors.EmeraldStart),
+                onClick = onAction
+            )
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically
     ) {
         IosIconBox(
@@ -1014,17 +1114,27 @@ private fun IosPermissionRow(
 
         Spacer(modifier = Modifier.width(12.dp))
 
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleSmall.copy(
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Medium
-            ),
-            color = VakitBrandColors.TextPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f)
-        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium
+                ),
+                color = VakitBrandColors.TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                    color = VakitBrandColors.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
 
         Spacer(modifier = Modifier.width(10.dp))
 
@@ -1046,20 +1156,18 @@ private fun IosPermissionRow(
         ) { granted ->
             if (granted) {
                 Row(
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(testTag),
+                    modifier = Modifier.heightIn(min = 36.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Hazır",
+                        text = readyLabel,
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                         color = VakitBrandColors.EmeraldEnd
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Box(
                         modifier = Modifier
-                            .size(26.dp)
+                            .size(24.dp)
                             .background(VakitBrandColors.EmeraldStart, CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
@@ -1067,37 +1175,23 @@ private fun IosPermissionRow(
                             painter = painterResource(R.drawable.ic_vakit_check),
                             contentDescription = null,
                             tint = VakitBrandColors.ObsidianDeep,
-                            modifier = Modifier.size(15.dp)
+                            modifier = Modifier.size(14.dp)
                         )
                     }
                 }
             } else {
-                val interactionSource = remember { MutableInteractionSource() }
-                val pressed by interactionSource.collectIsPressedAsState()
-                val btnScale by animateFloatAsState(
-                    targetValue = if (pressed) 0.94f else 1f,
-                    animationSpec = spring(stiffness = Spring.StiffnessMedium),
-                    label = "perm_btn_scale"
-                )
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = VakitBrandColors.GunPaper,
                     modifier = Modifier
-                        .heightIn(min = 48.dp)
+                        .heightIn(min = 36.dp)
                         .graphicsLayer {
                             scaleX = btnScale
                             scaleY = btnScale
                         }
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable(
-                            interactionSource = interactionSource,
-                            indication = androidx.compose.material3.ripple(color = VakitBrandColors.ObsidianDeep),
-                            onClick = onAction
-                        )
-                        .testTag(testTag)
                 ) {
                     Box(
-                        modifier = Modifier.padding(horizontal = 16.dp),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(

@@ -43,7 +43,8 @@ class AppContainer(context: Context) {
             turkiyeApiFallback = turkiyeApiFallback,
             photonApi = photonSearchApi,
             nominatimApi = placeSearchApi,
-            overpassApi = overpassApi
+            overpassApi = overpassApi,
+            appContext = appContext
         )
     }
 
@@ -89,6 +90,12 @@ class VakitApplication : Application() {
         runCatching { com.example.data.remote.SharedHttpClient.initialize(this) }
         container = AppContainer(this)
         appScope.launch {
+            runCatching {
+                com.example.data.TurkeyBoundaryRepository.ensureProvincesLoaded(this@VakitApplication)
+            }
+            runCatching {
+                com.example.data.OfflineTurkeySettlementCatalog.warmupAsync(this@VakitApplication)
+            }
             runCatching {
                 com.example.ui.util.AppBrightnessController.warmup(this@VakitApplication)
             }

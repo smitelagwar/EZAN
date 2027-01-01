@@ -90,16 +90,14 @@ object AlertPresentationPolicy {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             val intent = Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT).apply {
                 data = Uri.parse("package:${context.packageName}")
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            if (runCatching { context.startActivity(intent); true }.getOrDefault(false)) {
+            if (BatteryHealthHelper.launchInHostTask(context, intent)) {
                 return
             }
         }
         val fallback = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
             putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        runCatching { context.startActivity(fallback) }
+        BatteryHealthHelper.launchInHostTask(context, fallback)
     }
 }

@@ -340,7 +340,13 @@ object BoundaryGeometryCodec {
     fun readFeaturesFromFile(file: File): List<AdminBoundaryFeature>? {
         if (!file.exists() || file.length() < 12L) return null
         return runCatching {
-            DataInputStream(BufferedInputStream(FileInputStream(file), 16 * 1024)).use { inp ->
+            FileInputStream(file).use { readFeaturesFromStream(it) }
+        }.getOrNull()
+    }
+
+    fun readFeaturesFromStream(inputStream: java.io.InputStream): List<AdminBoundaryFeature>? {
+        return runCatching {
+            DataInputStream(BufferedInputStream(inputStream, 16 * 1024)).use { inp ->
                 val magic = inp.readInt()
                 val version = inp.readInt()
                 if (magic != MAGIC || version != FORMAT_VERSION) return@use null

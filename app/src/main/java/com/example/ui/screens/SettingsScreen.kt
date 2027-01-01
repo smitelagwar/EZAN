@@ -1,17 +1,6 @@
 package com.example.ui.screens
 
-import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -19,6 +8,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -46,9 +37,9 @@ import com.example.model.LiveNotificationStyle
 import com.example.model.PrayerType
 import com.example.model.ThemeMode
 import com.example.ui.VakitUiState
+import com.example.ui.components.InteractiveSwipeBackStack
 import com.example.ui.components.PrayerAlertSheetTab
 import com.example.ui.components.VakitBrandColors
-import com.example.ui.components.VakitMotionEase
 import com.example.ui.components.vakitSuccessGreen
 import com.example.ui.screens.settings.SettingsActionRow
 import com.example.ui.screens.settings.SettingsAdvancedPage
@@ -66,7 +57,6 @@ import com.example.ui.screens.settings.SettingsSilenceOptionsPage
 import com.example.ui.screens.settings.SettingsSoundPage
 import com.example.ui.screens.settings.SettingsSpecialDaysPage
 import com.example.ui.screens.settings.SettingsSubPageTopBar
-import com.example.ui.theme.LocalAnimationLevel
 
 enum class SettingsCategory(
     val key: String,
@@ -208,48 +198,47 @@ fun SettingsScreen(
     onChangeTemkinOffset: (Int) -> Unit,
     onReopenOnboardingWizard: () -> Unit,
     onResetApp: () -> Unit,
+    canSwipeBackFromRoot: Boolean = false,
+    onRootSwipeProgressChange: (Float) -> Unit = {},
+    onRootSwipeBackCommit: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    var activeSubPage by rememberSaveable { mutableStateOf<SettingsCategory?>(null) }
-    val animLevel = LocalAnimationLevel.current
-
-    BackHandler(enabled = activeSubPage != null) {
-        activeSubPage = null
-    }
-
-    AnimatedContent(
-        targetState = activeSubPage,
-        modifier = modifier.fillMaxSize(),
-        transitionSpec = {
-            if (!animLevel.allowsMotion) {
-                EnterTransition.None togetherWith ExitTransition.None
-            } else if (!animLevel.allowsRichMotion) {
-                fadeIn(tween(animLevel.duration(160, 100))) togetherWith fadeOut(tween(animLevel.duration(110, 70)))
-            } else {
-                val drillingIn = targetState != null && initialState == null
-                val enter = slideInHorizontally(tween(210, easing = VakitMotionEase)) { w ->
-                    if (drillingIn) w / 4 else -w / 5
-                } + fadeIn(tween(180, easing = VakitMotionEase))
-                val exit = slideOutHorizontally(tween(150, easing = FastOutSlowInEasing)) { w ->
-                    if (drillingIn) -w / 6 else w / 5
-                } + fadeOut(tween(120))
-                enter togetherWith exit
+    // Saved full backstack of Settings sub-pages (supports nested drilldowns e.g. Device -> Silence)
+    var backStackKeys by rememberSaveable { mutableStateOf("") }
+    val backStack = remember(backStackKeys) {
+        if (backStackKeys.isBlank()) {
+            emptyList()
+        } else {
+            backStackKeys.split(",").mapNotNull { key ->
+                SettingsCategory.entries.firstOrNull { it.key == key }
             }
+        }
+    }
+    val hubListState = rememberLazyListState()
+
+    InteractiveSwipeBackStack(
+        backStack = backStack,
+        onBackStackChange = { updated ->
+            backStackKeys = updated.joinToString(",") { it.key }
         },
-        label = "settings_drilldown_transition"
-    ) { page ->
-        if (page == null) {
+        canSwipeBackFromRoot = canSwipeBackFromRoot,
+        onRootSwipeProgressChange = onRootSwipeProgressChange,
+        onRootSwipeBackCommit = onRootSwipeBackCommit,
+        modifier = modifier.fillMaxSize(),
+        rootContent = { push ->
             SettingsHubContent(
                 state = state,
-                onOpenSubPage = { activeSubPage = it },
+                listState = hubListState,
+                onOpenSubPage = { push(it) },
                 onPreviewSilenceScreen = onPreviewSilenceScreen,
                 onSendTestNotification = onSendTestNotification
             )
-        } else {
+        },
+        pageContent = { page, push, pop ->
             Column(modifier = Modifier.fillMaxSize()) {
                 SettingsSubPageTopBar(
                     title = stringResource(page.labelRes),
-                    onBack = { activeSubPage = null }
+                    onBack = pop
                 )
                 when (page) {
                     SettingsCategory.EZAN_SOUND -> SettingsSoundPage(
@@ -339,9 +328,9 @@ fun SettingsScreen(
                         onToggleAlarmAudioStream = onToggleAlarmAudioStream,
                         onReopenOnboardingWizard = onReopenOnboardingWizard,
                         onResetApp = onResetApp,
-                        onOpenSilenceOptions = { activeSubPage = SettingsCategory.SILENCE_OPTIONS },
+                        onOpenSilenceOptions = { push(SettingsCategory.SILENCE_OPTIONS) },
                         onSync30Days = onSync30Days,
-                        onOpenSoundSettings = { activeSubPage = SettingsCategory.EZAN_SOUND },
+                        onOpenSoundSettings = { push(SettingsCategory.EZAN_SOUND) },
                         onSendTestNotification = onSendTestNotification,
                         onToggleOemStepCompleted = onToggleOemStepCompleted,
                         modifier = Modifier.weight(1f)
@@ -396,12 +385,13 @@ fun SettingsScreen(
                 }
             }
         }
-    }
+    )
 }
 
 @Composable
 private fun SettingsHubContent(
     state: VakitUiState,
+    listState: LazyListState,
     onOpenSubPage: (SettingsCategory) -> Unit,
     onPreviewSilenceScreen: () -> Unit,
     onSendTestNotification: () -> Unit
@@ -465,6 +455,7 @@ private fun SettingsHubContent(
     }
 
     LazyColumn(
+        state = listState,
         modifier = Modifier
             .fillMaxSize()
             .testTag("settings_list"),

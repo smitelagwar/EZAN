@@ -42,7 +42,7 @@ object TurkeyBoundaryRepository {
     private const val DIR_NAME = "vakit_boundaries_v2"
     private const val LEGACY_DIR_NAME = "vakit_boundaries_v1"
     private const val ADM1_FILE = "adm1_provinces.bin"
-    private const val USER_AGENT = "EzanVaktiTR/1.2 (com.aistudio.ezanvakti.qrmztx; Android)"
+    private const val USER_AGENT = "EzanVaktiTR/1.2 (com.aistudio.ezanvakti.nvkpwb; Android)"
     private const val MAX_BOUNDARY_RESPONSE_BYTES = 4 * 1024 * 1024 // 4 MB safety cap against OOM
 
     private const val GEOBOUNDARIES_ADM1_META = "https://www.geoboundaries.org/api/current/gbOpen/TUR/ADM1/"
@@ -189,8 +189,8 @@ object TurkeyBoundaryRepository {
     }
 
     /**
-     * Loads all 81 Turkish province boundaries (ADM1) from binary disk cache (< 3 ms) or
-     * fetches them once from a fast, accurate keyless GeoJSON source and persists them offline.
+     * Loads all 81 Turkish province boundaries (ADM1) 100% OFFLINE from bundled binary asset
+     * (`assets/boundaries/adm1_provinces.bin`, < 3 ms, zero network requests).
      */
     suspend fun ensureProvincesLoaded(context: Context): List<AdminBoundaryFeature> =
         withContext(Dispatchers.IO) {
@@ -201,25 +201,22 @@ object TurkeyBoundaryRepository {
                 val again = _provinces.value
                 if (again.size >= 75) return@withLock again
 
+                val bundled = runCatching {
+                    context.applicationContext.assets.open("boundaries/$ADM1_FILE").use { stream ->
+                        BoundaryGeometryCodec.readFeaturesFromStream(stream)
+                    }
+                }.getOrNull()?.takeIf { it.size >= 75 }
+
+                if (bundled != null) {
+                    _provinces.value = bundled
+                    return@withLock bundled
+                }
+
+                // Fallback to any previously cached local binary file (never hits network)
                 val diskFile = File(boundaryDir(context), ADM1_FILE)
                 BoundaryGeometryCodec.readFeaturesFromFile(diskFile)?.takeIf { it.size >= 75 }?.let { cached ->
                     _provinces.value = cached
                     return@withLock cached
-                }
-
-                // 1) Prefer crisp, fast Turkish 81-province GeoJSON (~350 KB, accurate coastlines & plate codes)
-                val downloaded = fetchText(FALLBACK_PROVINCES_GEOJSON)
-                    ?.let { parseProvinceFeatureCollection(it) }
-                    ?.takeIf { it.size >= 75 }
-                    // 2) Fallback to geoBoundaries full-resolution ADM1 geometry (never coarse simplified first)
-                    ?: fetchGeoBoundariesGeoJson(GEOBOUNDARIES_ADM1_META)
-                        ?.let { parseProvinceFeatureCollection(it) }
-                        ?.takeIf { it.size >= 75 }
-
-                if (downloaded != null) {
-                    runCatching { BoundaryGeometryCodec.writeFeaturesToFile(diskFile, downloaded) }
-                    _provinces.value = downloaded
-                    return@withLock downloaded
                 }
 
                 _provinces.value
@@ -227,9 +224,9 @@ object TurkeyBoundaryRepository {
         }
 
     /**
-     * Loads the exact OpenStreetMap HD province boundary (`admin_level=4`) AND all of its
-     * internal district boundaries (`admin_level=6`) from the exact same OSM query & simplification
-     * tolerance so the province perimeter and every district border align to sub-pixel precision.
+     * Loads all internal district boundaries (`ADM2`) for any of Turkey's 81 provinces 100% OFFLINE
+     * from bundled binary assets (`assets/boundaries/adm2_pXX.bin`, ~1 ms, zero network requests),
+     * matching the exact simplification tolerance and snapshot of `adm1_provinces.bin`.
      */
     suspend fun loadDistrictBoundariesForProvince(
         context: Context,
@@ -240,12 +237,6 @@ object TurkeyBoundaryRepository {
             districtLru.get(plate)?.takeIf { it.isNotEmpty() }
         }
         if (cachedMem != null) {
-            // Warm HD province cache from disk outside districtLru lock so UI peekDistrictBoundaries never blocks on I/O
-            if (synchronized(hdProvinceLru) { hdProvinceLru.get(plate) } == null) {
-                BoundaryGeometryCodec.readFeaturesFromFile(adm1HdFile(context, plate))?.firstOrNull()?.let { hd ->
-                    synchronized(hdProvinceLru) { hdProvinceLru.put(plate, hd) }
-                }
-            }
             return@withContext cachedMem
         }
 
@@ -255,53 +246,40 @@ object TurkeyBoundaryRepository {
                 districtLru.get(plate)?.takeIf { it.isNotEmpty() }?.let { return@withLock it }
             }
 
-            // 1) Fast per-province binary disk cache (< 2 ms)
-            val hdDisk = adm1HdFile(context, plate)
-            val disk = adm2File(context, plate)
-            BoundaryGeometryCodec.readFeaturesFromFile(hdDisk)?.firstOrNull()?.let { cachedHd ->
-                synchronized(hdProvinceLru) { hdProvinceLru.put(plate, cachedHd) }
+            // Ensure matching ADM1 province geometry is warm for sub-pixel perimeter alignment
+            val provincesList = ensureProvincesLoaded(context)
+            provincesList.firstOrNull { it.plateCode == plate }?.let { provFeature ->
+                synchronized(hdProvinceLru) { hdProvinceLru.put(plate, provFeature) }
             }
+
+            // 1) Bundled 100% offline ADM2 asset (< 1.5 ms, zero network calls)
+            val assetName = String.format(Locale.US, "boundaries/adm2_p%02d.bin", plate)
+            val bundled = runCatching {
+                context.applicationContext.assets.open(assetName).use { stream ->
+                    BoundaryGeometryCodec.readFeaturesFromStream(stream)
+                }
+            }.getOrNull()?.takeIf { it.isNotEmpty() }
+
+            if (bundled != null) {
+                synchronized(districtLru) { districtLru.put(plate, bundled) }
+                _districtCacheVersion.value = _districtCacheVersion.value + 1
+                return@withLock bundled
+            }
+
+            // 2) Fallback to any legacy local disk cache (never hits network)
+            val disk = adm2File(context, plate)
             BoundaryGeometryCodec.readFeaturesFromFile(disk)?.takeIf { it.isNotEmpty() }?.let { cached ->
                 synchronized(districtLru) { districtLru.put(plate, cached) }
                 _districtCacheVersion.value = _districtCacheVersion.value + 1
                 return@withLock cached
             }
 
-            val lastFail = failedDistrictLookup[plate]
-            if (lastFail != null && System.currentTimeMillis() - lastFail < 15_000L) {
-                return@withLock emptyList()
-            }
-
-            val provincesList = ensureProvincesLoaded(context)
-            val provFeature = provincesList.firstOrNull { it.plateCode == plate }
-
-            // 2) Single unified Overpass query returning BOTH exact OSM province (admin_level=4)
-            //    and its internal districts (admin_level=6) at matching sub-pixel precision!
-            val (hdProvince, fromOverpass) = fetchProvinceAndDistrictsOverpass(province, provFeature)
-            if (hdProvince != null) {
-                runCatching { BoundaryGeometryCodec.writeFeaturesToFile(hdDisk, listOf(hdProvince)) }
-                synchronized(hdProvinceLru) { hdProvinceLru.put(plate, hdProvince) }
-            }
-            if (fromOverpass.isNotEmpty()) {
-                runCatching { BoundaryGeometryCodec.writeFeaturesToFile(disk, fromOverpass) }
-                synchronized(districtLru) { districtLru.put(plate, fromOverpass) }
-                failedDistrictLookup.remove(plate)
-                _districtCacheVersion.value = _districtCacheVersion.value + 1
-                return@withLock fromOverpass
-            }
-
-            if (hdProvince != null) {
-                _districtCacheVersion.value = _districtCacheVersion.value + 1
-            }
-
-            failedDistrictLookup[plate] = System.currentTimeMillis()
             emptyList()
         }
     }
 
     /**
-     * Surgical fallback to fetch a single district polygon via Nominatim if Overpass/ADM2
-     * did not yet contain that district.
+     * 100% offline district boundary lookup using the bundled province ADM2 binary pack (~1 ms).
      */
     suspend fun loadSingleDistrictBoundary(
         context: Context,
@@ -309,39 +287,48 @@ object TurkeyBoundaryRepository {
         districtName: String
     ): AdminBoundaryFeature? = withContext(Dispatchers.IO) {
         val norm = TurkishSearchMatcher.normalize(districtName)
-        peekDistrictBoundaries(province.plateCode).firstOrNull {
+        if (norm.isBlank()) return@withContext null
+        val districts = loadDistrictBoundariesForProvince(context, province)
+        districts.firstOrNull {
             matchesAdminName(it.normalizedName, norm, province.province)
-        }?.let { return@withContext it }
-
-        val key = "dist_${province.plateCode}_$norm"
-        synchronized(localityLru) {
-            localityLru.get(key)?.let { return@withContext it }
         }
-
-        val query = if (districtName.equals("Merkez", ignoreCase = true)) {
-            "${province.province} Merkez, ${province.province}, Türkiye"
-        } else {
-            "$districtName, ${province.province}, Türkiye"
-        }
-        val fetched = fetchNominatimPolygon(
-            query = query,
-            level = BoundaryAdminLevel.DISTRICT,
-            plateCode = province.plateCode,
-            displayName = districtName,
-            hintLat = province.latitude,
-            hintLon = province.longitude,
-            maxDistanceDeg = 2.0,
-            simplifyToleranceDeg = 0.0008
-        )
-        if (fetched != null) {
-            synchronized(localityLru) { localityLru.put(key, fetched) }
-        }
-        fetched
     }
 
     /**
-     * Loads subtle neighborhood / village (mahalle / köy / belde) boundary outlines inside
-     * the active district's bounding box (capped at 45 features & simplified for 60 FPS on low-end phones).
+     * 100% offline GPS point-in-polygon resolver using bundled ADM1 (81 provinces) + ADM2 (990 districts).
+     * Resolves exact Turkish İl and İlçe in < 3 ms with zero online Geocoder/network calls.
+     */
+    suspend fun findProvinceAndDistrictAt(
+        context: Context,
+        latitude: Double,
+        longitude: Double
+    ): Pair<TurkishCity, String?>? = withContext(Dispatchers.IO) {
+        if (!latitude.isFinite() || !longitude.isFinite()) return@withContext null
+        if (latitude !in 35.4..42.5 || longitude !in 25.4..45.2) return@withContext null
+
+        val wx = WebMercator.lonToWorldX(longitude).toFloat()
+        val wy = WebMercator.latToWorldY(latitude).toFloat()
+
+        val provincesList = ensureProvincesLoaded(context)
+        val matchedProvFeature = provincesList.firstOrNull { it.containsWorldPoint(wx, wy) }
+            ?: provincesList.minByOrNull { it.distanceSqToCenter(wx, wy) }
+            ?: return@withContext null
+
+        val plate = matchedProvFeature.plateCode ?: return@withContext null
+        val province = TurkeyCitiesData.findByPlateCode(plate)
+        val districtFeatures = loadDistrictBoundariesForProvince(context, province)
+        val matchedDistFeature = districtFeatures.firstOrNull { it.containsWorldPoint(wx, wy) }
+            ?: districtFeatures.minByOrNull { it.distanceSqToCenter(wx, wy) }
+
+        val canonicalDistrict = matchedDistFeature?.name?.let { rawName ->
+            TurkeyDistrictsCatalog.canonicalizeDistrictName(rawName, province)
+                ?: rawName.takeIf { it.isNotBlank() }
+        }
+        province to canonicalDistrict
+    }
+
+    /**
+     * Offline-only stub: sub-locality outlines stay cached-only and never perform online Overpass calls.
      */
     suspend fun loadSubLocalitiesForDistrict(
         context: Context,
@@ -354,54 +341,11 @@ object TurkeyBoundaryRepository {
         synchronized(subLocalityLru) {
             subLocalityLru.get(memKey)?.let { return@withContext it }
         }
-
-        val lock = subLocalityLocks.getOrPut(memKey) { Mutex() }
-        lock.withLock {
-            synchronized(subLocalityLru) {
-                subLocalityLru.get(memKey)?.let { return@withLock it }
-            }
-            val disk = subLocalityFile(context, province.plateCode, distNorm)
-            BoundaryGeometryCodec.readFeaturesFromFile(disk)?.takeIf { it.isNotEmpty() }?.let { cached ->
-                synchronized(subLocalityLru) { subLocalityLru.put(memKey, cached) }
-                return@withLock cached
-            }
-
-            if (districtFeature == null) return@withLock emptyList()
-            val south = WebMercator.worldYToLat(districtFeature.maxWy.toDouble())
-            val north = WebMercator.worldYToLat(districtFeature.minWy.toDouble())
-            val west = WebMercator.worldXToLon(districtFeature.minWx.toDouble())
-            val east = WebMercator.worldXToLon(districtFeature.maxWx.toDouble())
-            // Skip absurdly wide bboxes to protect low-end phones
-            if ((north - south) > 1.8 || (east - west) > 2.2) return@withLock emptyList()
-
-            val query = String.format(
-                Locale.US,
-                "[out:json][timeout:10];relation[\"boundary\"=\"administrative\"][\"admin_level\"=\"8\"](%.4f,%.4f,%.4f,%.4f);out geom 45;",
-                south,
-                west,
-                north,
-                east
-            )
-            val json = fetchOverpass(query) ?: return@withLock emptyList()
-            val parsed = parseOverpassRelations(
-                jsonText = json,
-                level = BoundaryAdminLevel.LOCALITY,
-                plateCode = province.plateCode,
-                parentBoundary = districtFeature,
-                simplifyToleranceDeg = 0.0006,
-                maxPointsPerRing = 64
-            )
-            if (parsed.isNotEmpty()) {
-                runCatching { BoundaryGeometryCodec.writeFeaturesToFile(disk, parsed) }
-                synchronized(subLocalityLru) { subLocalityLru.put(memKey, parsed) }
-            }
-            parsed
-        }
+        emptyList()
     }
 
     /**
-     * Loads the exact boundary polygon for a specific Köy, Mahalle, or Belde via local binary cache
-     * or keyless Nominatim `polygon_geojson=1`, validated against the province/district region.
+     * Offline-only locality boundary lookup: never issues online Nominatim calls.
      */
     suspend fun loadLocalityBoundary(
         context: Context,
@@ -414,68 +358,9 @@ object TurkeyBoundaryRepository {
         val distNorm = TurkishSearchMatcher.normalize(districtName.orEmpty())
         val locNorm = TurkishSearchMatcher.normalize(localityName)
         if (locNorm.isBlank()) return@withContext null
-
         val memKey = "${province.plateCode}_${distNorm}_$locNorm"
         synchronized(localityLru) {
-            localityLru.get(memKey)?.let { return@withContext it }
-        }
-
-        // Check if already present in the district's sub-locality list
-        val subKey = "${province.plateCode}_$distNorm"
-        synchronized(subLocalityLru) {
-            subLocalityLru.get(subKey)?.firstOrNull {
-                matchesAdminName(it.normalizedName, locNorm, null)
-            }
-        }?.let { match ->
-            synchronized(localityLru) { localityLru.put(memKey, match) }
-            return@withContext match
-        }
-
-        val lock = localityLocks.getOrPut(memKey) { Mutex() }
-        lock.withLock {
-            synchronized(localityLru) {
-                localityLru.get(memKey)?.let { return@withLock it }
-            }
-            val disk = localityFile(context, province.plateCode, distNorm, locNorm)
-            BoundaryGeometryCodec.readFeaturesFromFile(disk)?.firstOrNull()?.let { cached ->
-                synchronized(localityLru) { localityLru.put(memKey, cached) }
-                return@withLock cached
-            }
-
-            val lastFail = failedLocalityLookup[memKey]
-            if (lastFail != null && System.currentTimeMillis() - lastFail < 30_000L) {
-                return@withLock null
-            }
-
-            val query = buildString {
-                append(localityName)
-                if (!districtName.isNullOrBlank() && !districtName.equals("Merkez", ignoreCase = true)) {
-                    append(", ")
-                    append(districtName)
-                }
-                append(", ")
-                append(province.province)
-                append(", Türkiye")
-            }
-
-            val fetched = fetchNominatimPolygon(
-                query = query,
-                level = BoundaryAdminLevel.LOCALITY,
-                plateCode = province.plateCode,
-                displayName = localityName,
-                hintLat = if (hintLat.isFinite()) hintLat else province.latitude,
-                hintLon = if (hintLon.isFinite()) hintLon else province.longitude,
-                maxDistanceDeg = 1.2,
-                simplifyToleranceDeg = 0.0004
-            )
-            if (fetched != null) {
-                runCatching { BoundaryGeometryCodec.writeFeaturesToFile(disk, listOf(fetched)) }
-                synchronized(localityLru) { localityLru.put(memKey, fetched) }
-                failedLocalityLookup.remove(memKey)
-            } else {
-                failedLocalityLookup[memKey] = System.currentTimeMillis()
-            }
-            fetched
+            localityLru.get(memKey)
         }
     }
 

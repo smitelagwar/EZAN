@@ -85,23 +85,18 @@ object LiveCountdownNotificationHelper {
         val promotedIntent = if (Build.VERSION.SDK_INT >= 36) {
             Intent(Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS).apply {
                 putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
         } else {
             null
         }
         val fallbackIntent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
             putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         val launched = promotedIntent?.let { intent ->
-            runCatching {
-                context.startActivity(intent)
-                true
-            }.getOrDefault(false)
+            BatteryHealthHelper.launchInHostTask(context, intent)
         } ?: false
         if (!launched) {
-            runCatching { context.startActivity(fallbackIntent) }
+            BatteryHealthHelper.launchInHostTask(context, fallbackIntent)
         }
     }
 

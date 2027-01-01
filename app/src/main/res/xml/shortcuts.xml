@@ -9,7 +9,7 @@
         android:shortcutDisabledMessage="@string/shortcut_mute_today_short">
         <intent
             android:action="com.example.action.SHORTCUT_TOGGLE_MUTE_TODAY"
-            android:targetPackage="com.aistudio.ezanvakti.qrmztx"
+            android:targetPackage="com.aistudio.ezanvakti.nvkpwb"
             android:targetClass="com.example.MainActivity" />
     </shortcut>
 
@@ -22,7 +22,7 @@
         android:shortcutDisabledMessage="@string/shortcut_qibla_short">
         <intent
             android:action="com.example.action.SHORTCUT_OPEN_QIBLA"
-            android:targetPackage="com.aistudio.ezanvakti.qrmztx"
+            android:targetPackage="com.aistudio.ezanvakti.nvkpwb"
             android:targetClass="com.example.MainActivity" />
     </shortcut>
 </shortcuts>

@@ -216,25 +216,14 @@ class CityLocationResolver(private val context: Context) {
         latitude: Double,
         longitude: Double
     ): LocationDetectionResult.Success {
-        val address = withTimeoutOrNull(GEOCODER_TIMEOUT_MS) {
-            reverseGeocodeBestAddress(latitude, longitude)
-        }
+        // 100% OFFLINE point-in-polygon lookup against bundled 81-province + 990-district boundaries (< 3 ms, zero network)
+        val offlineMatch = runCatching {
+            com.example.data.TurkeyBoundaryRepository.findProvinceAndDistrictAt(context, latitude, longitude)
+        }.getOrNull()
 
-        val geocodedProvince = address?.let { addr ->
-            TurkeyCitiesData.findByProvinceName(addr.adminArea)
-                ?: TurkeyCitiesData.findByProvinceName(addr.locality)
-                ?: TurkeyCitiesData.findByProvinceName(addr.subAdminArea)
-        }
-
-        val province = geocodedProvince ?: TurkeyCitiesData.findNearest(latitude, longitude)
+        val province = offlineMatch?.first ?: TurkeyCitiesData.findNearest(latitude, longitude)
         val officialDistricts = TurkeyDistrictsCatalog.districtsByPlate[province.plateCode].orEmpty()
-
-        val districtCandidates = listOfNotNull(
-            address?.subAdminArea,
-            address?.locality,
-            address?.subLocality
-        )
-        val matchedDistrict = districtCandidates.firstNotNullOfOrNull { cand ->
+        val matchedDistrict = offlineMatch?.second?.let { cand ->
             val canonical = TurkeyDistrictsCatalog.canonicalizeDistrictName(cand, province)
             if (canonical != null && officialDistricts.any {
                     TurkishSearchMatcher.normalize(it) == TurkishSearchMatcher.normalize(canonical)
@@ -246,20 +235,11 @@ class CityLocationResolver(private val context: Context) {
             }
         }
 
-        val matchedLocality = address?.subLocality
-            ?.trim()
-            ?.takeIf { it.isNotBlank() }
-            ?.takeIf { loc ->
-                val normLoc = TurkishSearchMatcher.normalize(loc)
-                normLoc != TurkishSearchMatcher.normalize(province.province) &&
-                    normLoc != TurkishSearchMatcher.normalize(matchedDistrict.orEmpty())
-            }
-
         val inTurkeyBounds = latitude in 35.0..43.0 && longitude in 25.0..45.5
         return LocationDetectionResult.Success(
             province = province,
             districtName = matchedDistrict,
-            localityName = matchedLocality,
+            localityName = null,
             latitude = if (inTurkeyBounds) latitude else province.latitude,
             longitude = if (inTurkeyBounds) longitude else province.longitude
         )

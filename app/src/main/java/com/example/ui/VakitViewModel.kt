@@ -130,6 +130,7 @@ data class VakitUiState(
     val canScheduleExactAlarms: Boolean = true,
     val canUseFullScreenIntent: Boolean = true,
     val hasDndPolicyAccess: Boolean = false,
+    val hasLocationPermission: Boolean = false,
     val isIgnoringBatteryOptimizations: Boolean = true,
     val deviceRingerMode: Int = android.media.AudioManager.RINGER_MODE_NORMAL,
     val isDeviceDndActive: Boolean = false,
@@ -972,6 +973,7 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
             val canExact = PrayerAlarmScheduler.canScheduleExactAlarms(app)
             val canFullScreen = com.example.alarm.AlertPresentationPolicy.canUseFullScreenIntent(app)
             val hasDndPolicy = PrayerAutoSilentManager.hasNotificationPolicyAccess(app)
+            val hasLoc = container.cityLocationResolver.hasLocationPermission()
             val ignoringBattery = BatteryHealthHelper.isIgnoringBatteryOptimizations(app)
             val oemProfile = BatteryHealthHelper.detectCurrentOemProfile()
             val silentRuntime = PrayerAutoSilentManager.getRuntimeState(app)
@@ -988,6 +990,7 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                     canScheduleExactAlarms = canExact,
                     canUseFullScreenIntent = canFullScreen,
                     hasDndPolicyAccess = hasDndPolicy,
+                    hasLocationPermission = hasLoc,
                     isIgnoringBatteryOptimizations = ignoringBattery,
                     deviceRingerMode = ringerMode,
                     isDeviceDndActive = dndActive,
@@ -1050,7 +1053,7 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
 
         liveSearchJob = viewModelScope.launch {
             try {
-                // 1) Instant 0ms offline search (81 provinces, 973 districts, Room-cached localities, active district villages)
+                // 100% OFFLINE search across 81 provinces, 973 districts, and all 50,534 bundled TÜİK settlements
                 val offlineMatches = container.settlementRepository.searchOfflinePlaces(
                     query = query,
                     provinceFilter = provinceFilter,
@@ -1059,57 +1062,9 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                 )
                 if (_uiState.value.placeSearchQuery != query) return@launch
 
-                val hasCompleteLocalDistrictList = districtFilter != null && activeLocalities.size > 1
                 _uiState.update {
                     it.copy(
                         placeSearchResults = offlineMatches,
-                        isSearchingPlaces = !hasCompleteLocalDistrictList || offlineMatches.isEmpty()
-                    )
-                }
-
-                // If we already have the full loaded villages/beldeler/mahalleler of this district AND found matches, no network needed!
-                if (hasCompleteLocalDistrictList && offlineMatches.isNotEmpty()) {
-                    return@launch
-                }
-
-                // 2) Parallel live multi-engine search (Photon ASCII-folding + Nominatim + TurkiyeAPI)
-                delay(260L)
-                val liveMatches = container.settlementRepository.searchLiveTurkishSettlements(
-                    query = query,
-                    provinceFilter = provinceFilter,
-                    districtFilter = districtFilter
-                )
-                if (_uiState.value.placeSearchQuery != query) return@launch
-
-                // Merge & rank offline + live matches without duplicates (both normalized name AND id)
-                val seenKeys = HashSet<String>()
-                val seenIds = HashSet<String>()
-                val merged = mutableListOf<Pair<PlaceSearchResult, Int>>()
-
-                fun addIfUnique(item: PlaceSearchResult, sourceBoost: Int) {
-                    val key = TurkishSearchMatcher.normalize(
-                        "${item.title}|${item.districtName.orEmpty()}|${item.province.plateCode}"
-                    )
-                    if (seenKeys.add(key) && seenIds.add(item.id)) {
-                        val relevance = TurkishSearchMatcher.matchScore(
-                            query = query,
-                            primaryName = item.title,
-                            secondaryContext = "${item.districtName.orEmpty()} ${item.province.province}"
-                        )
-                        merged.add(item to (maxOf(relevance, 200) + sourceBoost))
-                    }
-                }
-
-                offlineMatches.forEach { addIfUnique(it, 30) }
-                liveMatches.forEach { addIfUnique(it, 0) }
-
-                val ranked = merged
-                    .sortedByDescending { it.second }
-                    .map { it.first }
-
-                _uiState.update {
-                    it.copy(
-                        placeSearchResults = ranked,
                         isSearchingPlaces = false
                     )
                 }
@@ -1129,9 +1084,9 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
         loadDistrictsJob?.cancel()
         loadLocalitiesJob?.cancel()
         mapCoordResolveJob?.cancel()
-        // Start loading real ADM2 district borders at 0 ms while user reads the district list
+        // Load bundled offline ADM2 district borders (~1 ms, zero network)
         com.example.data.TurkeyBoundaryRepository.prefetchDistrictBoundaries(app, province)
-        // Instant 0ms canonical district seeding from bundled 973-district catalog (zero spinner flicker!)
+        // Instant 0 ms canonical district seeding from bundled 973-district catalog (100% offline)
         val instantDistricts = com.example.data.TurkeyDistrictsCatalog.normalizeDistrictsForProvince(
             province = province,
             diyanetEntries = emptyList(),
@@ -1152,26 +1107,6 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                 isSearchingPlaces = false,
                 isLoadingDistricts = false
             )
-        }
-        loadDistrictsJob = viewModelScope.launch {
-            try {
-                val enrichedDistricts = container.prayerRepository.loadDistrictsForProvince(province)
-                if (_uiState.value.pickerProvince?.plateCode == province.plateCode) {
-                    _uiState.update {
-                        it.copy(
-                            pickerDistricts = enrichedDistricts,
-                            isLoadingDistricts = false
-                        )
-                    }
-                }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (t: Throwable) {
-                Log.w("VakitViewModel", "District enrichment failed, keeping canonical catalog", t)
-                if (_uiState.value.pickerProvince?.plateCode == province.plateCode) {
-                    _uiState.update { it.copy(isLoadingDistricts = false) }
-                }
-            }
         }
     }
 
@@ -1691,15 +1626,11 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update { it.copy(isDetectingLocation = false) }
                 when (result) {
                     is com.example.location.LocationDetectionResult.Success -> {
-                        val districts = runCatching {
-                            container.prayerRepository.loadDistrictsForProvince(result.province)
-                        }.getOrElse {
-                            com.example.data.TurkeyDistrictsCatalog.normalizeDistrictsForProvince(
-                                province = result.province,
-                                diyanetEntries = emptyList(),
-                                sehirId = result.province.diyanetSehirId
-                            )
-                        }
+                        val districts = com.example.data.TurkeyDistrictsCatalog.normalizeDistrictsForProvince(
+                            province = result.province,
+                            diyanetEntries = emptyList(),
+                            sehirId = result.province.diyanetSehirId
+                        )
                         val matchedDistrict = result.districtName?.let { detectedDist ->
                             districts.firstOrNull { d ->
                                 com.example.data.TurkishSearchMatcher.normalize(d.name) ==

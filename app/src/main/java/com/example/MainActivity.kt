@@ -52,6 +52,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,6 +60,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -331,6 +334,10 @@ private fun VakitAppRoot(
             grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
         val action = pendingLocationAction
         pendingLocationAction = null
+        viewModel.refreshDeviceCompatibility()
+        if (action == "permissions_only") {
+            return@rememberLauncherForActivityResult
+        }
         if (granted) {
             when (action) {
                 "quick_refresh" -> viewModel.quickRefreshLocationFromGps(isAutomaticTravelCheck = false)
@@ -365,6 +372,15 @@ private fun VakitAppRoot(
         )
     }
 
+    fun requestLocationPermissionOnly() {
+        if (hasLocationPermission()) {
+            suppressNextResumeSplash = true
+            com.example.alarm.BatteryHealthHelper.openAppDetailsSettings(context)
+        } else {
+            launchLocationPermission("permissions_only")
+        }
+    }
+
     fun requestCurrentLocation() {
         if (hasLocationPermission()) {
             viewModel.detectLocationAndOpenDistricts()
@@ -391,13 +407,18 @@ private fun VakitAppRoot(
 
     fun requestNotifications() {
         suppressNextResumeSplash = true
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        val alreadyGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            androidx.core.content.ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !alreadyGranted) {
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else {
             val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
                 putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
             }
-            runCatching { context.startActivity(intent) }
+            com.example.alarm.BatteryHealthHelper.launchInHostTask(context, intent)
         }
     }
 
@@ -407,14 +428,14 @@ private fun VakitAppRoot(
             val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
                 data = Uri.parse("package:${context.packageName}")
             }
-            runCatching { context.startActivity(intent) }
+            com.example.alarm.BatteryHealthHelper.launchInHostTask(context, intent)
         }
     }
 
     fun requestDndPolicyAccessSettings() {
         suppressNextResumeSplash = true
         val intent = Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
-        runCatching { context.startActivity(intent) }
+        com.example.alarm.BatteryHealthHelper.launchInHostTask(context, intent)
     }
 
     val deviceProfile = remember(context) {
@@ -493,10 +514,33 @@ private fun VakitAppRoot(
                     },
                     onRequestNotificationPermission = { requestNotifications() },
                     onRequestExactAlarmPermission = { requestExactAlarmSettings() },
+                    onOpenFullScreenAlarmSettings = {
+                        suppressNextResumeSplash = true
+                        com.example.alarm.AlertPresentationPolicy.openFullScreenIntentSettings(context)
+                    },
                     onToggleUseAlarmClock = { viewModel.setUseAlarmClockForPrayers(it) },
                     onOpenBatteryOptimizationSettings = {
                         suppressNextResumeSplash = true
                         com.example.alarm.BatteryHealthHelper.openBatteryOptimizationSettings(context)
+                    },
+                    onRequestDndPolicyAccess = { requestDndPolicyAccessSettings() },
+                    onRequestLocationPermission = { requestLocationPermissionOnly() },
+                    onOpenLiveUpdateSettings = {
+                        suppressNextResumeSplash = true
+                        LiveCountdownNotificationHelper.openLiveUpdateSettings(context)
+                    },
+                    onOpenOemStepSetting = { brand, actionType, stepId ->
+                        suppressNextResumeSplash = true
+                        viewModel.toggleOemStepCompleted(stepId, true)
+                        com.example.alarm.BatteryHealthHelper.openOemStepSetting(
+                            context = context,
+                            brand = brand,
+                            actionType = actionType
+                        )
+                    },
+                    onOpenAppDetailsSettings = {
+                        suppressNextResumeSplash = true
+                        com.example.alarm.BatteryHealthHelper.openAppDetailsSettings(context)
                     },
                     onSelectThemeMode = { viewModel.setThemeMode(it) },
                     onToggleElderlyReadingMode = { viewModel.setElderlyReadingMode(it) },
@@ -647,15 +691,69 @@ private fun VakitAppRoot(
                     fun tabIndexOf(route: String?): Int =
                         VakitDestination.entries.indexOfFirst { it.route == route }.coerceAtLeast(0)
 
+                    var settingsRootSwipeProgress by remember { mutableFloatStateOf(0f) }
+                    var skipNextNavPopTransition by remember { mutableStateOf(false) }
+
+                    LaunchedEffect(currentRoute) {
+                        if (currentRoute != VakitDestination.SETTINGS.route) {
+                            settingsRootSwipeProgress = 0f
+                        }
+                        if (skipNextNavPopTransition && currentRoute != VakitDestination.SETTINGS.route) {
+                            skipNextNavPopTransition = false
+                        }
+                    }
+
                     Box(
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clipToBounds(),
                         contentAlignment = Alignment.TopCenter
                     ) {
+                        // Live parallax underlay of VakitlerScreen ONLY while user is actively
+                        // swiping right on Settings Hub root (0% overhead during normal usage)
+                        if (currentRoute == VakitDestination.SETTINGS.route && settingsRootSwipeProgress > 0.001f) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .widthIn(max = 960.dp)
+                                    .graphicsLayer {
+                                        val p = settingsRootSwipeProgress.coerceIn(0f, 1f)
+                                        translationX = -size.width *
+                                            com.example.ui.components.InteractiveSwipeBackDefaults.UNDERLAY_PARALLAX_FRACTION *
+                                            (1f - p)
+                                    }
+                                    .drawWithContent {
+                                        drawContent()
+                                        val p = settingsRootSwipeProgress.coerceIn(0f, 1f)
+                                        val scrimAlpha = com.example.ui.components.InteractiveSwipeBackDefaults.UNDERLAY_SCRIM_MAX_ALPHA *
+                                            (1f - p)
+                                        if (scrimAlpha > 0.002f) {
+                                            drawRect(androidx.compose.ui.graphics.Color.Black.copy(alpha = scrimAlpha))
+                                        }
+                                    }
+                            ) {
+                                VakitlerScreen(
+                                    state = state,
+                                    liveTickerFlow = viewModel.liveTicker,
+                                    onOpenCityPicker = {},
+                                    onSyncNow = {},
+                                    onCycleAlertMode = {},
+                                    onConfigurePrayer = {},
+                                    onToggleMuteToday = {},
+                                    onSelectHomeDayOffset = {},
+                                    onToggleFastingQuickView = {},
+                                    onOpenQuickControls = {},
+                                    staggerRevealNonce = 0
+                                )
+                            }
+                        }
+
                         NavHost(
                             navController = navController,
                             startDestination = VakitDestination.VAKITLER.route,
                             enterTransition = {
                                 when {
+                                    skipNextNavPopTransition -> EnterTransition.None
                                     !navAnimLevel.allowsMotion -> EnterTransition.None
                                     !navAnimLevel.allowsRichMotion -> fadeIn(tween(80))
                                     else -> {
@@ -669,6 +767,7 @@ private fun VakitAppRoot(
                             },
                             exitTransition = {
                                 when {
+                                    skipNextNavPopTransition -> ExitTransition.None
                                     !navAnimLevel.allowsMotion -> ExitTransition.None
                                     !navAnimLevel.allowsRichMotion -> fadeOut(tween(65))
                                     else -> {
@@ -682,6 +781,7 @@ private fun VakitAppRoot(
                             },
                             popEnterTransition = {
                                 when {
+                                    skipNextNavPopTransition -> EnterTransition.None
                                     !navAnimLevel.allowsMotion -> EnterTransition.None
                                     !navAnimLevel.allowsRichMotion -> fadeIn(tween(80))
                                     else -> {
@@ -695,6 +795,7 @@ private fun VakitAppRoot(
                             },
                             popExitTransition = {
                                 when {
+                                    skipNextNavPopTransition -> ExitTransition.None
                                     !navAnimLevel.allowsMotion -> ExitTransition.None
                                     !navAnimLevel.allowsRichMotion -> fadeOut(tween(65))
                                     else -> {
@@ -925,6 +1026,16 @@ private fun VakitAppRoot(
                                             launchSingleTop = true
                                         }
                                         viewModel.resetAppToFreshInstall()
+                                    },
+                                    canSwipeBackFromRoot = navController.previousBackStackEntry != null,
+                                    onRootSwipeProgressChange = { progress ->
+                                        settingsRootSwipeProgress = progress
+                                    },
+                                    onRootSwipeBackCommit = {
+                                        skipNextNavPopTransition = true
+                                        settingsRootSwipeProgress = 0f
+                                        viewModel.stopAudioPreview()
+                                        navController.popBackStack()
                                     }
                                 )
                             }

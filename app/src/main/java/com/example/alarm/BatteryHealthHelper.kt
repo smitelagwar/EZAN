@@ -266,6 +266,44 @@ object BatteryHealthHelper {
         }
     }
 
+    private const val REQUEST_CODE_HOST_SETTINGS = 4091
+
+    /**
+     * Launches a system/OEM settings [intent] directly inside our host Activity's task stack
+     * whenever [context] resolves to an Activity (NEVER adding FLAG_ACTIVITY_NEW_TASK and binding
+     * via startActivityForResult), so pressing the Back button or gesture after granting a
+     * permission ALWAYS returns straight back to our app instead of exiting to the device home
+     * screen (critical on Xiaomi MIUI/HyperOS and Android 14+).
+     */
+    @Suppress("DEPRECATION")
+    fun launchInHostTask(context: Context, intent: Intent): Boolean {
+        val activity = findHostActivity(context)
+        if (activity != null) {
+            intent.flags = intent.flags and
+                Intent.FLAG_ACTIVITY_NEW_TASK.inv() and
+                Intent.FLAG_ACTIVITY_CLEAR_TASK.inv() and
+                Intent.FLAG_ACTIVITY_MULTIPLE_TASK.inv()
+            return runCatching {
+                activity.startActivityForResult(intent, REQUEST_CODE_HOST_SETTINGS)
+                true
+            }.recoverCatching {
+                activity.startActivity(intent)
+                true
+            }.getOrDefault(false)
+        }
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching {
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
+    }
+
+    private tailrec fun findHostActivity(context: Context): android.app.Activity? = when (context) {
+        is android.app.Activity -> context
+        is android.content.ContextWrapper -> findHostActivity(context.baseContext)
+        else -> null
+    }
+
     /**
      * Opens the best matching OEM system settings screen for the requested [brand] and [actionType],
      * falling back seamlessly to standard Android battery optimization or App Details settings.
@@ -277,7 +315,7 @@ object BatteryHealthHelper {
     ): Boolean {
         val oemCandidates: List<Intent> = when (actionType) {
             OemStepActionType.AUTOSTART -> buildAutostartIntents(brand)
-            OemStepActionType.BATTERY_SAVER -> buildOemBatteryIntents(brand)
+            OemStepActionType.BATTERY_SAVER -> buildOemBatteryIntents(context, brand)
             OemStepActionType.LOCK_SCREEN_POPUP -> buildLockScreenPopupIntents(context, brand)
             OemStepActionType.APP_INFO,
             OemStepActionType.MANUAL_TIP -> emptyList()
@@ -285,15 +323,10 @@ object BatteryHealthHelper {
 
         val pm = context.packageManager
         for (intent in oemCandidates) {
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             val isExplicitComponent = intent.component != null
             val resolvable = isExplicitComponent || runCatching { pm.resolveActivity(intent, 0) != null }.getOrDefault(false)
-            if (resolvable) {
-                val launched = runCatching {
-                    context.startActivity(intent)
-                    true
-                }.getOrDefault(false)
-                if (launched) return true
+            if (resolvable && launchInHostTask(context, intent)) {
+                return true
             }
         }
 
@@ -327,9 +360,12 @@ object BatteryHealthHelper {
         OemBatteryBrand.GENERIC -> emptyList()
     }
 
-    private fun buildOemBatteryIntents(brand: OemBatteryBrand): List<Intent> = when (brand) {
+    private fun buildOemBatteryIntents(context: Context, brand: OemBatteryBrand): List<Intent> = when (brand) {
         OemBatteryBrand.XIAOMI -> listOf(
-            componentIntent("com.miui.powerkeeper", "com.miui.powerkeeper.ui.HiddenAppsConfigActivity")
+            componentIntent("com.miui.powerkeeper", "com.miui.powerkeeper.ui.HiddenAppsConfigActivity").apply {
+                putExtra("package_name", context.packageName)
+                putExtra("package_label", "ezan vakti")
+            }
         )
         OemBatteryBrand.SAMSUNG -> listOf(
             componentIntent("com.samsung.android.lool", "com.samsung.android.sm.battery.ui.BatteryActivity"),
@@ -366,24 +402,18 @@ object BatteryHealthHelper {
         Intent().setComponent(ComponentName(pkg, cls))
 
     /**
-     * Opens the system App Info / Battery Optimization screen cleanly without restricted permissions.
+     * Opens the system App Info / Battery Optimization screen cleanly without restricted permissions,
+     * staying inside the host Activity task so Back returns directly to the app.
      */
     fun openBatteryOptimizationSettings(context: Context): Boolean {
         val candidates = listOf(
-            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            },
+            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
             Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
                 data = Uri.fromParts("package", context.packageName, null)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
         )
         for (intent in candidates) {
-            val launched = runCatching {
-                context.startActivity(intent)
-                true
-            }.getOrDefault(false)
-            if (launched) return true
+            if (launchInHostTask(context, intent)) return true
         }
         return false
     }
@@ -395,11 +425,7 @@ object BatteryHealthHelper {
     fun openAppDetailsSettings(context: Context): Boolean {
         val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
             data = Uri.fromParts("package", context.packageName, null)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        return runCatching {
-            context.startActivity(intent)
-            true
-        }.getOrDefault(false)
+        return launchInHostTask(context, intent)
     }
 }

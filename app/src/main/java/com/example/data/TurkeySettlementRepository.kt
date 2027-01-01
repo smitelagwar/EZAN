@@ -30,11 +30,12 @@ import kotlinx.coroutines.withContext
  */
 class TurkeySettlementRepository(
     private val dao: PrayerTimeDao,
-    private val turkiyeApiPrimary: TurkiyeAdminApi,
-    private val turkiyeApiFallback: TurkiyeAdminApi,
-    private val photonApi: PhotonSearchApi,
-    private val nominatimApi: TurkeyPlaceSearchApi,
-    private val overpassApi: OverpassSettlementApi
+    @Suppress("UNUSED_PARAMETER") private val turkiyeApiPrimary: TurkiyeAdminApi,
+    @Suppress("UNUSED_PARAMETER") private val turkiyeApiFallback: TurkiyeAdminApi,
+    @Suppress("UNUSED_PARAMETER") private val photonApi: PhotonSearchApi,
+    @Suppress("UNUSED_PARAMETER") private val nominatimApi: TurkeyPlaceSearchApi,
+    @Suppress("UNUSED_PARAMETER") private val overpassApi: OverpassSettlementApi,
+    private val appContext: android.content.Context? = null
 ) {
 
     private val coordinateCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Double, Double>>()
@@ -59,9 +60,8 @@ class TurkeySettlementRepository(
     }
 
     /**
-     * Resolves real geographic coordinates (lat, lon) for any of Turkey's 973 districts or
-     * neighborhoods/villages via fast Photon autocomplete with Nominatim fallback, validated
-     * to lie within the province's geographic neighborhood and cached in memory for 0 ms revisits.
+     * 100% OFFLINE coordinate resolver using bundled ADM2 district polygon centroids (~1 ms).
+     * Never hits Photon or Nominatim over the network.
      */
     suspend fun resolveCoordinatesForPlace(
         province: TurkishCity,
@@ -74,107 +74,50 @@ class TurkeySettlementRepository(
         val lClean = localityName?.trim()?.takeIf { it.isNotBlank() }
         val key = coordCacheKey(province.plateCode, dClean, lClean)
 
-        val query = buildString {
-            if (lClean != null) {
-                append(lClean)
-                append(", ")
-            }
-            if (dClean != null && !dClean.equals("Merkez", ignoreCase = true)) {
-                append(dClean)
-                append(", ")
-            }
-            append(province.province)
-            append(", Türkiye")
-        }
-
-        fun isReasonableForProvince(lat: Double, lon: Double): Boolean {
-            if (!lat.isFinite() || !lon.isFinite()) return false
-            if (lat !in 35.6..42.35 || lon !in 25.5..45.0) return false
-            // Stay within ~2.3 deg (~230 km) of the province center so homonymous villages
-            // in distant provinces never hijack the map camera
-            val dLat = kotlin.math.abs(lat - province.latitude)
-            val dLon = kotlin.math.abs(lon - province.longitude)
-            return dLat <= 2.3 && dLon <= 2.6
-        }
-
-        // 1) Fast Komoot Photon lookup (~100-180ms)
-        val photonHit = runCatchingCancellable {
-            val features = photonApi.searchTurkeyAutocomplete(query = query, limit = 6).features.orEmpty()
-            features.firstNotNullOfOrNull { feat ->
-                val coords = feat.geometry?.coordinates
-                if (coords != null && coords.size >= 2) {
-                    val lon = coords[0]
-                    val lat = coords[1]
-                    if (isReasonableForProvince(lat, lon)) lat to lon else null
-                } else {
-                    null
+        val ctx = appContext
+        if (ctx != null && dClean != null) {
+            val districtFeature = TurkeyBoundaryRepository.loadSingleDistrictBoundary(ctx, province, dClean)
+            if (districtFeature != null) {
+                val lat = com.example.ui.components.WebMercator.worldYToLat(districtFeature.centerWy.toDouble())
+                val lon = com.example.ui.components.WebMercator.worldXToLon(districtFeature.centerWx.toDouble())
+                if (lat.isFinite() && lon.isFinite()) {
+                    val resolved = lat to lon
+                    coordinateCache[key] = resolved
+                    return@withContext resolved
                 }
             }
-        }.getOrNull()
-
-        if (photonHit != null) {
-            coordinateCache[key] = photonHit
-            return@withContext photonHit
         }
 
-        // 2) Fallback to OpenStreetMap Nominatim
-        val nominatimHit = runCatchingCancellable {
-            val results = nominatimApi.searchTurkeyPlaces(query = query, limit = 5)
-            results.firstNotNullOfOrNull { dto ->
-                val lat = dto.lat.toDoubleOrNull()
-                val lon = dto.lon.toDoubleOrNull()
-                if (lat != null && lon != null && isReasonableForProvince(lat, lon)) {
-                    lat to lon
-                } else {
-                    null
-                }
-            }
-        }.getOrNull()
-
-        if (nominatimHit != null) {
-            coordinateCache[key] = nominatimHit
-            return@withContext nominatimHit
-        }
-
-        // 3) If locality failed, fall back to district's resolved coordinates if available
-        if (lClean != null && dClean != null && !dClean.equals("Merkez", ignoreCase = true)) {
-            return@withContext resolveCoordinatesForPlace(province, dClean, null)
-        }
-        null
+        val fallback = province.latitude to province.longitude
+        coordinateCache[key] = fallback
+        fallback
     }
 
     /**
-     * Loads İlçe Merkezi + ALL official villages (köyler), towns (beldeler), and neighborhoods
-     * (mahalleler) for ANY of the 973 Turkish districts (e.g. Yozgat -> Akdağmadeni -> Merkez + Yeniyapan + all ~78 villages).
+     * 100% OFFLINE loader returning İlçe Merkezi + ALL official TÜİK villages (köyler),
+     * towns (beldeler), and neighborhoods (mahalleler) for ANY of the 973 Turkish districts
+     * directly from the bundled offline settlement catalog (~1 ms, zero network requests).
      */
     suspend fun loadLocalitiesForDistrict(district: DistrictOption): List<LocalityOption> =
         withContext(Dispatchers.IO) {
             val province = district.province
             val districtNorm = TurkishSearchMatcher.normalize(district.name)
-
             val centerItem = createCenterLocality(district)
 
-            // 1) Fast offline Room cache check
+            // 1) Bundled 100% offline TÜİK catalog (all 973 districts, 50,534 settlements)
+            val bundled = appContext?.let { ctx ->
+                OfflineTurkeySettlementCatalog.getLocalitiesForDistrict(ctx, province, district)
+            }.orEmpty()
+            if (bundled.isNotEmpty()) {
+                return@withContext listOf(centerItem) + sortAndMapEntities(bundled, district)
+            }
+
+            // 2) Fallback to any existing Room cache (never hits network)
             val cached = runCatchingCancellable {
                 dao.getLocalitiesForDistrict(province.plateCode, districtNorm)
             }.getOrDefault(emptyList())
-            if (cached.isNotEmpty()) {
-                return@withContext listOf(centerItem) + sortAndMapEntities(cached, district)
-            }
 
-            // 2) Fetch official TÜİK villages + towns + neighborhoods via TurkiyeAPI
-            var fetchedEntities = fetchFromTurkiyeApi(province, district, districtNorm)
-
-            // 3) Fallback to OpenStreetMap Overpass API if TurkiyeAPI returned empty
-            if (fetchedEntities.isEmpty()) {
-                fetchedEntities = fetchFromOverpassFallback(province, district, districtNorm)
-            }
-
-            if (fetchedEntities.isNotEmpty()) {
-                runCatchingCancellable { dao.upsertLocalities(fetchedEntities) }
-            }
-
-            listOf(centerItem) + sortAndMapEntities(fetchedEntities, district)
+            listOf(centerItem) + sortAndMapEntities(cached, district)
         }
 
     private suspend fun fetchFromTurkiyeApi(
@@ -445,7 +388,37 @@ class TurkeySettlementRepository(
             }
         }
 
-        // Also search any villages/beldeler/mahalleler already cached in Room!
+        // Also search ALL 50,534 bundled official TÜİK villages/beldeler/mahalleler 100% OFFLINE!
+        val ctx = appContext
+        if (ctx != null) {
+            val bundledHits = OfflineTurkeySettlementCatalog.searchSettlements(
+                context = ctx,
+                query = trimmed,
+                provinceFilter = provinceFilter,
+                districtFilter = null,
+                limit = 25
+            )
+            for (hit in bundledHits) {
+                val dedupKey = "offline_${hit.province.plateCode}_${TurkishSearchMatcher.normalize(hit.districtName.orEmpty())}_${TurkishSearchMatcher.normalize(hit.title)}"
+                if (seenKeys.add(dedupKey)) {
+                    val score = TurkishSearchMatcher.matchScore(
+                        query = trimmed,
+                        primaryName = hit.title,
+                        secondaryContext = "${hit.districtName.orEmpty()} ${hit.province.province}"
+                    )
+                    if (score > 0) {
+                        val kindBoost = when (hit.badgeLabel) {
+                            "Belde" -> 12
+                            "Köy" -> 10
+                            else -> 5
+                        }
+                        scored.add(hit to (score + kindBoost))
+                    }
+                }
+            }
+        }
+
+        // Also check any legacy Room-cached localities
         val firstToken = TurkishSearchMatcher.tokens(trimmed).firstOrNull().orEmpty()
         if (firstToken.length >= 2) {
             val cachedLocs = runCatchingCancellable { dao.searchCachedLocalities(firstToken) }.getOrDefault(emptyList())
@@ -458,7 +431,7 @@ class TurkeySettlementRepository(
                     secondaryContext = "${loc.districtDisplayName} ${prov.province}"
                 )
                 if (score > 0) {
-                    val dedupKey = "cached_${loc.plateCode}_${loc.districtNorm}_${loc.normalizedName}"
+                    val dedupKey = "offline_${loc.plateCode}_${loc.districtNorm}_${loc.normalizedName}"
                     if (seenKeys.add(dedupKey)) {
                         val kind = LocalityKind.fromKey(loc.kind)
                         scored.add(
@@ -483,99 +456,20 @@ class TurkeySettlementRepository(
 
         scored
             .sortedByDescending { it.second }
+            .take(35)
             .map { it.first }
     }
 
     /**
-     * Multi-engine live search across EVERY village (köy), belde, mahalle, ilçe, and il in Turkey.
-     * Runs Photon (ASCII-folding autocomplete), Nominatim (with Turkish-diacritic query enrichment),
-     * and TurkiyeAPI (official TÜİK villages/towns/neighborhoods) in parallel!
+     * 100% OFFLINE search: never performs remote Photon, Nominatim, or TurkiyeAPI requests.
+     * All 81 provinces, 973 districts, and 50,534 towns/villages/neighborhoods are already
+     * served instantly by [searchOfflinePlaces].
      */
     suspend fun searchLiveTurkishSettlements(
-        query: String,
-        provinceFilter: TurkishCity? = null,
-        districtFilter: DistrictOption? = null
-    ): List<PlaceSearchResult> = withContext(Dispatchers.IO) {
-        val trimmed = query.trim()
-        if (trimmed.length < 2) return@withContext emptyList()
-
-        val enrichedQuery = TurkishSearchMatcher.enrichQueryWithTurkishDiacritics(trimmed)
-        val contextSuffix = buildString {
-            if (districtFilter != null &&
-                !TurkishSearchMatcher.normalize(trimmed).contains(TurkishSearchMatcher.normalize(districtFilter.name))
-            ) {
-                append(", ${districtFilter.name}")
-            }
-            val prov = districtFilter?.province ?: provinceFilter
-            if (prov != null &&
-                !TurkishSearchMatcher.normalize(trimmed).contains(TurkishSearchMatcher.normalize(prov.province))
-            ) {
-                append(", ${prov.province}")
-            }
-        }
-        val contextualEnriched = "$enrichedQuery$contextSuffix"
-        val contextualRaw = "$trimmed$contextSuffix"
-
-        coroutineScope {
-            // Engine 1: Photon (Elasticsearch ASCII-folding + instant prefix autocomplete!)
-            val photonDeferred = async {
-                val res1 = runCatchingCancellable {
-                    photonApi.searchTurkeyAutocomplete(query = contextualRaw, limit = 20).features.orEmpty()
-                }.getOrDefault(emptyList())
-                val res2 = if (!contextualEnriched.equals(contextualRaw, ignoreCase = true)) {
-                    runCatchingCancellable {
-                        photonApi.searchTurkeyAutocomplete(query = contextualEnriched, limit = 15).features.orEmpty()
-                    }.getOrDefault(emptyList())
-                } else {
-                    emptyList()
-                }
-                (res1 + res2).mapNotNull { mapPhotonFeature(it, provinceFilter, districtFilter) }
-            }
-
-            // Engine 2: OpenStreetMap Nominatim (great for multi-word village + district + province queries)
-            val nominatimDeferred = async {
-                val res = runCatchingCancellable {
-                    nominatimApi.searchTurkeyPlaces(query = contextualEnriched, limit = 15)
-                }.getOrDefault(emptyList())
-                res.mapNotNull { mapNominatimPlace(it, provinceFilter, districtFilter) }
-            }
-
-            // Engine 3: Official TÜİK TurkiyeAPI direct village/town/neighborhood lookup
-            val turkiyeApiDeferred = async {
-                searchTurkiyeApiDirect(trimmed, enrichedQuery, provinceFilter, districtFilter)
-            }
-
-            val allRemote = photonDeferred.await() + nominatimDeferred.await() + turkiyeApiDeferred.await()
-
-            val seen = HashSet<String>()
-            val scored = mutableListOf<Pair<PlaceSearchResult, Int>>()
-            for (item in allRemote) {
-                val dedupKey = TurkishSearchMatcher.normalize(
-                    "${item.title}|${item.districtName.orEmpty()}|${item.province.plateCode}"
-                )
-                if (seen.add(dedupKey)) {
-                    val matchScore = TurkishSearchMatcher.matchScore(
-                        query = trimmed,
-                        primaryName = item.title,
-                        secondaryContext = "${item.districtName.orEmpty()} ${item.province.province}"
-                    )
-                    // Keep even remote fuzzy matches (e.g. Photon ASCII match) with a positive baseline
-                    val finalScore = if (matchScore > 0) matchScore else 250
-                    val kindBoost = when (item.badgeLabel) {
-                        "Köy", "Belde" -> 20
-                        "Mahalle" -> 10
-                        else -> 0
-                    }
-                    scored.add(item to (finalScore + kindBoost))
-                }
-            }
-
-            scored
-                .sortedByDescending { it.second }
-                .take(25)
-                .map { it.first }
-        }
-    }
+        @Suppress("UNUSED_PARAMETER") query: String,
+        @Suppress("UNUSED_PARAMETER") provinceFilter: TurkishCity? = null,
+        @Suppress("UNUSED_PARAMETER") districtFilter: DistrictOption? = null
+    ): List<PlaceSearchResult> = emptyList()
 
     private suspend fun searchTurkiyeApiDirect(
         rawQuery: String,
