@@ -19,8 +19,10 @@ import com.example.model.NextPrayerCountdown
 import com.example.model.PrayerType
 import com.example.model.TurkishCity
 import com.example.model.UserPreferences
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import java.util.Calendar
 
@@ -167,9 +169,9 @@ class VakitMiniWidgetProvider : AppWidgetProvider() {
     ) {
         if (appWidgetIds.isEmpty()) return
         val pendingResult = goAsync()
-        CoroutineScope(Dispatchers.IO).launch {
+        CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, _ -> }).launch {
             try {
-                com.example.alarm.PrayerAutoSilentManager.reconcileOnBootOrResume(context)
+                runCatching { com.example.alarm.PrayerAutoSilentManager.reconcileOnBootOrResume(context) }
                 val data = ExtraWidgetHelper.loadSimpleWidgetData(context)
                 val views = RemoteViews(context.packageName, R.layout.widget_vakit_mini)
                 ExtraWidgetHelper.bindRootOpenAppClick(context, views, 4520)
@@ -178,26 +180,30 @@ class VakitMiniWidgetProvider : AppWidgetProvider() {
                 views.setTextViewText(R.id.widget_city_text, data.city.displayName)
                 ExtraWidgetHelper.bindCountdown(views, data.remainingMillis)
                 for (id in appWidgetIds) {
-                    appWidgetManager.updateAppWidget(id, views)
+                    runCatching { appWidgetManager.updateAppWidget(id, views) }
                 }
                 VakitWidgetProvider.scheduleNextTransitionAlarm(context, data.remainingMillis)
+            } catch (_: Throwable) {
+                // Defensive guard against launcher/IPC/storage errors
             } finally {
-                pendingResult.finish()
+                runCatching { pendingResult.finish() }
             }
         }
     }
 
     companion object {
         fun requestUpdateAll(context: Context) {
-            val appContext = context.applicationContext
-            val manager = AppWidgetManager.getInstance(appContext)
-            val ids = manager.getAppWidgetIds(ComponentName(appContext, VakitMiniWidgetProvider::class.java))
-            if (ids.isEmpty()) return
-            val intent = Intent(appContext, VakitMiniWidgetProvider::class.java).apply {
-                action = AppWidgetManager.ACTION_APPWIDGET_UPDATE
-                putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids)
+            runCatching {
+                val appContext = context.applicationContext
+                val manager = AppWidgetManager.getInstance(appContext)
+                val ids = manager.getAppWidgetIds(ComponentName(appContext, VakitMiniWidgetProvider::class.java))
+                if (ids.isEmpty()) return
+                val intent = Intent(appContext, VakitMiniWidgetProvider::class.java).apply {
+                    action = AppWidgetManager.ACTION_APPWIDGET_UPDATE
+                    putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids)
+                }
+                appContext.sendBroadcast(intent)
             }
-            appContext.sendBroadcast(intent)
         }
     }
 }
@@ -223,9 +229,9 @@ class VakitGlassWidgetProvider : AppWidgetProvider() {
     ) {
         if (appWidgetIds.isEmpty()) return
         val pendingResult = goAsync()
-        CoroutineScope(Dispatchers.IO).launch {
+        CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, _ -> }).launch {
             try {
-                com.example.alarm.PrayerAutoSilentManager.reconcileOnBootOrResume(context)
+                runCatching { com.example.alarm.PrayerAutoSilentManager.reconcileOnBootOrResume(context) }
                 val data = ExtraWidgetHelper.loadSimpleWidgetData(context)
                 val views = RemoteViews(context.packageName, R.layout.widget_vakit_glass)
                 ExtraWidgetHelper.bindRootOpenAppClick(context, views, 4530)
@@ -268,26 +274,30 @@ class VakitGlassWidgetProvider : AppWidgetProvider() {
                 }
 
                 for (id in appWidgetIds) {
-                    appWidgetManager.updateAppWidget(id, views)
+                    runCatching { appWidgetManager.updateAppWidget(id, views) }
                 }
                 VakitWidgetProvider.scheduleNextTransitionAlarm(context, data.remainingMillis)
+            } catch (_: Throwable) {
+                // Defensive guard against launcher/IPC/storage errors
             } finally {
-                pendingResult.finish()
+                runCatching { pendingResult.finish() }
             }
         }
     }
 
     companion object {
         fun requestUpdateAll(context: Context) {
-            val appContext = context.applicationContext
-            val manager = AppWidgetManager.getInstance(appContext)
-            val ids = manager.getAppWidgetIds(ComponentName(appContext, VakitGlassWidgetProvider::class.java))
-            if (ids.isEmpty()) return
-            val intent = Intent(appContext, VakitGlassWidgetProvider::class.java).apply {
-                action = AppWidgetManager.ACTION_APPWIDGET_UPDATE
-                putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids)
+            runCatching {
+                val appContext = context.applicationContext
+                val manager = AppWidgetManager.getInstance(appContext)
+                val ids = manager.getAppWidgetIds(ComponentName(appContext, VakitGlassWidgetProvider::class.java))
+                if (ids.isEmpty()) return
+                val intent = Intent(appContext, VakitGlassWidgetProvider::class.java).apply {
+                    action = AppWidgetManager.ACTION_APPWIDGET_UPDATE
+                    putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids)
+                }
+                appContext.sendBroadcast(intent)
             }
-            appContext.sendBroadcast(intent)
         }
     }
 }

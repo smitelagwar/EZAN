@@ -300,6 +300,9 @@ fun MosqueToLogoLaunchOverlay(
             .testTag(if (isPreview) "mosque_launch_preview_overlay" else "mosque_launch_overlay")
     ) {
         val stageSize = computeResponsiveLogoSize(maxWidth, maxHeight)
+        val curtainRoundedShape = remember {
+            RoundedCornerShape(bottomStart = 32.dp, bottomEnd = 32.dp)
+        }
 
         // Full-screen architectural curtain gliding upward cleanly to unveil the live screen underneath
         Box(
@@ -309,14 +312,8 @@ fun MosqueToLogoLaunchOverlay(
                     val lift = frameProvider().curtainLiftProgress.coerceIn(0f, 1f)
                     alpha = backdropAlpha.value
                     translationY = -size.height * lift
-                    if (lift > 0.005f) {
-                        val bottomCornerPx = (38f * lift).dp.toPx()
-                        shape = RoundedCornerShape(
-                            topStart = 0f,
-                            topEnd = 0f,
-                            bottomStart = bottomCornerPx,
-                            bottomEnd = bottomCornerPx
-                        )
+                    if (!isLightweight && lift > 0.005f) {
+                        shape = curtainRoundedShape
                         clip = true
                     } else {
                         clip = false

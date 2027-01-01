@@ -105,9 +105,9 @@ class GiantSilenceScenariosRobolectricTest {
             )
         )
 
-        // 3) User actively using another app (unlocked, screen on) -> non-intrusive heads-up banner only
+        // 3) Unlocked screen outside the app + enabled + permitted -> full-screen alarm clock just like Android Clock
         assertEquals(
-            AlertPresentationMode.HEADS_UP_BANNER,
+            AlertPresentationMode.LOCK_SCREEN_FULL_SCREEN,
             AlertPresentationPolicy.resolve(
                 playbackStarted = true,
                 fullScreenSilenceEnabled = true,
@@ -210,7 +210,7 @@ class GiantSilenceScenariosRobolectricTest {
     }
 
     @Test
-    fun `active use in another app NEVER hijacks screen and opens giant Sustur on banner tap`() {
+    fun `unlocked external app prayer alert launches full-screen alarm clock activity and attaches fullScreenIntent`() {
         setDeviceLockedAndScreenOff(screenOn = true, keyguardLocked = false)
         AlertPresentationPolicy.isAppInForeground = false
 
@@ -229,9 +229,15 @@ class GiantSilenceScenariosRobolectricTest {
 
         val nm = context.getSystemService(NotificationManager::class.java)!!
         val notification = Shadows.shadowOf(nm).allNotifications.last()
-        assertNull("Unlocked active phone use MUST NOT set fullScreenIntent", notification.fullScreenIntent)
+        assertNotNull("Unlocked alarm clock mode MUST attach fullScreenIntent", notification.fullScreenIntent)
+        val fullScreenTarget = Shadows.shadowOf(notification.fullScreenIntent).savedIntent.component?.className
+        assertEquals(PrayerAlertActivity::class.java.name, fullScreenTarget)
 
-        // Tapping anywhere on the heads-up banner opens the giant Sustur screen cleanly
+        val launchedIntent = Shadows.shadowOf(context as Application).nextStartedActivity
+        assertNotNull("Unlocked alarm clock mode MUST launch PrayerAlertActivity directly", launchedIntent)
+        assertEquals(PrayerAlertActivity::class.java.name, launchedIntent.component?.className)
+
+        // Tapping anywhere on the notification also opens the giant Sustur screen cleanly
         val contentTarget = Shadows.shadowOf(notification.contentIntent).savedIntent.component?.className
         assertEquals(PrayerAlertActivity::class.java.name, contentTarget)
 

@@ -2,10 +2,12 @@ package com.example.data
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -23,10 +25,15 @@ import com.example.model.ThemeMode
 import com.example.model.TurkishCity
 import com.example.model.UserPreferences
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import java.io.IOException
 
-private val Context.vakitDataStore: DataStore<Preferences> by preferencesDataStore(name = "vakit_prefs")
+private val Context.vakitDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "vakit_prefs",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() }
+)
 
 class PreferencesRepository(private val context: Context) {
 
@@ -103,7 +110,15 @@ class PreferencesRepository(private val context: Context) {
     private fun preModeKey(type: PrayerType) = stringPreferencesKey("alert_pre_mode_${type.key}")
     private fun preSoundKey(type: PrayerType) = stringPreferencesKey("alert_pre_sound_${type.key}")
 
-    val preferencesFlow: Flow<UserPreferences> = context.vakitDataStore.data.map { prefs ->
+    val preferencesFlow: Flow<UserPreferences> = context.vakitDataStore.data
+        .catch { exception ->
+            if (exception is IOException) {
+                emit(emptyPreferences())
+            } else {
+                throw exception
+            }
+        }
+        .map { prefs ->
         val defaultPreReminder = (prefs[keyDefaultPreReminderMinutes] ?: 15).let { mins ->
             if (mins in UserPreferences.PRE_REMINDER_OPTIONS) mins else 15
         }

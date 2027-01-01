@@ -321,10 +321,10 @@ object LiveCountdownNotificationHelper {
         }
 
         if (pinToTop) {
-            // Lexicographically first sort key + promoted-ongoing request keeps Vakit pinned at the
-            // very top of the notification shade & lock screen above standard notifications.
+            // Lexicographically first sort key keeps Vakit pinned at the top of the notification
+            // shade; promoted-ongoing is strictly an Android 16 (API 36+) API.
             builder.setSortKey("0000")
-            if (showOnLockScreen) {
+            if (showOnLockScreen && supportsAndroid16LiveUpdates()) {
                 builder.setRequestPromotedOngoing(true)
             }
         }
@@ -348,23 +348,22 @@ object LiveCountdownNotificationHelper {
                     isMutedNow = isMutedNow
                 )
 
-                val progressStyle = NotificationCompat.ProgressStyle()
-                    .setStyledByProgress(true)
-                    .setProgress(progressUnits)
-                    .addProgressSegment(
-                        NotificationCompat.ProgressStyle.Segment(1000)
-                            .setColor(EMERALD_PROGRESS_COLOR)
-                    )
-                    .addProgressPoint(
-                        NotificationCompat.ProgressStyle.Point(0)
-                            .setColor(EMERALD_PROGRESS_COLOR)
-                    )
-                    .addProgressPoint(
-                        NotificationCompat.ProgressStyle.Point(1000)
-                            .setColor(GOLD_MILESTONE_COLOR)
-                    )
-
                 if (supportsAndroid16LiveUpdates()) {
+                    val progressStyle = NotificationCompat.ProgressStyle()
+                        .setStyledByProgress(true)
+                        .setProgress(progressUnits)
+                        .addProgressSegment(
+                            NotificationCompat.ProgressStyle.Segment(1000)
+                                .setColor(EMERALD_PROGRESS_COLOR)
+                        )
+                        .addProgressPoint(
+                            NotificationCompat.ProgressStyle.Point(0)
+                                .setColor(EMERALD_PROGRESS_COLOR)
+                        )
+                        .addProgressPoint(
+                            NotificationCompat.ProgressStyle.Point(1000)
+                                .setColor(GOLD_MILESTONE_COLOR)
+                        )
                     builder
                         .setContentTitle(headerTitle)
                         .setContentText(bodyText)
@@ -404,8 +403,8 @@ object LiveCountdownNotificationHelper {
                         builder.setPublicVersion(publicProgress)
                     }
                 } else {
-                    // Android 12–15: render a bold, large-typography progress card (28sp countdown +
-                    // live emerald progress bar) so the lock screen & shade look prominent and crisp.
+                    // Android 7–15: render a bold, large-typography progress card (28sp countdown +
+                    // live emerald progress bar) without calling API 36+ Live Update APIs.
                     val progressViews = buildProgressRemoteViews(
                         context = context,
                         targetLabel = targetLabel,
@@ -424,11 +423,6 @@ object LiveCountdownNotificationHelper {
                         .setShowWhen(false)
                         .setUsesChronometer(false)
 
-                    if (prefs.liveNotificationPromotedEnabled && showOnLockScreen) {
-                        builder
-                            .setRequestPromotedOngoing(true)
-                            .setShortCriticalText(chipText)
-                    }
                     if (showOnLockScreen) {
                         val publicProgress = NotificationCompat.Builder(context, channelId)
                             .setSmallIcon(R.drawable.ic_notification_gun)
@@ -791,8 +785,8 @@ object LiveCountdownNotificationHelper {
             PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
         )
         if (pi != null) {
-            alarmManager.cancel(pi)
-            pi.cancel()
+            runCatching { alarmManager.cancel(pi) }
+            runCatching { pi.cancel() }
         }
     }
 
@@ -800,59 +794,61 @@ object LiveCountdownNotificationHelper {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
 
-        if (manager.getNotificationChannel(CHANNEL_LIVE_COUNTDOWN) == null) {
-            val lowChannel = NotificationChannel(
-                CHANNEL_LIVE_COUNTDOWN,
-                context.getString(R.string.notif_channel_live_countdown_name),
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = context.getString(R.string.notif_channel_live_countdown_desc)
-                setSound(null, null)
-                enableVibration(false)
-                enableLights(false)
-                setShowBadge(false)
-                lockscreenVisibility = NotificationCompat.VISIBILITY_SECRET
+        runCatching {
+            if (manager.getNotificationChannel(CHANNEL_LIVE_COUNTDOWN) == null) {
+                val lowChannel = NotificationChannel(
+                    CHANNEL_LIVE_COUNTDOWN,
+                    context.getString(R.string.notif_channel_live_countdown_name),
+                    NotificationManager.IMPORTANCE_LOW
+                ).apply {
+                    description = context.getString(R.string.notif_channel_live_countdown_desc)
+                    setSound(null, null)
+                    enableVibration(false)
+                    enableLights(false)
+                    setShowBadge(false)
+                    lockscreenVisibility = NotificationCompat.VISIBILITY_SECRET
+                }
+                manager.createNotificationChannel(lowChannel)
             }
-            manager.createNotificationChannel(lowChannel)
-        }
 
-        if (manager.getNotificationChannel(CHANNEL_LIVE_LOCKSCREEN) == null) {
-            // IMPORTANCE_DEFAULT with null sound, vibration=false, lights=false and VISIBILITY_PUBLIC
-            // stays 100% silent while remaining eligible for lock screen display on Android 12–16,
-            // Xiaomi HyperOS, Samsung One UI, and Pixel SystemUI.
-            val lockscreenChannel = NotificationChannel(
-                CHANNEL_LIVE_LOCKSCREEN,
-                context.getString(R.string.notif_channel_live_lockscreen_name),
-                NotificationManager.IMPORTANCE_DEFAULT
-            ).apply {
-                description = context.getString(R.string.notif_channel_live_lockscreen_desc)
-                setSound(null, null)
-                enableVibration(false)
-                enableLights(false)
-                lightColor = Color.TRANSPARENT
-                setShowBadge(false)
-                lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
+            if (manager.getNotificationChannel(CHANNEL_LIVE_LOCKSCREEN) == null) {
+                // IMPORTANCE_DEFAULT with null sound, vibration=false, lights=false and VISIBILITY_PUBLIC
+                // stays 100% silent while remaining eligible for lock screen display on Android 12–16,
+                // Xiaomi HyperOS, Samsung One UI, and Pixel SystemUI.
+                val lockscreenChannel = NotificationChannel(
+                    CHANNEL_LIVE_LOCKSCREEN,
+                    context.getString(R.string.notif_channel_live_lockscreen_name),
+                    NotificationManager.IMPORTANCE_DEFAULT
+                ).apply {
+                    description = context.getString(R.string.notif_channel_live_lockscreen_desc)
+                    setSound(null, null)
+                    enableVibration(false)
+                    enableLights(false)
+                    lightColor = Color.TRANSPARENT
+                    setShowBadge(false)
+                    lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
+                }
+                manager.createNotificationChannel(lockscreenChannel)
             }
-            manager.createNotificationChannel(lockscreenChannel)
-        }
 
-        if (manager.getNotificationChannel(CHANNEL_LIVE_UPDATE_PROMOTED) == null) {
-            // IMPORTANCE_DEFAULT with null sound & disabled vibration qualifies for Android 16
-            // promoted Live Updates while remaining 100% silent and lock-screen visible.
-            val promotedChannel = NotificationChannel(
-                CHANNEL_LIVE_UPDATE_PROMOTED,
-                context.getString(R.string.notif_channel_live_update_name),
-                NotificationManager.IMPORTANCE_DEFAULT
-            ).apply {
-                description = context.getString(R.string.notif_channel_live_update_desc)
-                setSound(null, null)
-                enableVibration(false)
-                enableLights(false)
-                lightColor = Color.TRANSPARENT
-                setShowBadge(false)
-                lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
+            if (manager.getNotificationChannel(CHANNEL_LIVE_UPDATE_PROMOTED) == null) {
+                // IMPORTANCE_DEFAULT with null sound & disabled vibration qualifies for Android 16
+                // promoted Live Updates while remaining 100% silent and lock-screen visible.
+                val promotedChannel = NotificationChannel(
+                    CHANNEL_LIVE_UPDATE_PROMOTED,
+                    context.getString(R.string.notif_channel_live_update_name),
+                    NotificationManager.IMPORTANCE_DEFAULT
+                ).apply {
+                    description = context.getString(R.string.notif_channel_live_update_desc)
+                    setSound(null, null)
+                    enableVibration(false)
+                    enableLights(false)
+                    lightColor = Color.TRANSPARENT
+                    setShowBadge(false)
+                    lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
+                }
+                manager.createNotificationChannel(promotedChannel)
             }
-            manager.createNotificationChannel(promotedChannel)
         }
     }
 }

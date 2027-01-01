@@ -18,6 +18,7 @@ import com.example.data.remote.TurkiyeAdminApi
 import com.example.location.CityLocationResolver
 import com.example.sensor.QiblaCompassManager
 import com.example.work.DiyanetWorkScheduler
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -80,25 +81,34 @@ class VakitApplication : Application() {
     lateinit var container: AppContainer
         private set
 
-    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val appExceptionHandler = CoroutineExceptionHandler { _, _ -> }
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + appExceptionHandler)
 
     override fun onCreate() {
         super.onCreate()
-        com.example.data.remote.SharedHttpClient.initialize(this)
+        runCatching { com.example.data.remote.SharedHttpClient.initialize(this) }
         container = AppContainer(this)
         appScope.launch {
-            com.example.alarm.PrayerAutoSilentManager.reconcileOnBootOrResume(this@VakitApplication)
-            com.example.audio.SystemAudioVolumeGuard.reconcileIfOrphaned(this@VakitApplication)
-            val prefs = container.preferencesRepository.getSnapshot()
-            DiyanetWorkScheduler.syncSchedule(this@VakitApplication, prefs.backgroundAutoRefreshEnabled)
+            runCatching {
+                com.example.alarm.PrayerAutoSilentManager.reconcileOnBootOrResume(this@VakitApplication)
+            }
+            runCatching {
+                com.example.audio.SystemAudioVolumeGuard.reconcileIfOrphaned(this@VakitApplication)
+            }
+            runCatching {
+                val prefs = container.preferencesRepository.getSnapshot()
+                DiyanetWorkScheduler.syncSchedule(this@VakitApplication, prefs.backgroundAutoRefreshEnabled)
+            }
         }
     }
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         if (level >= TRIM_MEMORY_UI_HIDDEN) {
-            com.example.data.remote.SharedHttpClient.evictIdleConnections()
-            com.example.ui.components.LiveMapTileCache.clearMemoryCache()
+            appScope.launch {
+                runCatching { com.example.data.remote.SharedHttpClient.evictIdleConnections() }
+            }
+            runCatching { com.example.ui.components.LiveMapTileCache.clearMemoryCache() }
         }
     }
 }

@@ -28,11 +28,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -215,9 +215,9 @@ fun InteractiveTurkeyMap(
     val isLowEnd = com.example.ui.theme.LocalLightweightMode.current
     val allowMotion = !reduceMotion && animLevel.allowsMotion
 
-    // Subscribe to cached real administrative vector boundary flows
-    val provinceBoundaries by TurkeyBoundaryRepository.provinces.collectAsState()
-    val districtCacheVersion by TurkeyBoundaryRepository.districtCacheVersion.collectAsState()
+    // Subscribe to cached real administrative vector boundary flows (lifecycle-aware)
+    val provinceBoundaries by TurkeyBoundaryRepository.provinces.collectAsStateWithLifecycle()
+    val districtCacheVersion by TurkeyBoundaryRepository.districtCacheVersion.collectAsStateWithLifecycle()
 
     // Instant 0 ms synchronous RAM peek — zero frame lag when boundaries are already prefetched!
     val provinceDistrictBoundaries = remember(target.plateCode, districtCacheVersion) {
@@ -526,10 +526,8 @@ fun InteractiveTurkeyMap(
                 // 3) COUNTRY VIEW: All 81 High-Precision Provinces + Coastline Accent + Major Lakes
                 if (isCountryView && provinceBoundaries.isNotEmpty()) {
                     if (!isLowEnd && !isFlyingNow) {
-                        val haloColor = if (isDarkMap) Color(0xFF2DD4A8).copy(alpha = 0.15f) else Color(0xFF0F3D34).copy(alpha = 0.09f)
-                        val haloStroke = Stroke(width = 5.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-                        val coastColor = if (isDarkMap) Color(0xFF9BE4CE).copy(alpha = 0.70f) else Color(0xFF195246).copy(alpha = 0.60f)
-                        val coastStroke = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        val coastColor = if (isDarkMap) Color(0xFF9BE4CE).copy(alpha = 0.52f) else Color(0xFF195246).copy(alpha = 0.48f)
+                        val coastStroke = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
                         for (i in provinceBoundaries.indices) {
                             val prov = provinceBoundaries[i]
                             if (!prov.intersectsWorldBounds(viewMinWx, viewMaxWx, viewMinWy, viewMaxWy)) continue
@@ -542,22 +540,9 @@ fun InteractiveTurkeyMap(
                                 halfH = halfH,
                                 scratchPath = scratchPath,
                                 fillColor = null,
-                                strokeColor = haloColor,
-                                strokeStyle = haloStroke,
-                                minSegmentPx = 2.2f
-                            )
-                            drawAdminFeature(
-                                feature = prov,
-                                camX = cam.worldX,
-                                camY = cam.worldY,
-                                worldSizePx = worldSizePx,
-                                halfW = halfW,
-                                halfH = halfH,
-                                scratchPath = scratchPath,
-                                fillColor = null,
                                 strokeColor = coastColor,
                                 strokeStyle = coastStroke,
-                                minSegmentPx = 1.6f
+                                minSegmentPx = 2.2f
                             )
                         }
                     }

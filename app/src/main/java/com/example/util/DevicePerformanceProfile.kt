@@ -25,7 +25,7 @@ data class DeviceHardwareProfile(
 object DevicePerformanceProfile {
 
     private const val LEGACY_SDK_THRESHOLD = Build.VERSION_CODES.O_MR1 // API 27 (Android 8.1)
-    private const val LOW_TOTAL_RAM_MB_THRESHOLD = 2_600L // ~2.5 GB and below
+    private const val LOW_TOTAL_RAM_MB_THRESHOLD = 3_200L // ~3 GB budget phones and below
     private const val LOW_APP_HEAP_MB_THRESHOLD = 192L
 
     @Volatile

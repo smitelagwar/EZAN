@@ -26,8 +26,11 @@ import com.example.model.PrayerAlertConfig
 import com.example.model.PrayerType
 import com.example.model.TurkishCity
 import com.example.model.UserPreferences
+import android.graphics.Bitmap
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.util.Calendar
@@ -84,27 +87,29 @@ class VakitWidgetProvider : AppWidgetProvider() {
         super.onReceive(context, intent)
         when (intent.action) {
             ACTION_WIDGET_REFRESH -> {
-                com.example.alarm.PrayerAutoSilentManager.reconcileOnBootOrResume(context)
-                val manager = AppWidgetManager.getInstance(context)
-                val ids = manager.getAppWidgetIds(ComponentName(context, VakitWidgetProvider::class.java))
-                if (ids.isNotEmpty()) {
-                    updateWidgetsAsync(context, manager, ids, triggerNetworkSync = true)
+                runCatching {
+                    val manager = AppWidgetManager.getInstance(context)
+                    val ids = manager.getAppWidgetIds(ComponentName(context, VakitWidgetProvider::class.java))
+                    if (ids.isNotEmpty()) {
+                        updateWidgetsAsync(context, manager, ids, triggerNetworkSync = true)
+                    }
+                    VakitMiniWidgetProvider.requestUpdateAll(context)
+                    VakitGlassWidgetProvider.requestUpdateAll(context)
                 }
-                VakitMiniWidgetProvider.requestUpdateAll(context)
-                VakitGlassWidgetProvider.requestUpdateAll(context)
             }
             ACTION_WIDGET_PRAYER_TRANSITION,
             Intent.ACTION_TIME_CHANGED,
             Intent.ACTION_TIMEZONE_CHANGED,
             Intent.ACTION_DATE_CHANGED -> {
-                com.example.alarm.PrayerAutoSilentManager.reconcileOnBootOrResume(context)
-                val manager = AppWidgetManager.getInstance(context)
-                val ids = manager.getAppWidgetIds(ComponentName(context, VakitWidgetProvider::class.java))
-                if (ids.isNotEmpty()) {
-                    updateWidgetsAsync(context, manager, ids, triggerNetworkSync = false)
+                runCatching {
+                    val manager = AppWidgetManager.getInstance(context)
+                    val ids = manager.getAppWidgetIds(ComponentName(context, VakitWidgetProvider::class.java))
+                    if (ids.isNotEmpty()) {
+                        updateWidgetsAsync(context, manager, ids, triggerNetworkSync = false)
+                    }
+                    VakitMiniWidgetProvider.requestUpdateAll(context)
+                    VakitGlassWidgetProvider.requestUpdateAll(context)
                 }
-                VakitMiniWidgetProvider.requestUpdateAll(context)
-                VakitGlassWidgetProvider.requestUpdateAll(context)
             }
         }
     }
@@ -119,18 +124,42 @@ class VakitWidgetProvider : AppWidgetProvider() {
         val pendingResult = goAsync()
         val app = context.applicationContext as? VakitApplication
 
-        CoroutineScope(Dispatchers.IO).launch {
+        CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, _ -> }).launch {
+            var sharedSkyline: Bitmap? = null
             try {
-                com.example.alarm.PrayerAutoSilentManager.reconcileOnBootOrResume(context)
+                runCatching { com.example.alarm.PrayerAutoSilentManager.reconcileOnBootOrResume(context) }
                 val snapshot = loadWidgetSnapshot(context, app, triggerNetworkSync)
+                // Decode the skyline silhouette ONCE and reuse across all responsive widget tiers.
+                sharedSkyline = WidgetAtmosphereRenderer.decodeCompactSkyline(context, 260)
                 for (widgetId in appWidgetIds) {
-                    val options = appWidgetManager.getAppWidgetOptions(widgetId)
-                    val views = buildAdaptiveRemoteViews(context, options, snapshot)
-                    appWidgetManager.updateAppWidget(widgetId, views)
+                    val options = runCatching { appWidgetManager.getAppWidgetOptions(widgetId) }
+                        .getOrNull() ?: Bundle.EMPTY
+                    val views = buildAdaptiveRemoteViews(context, options, snapshot, sharedSkyline)
+                    val updated = runCatching {
+                        appWidgetManager.updateAppWidget(widgetId, views)
+                        true
+                    }.getOrDefault(false)
+                    if (!updated) {
+                        // Fallback for launchers with strict Binder TransactionTooLarge limits:
+                        // deliver a single compact-scaled RemoteViews matching current widget height.
+                        runCatching {
+                            val fallbackViews = buildSingleTierViews(
+                                context = context,
+                                options = options,
+                                snapshot = snapshot,
+                                sharedSkyline = sharedSkyline,
+                                forceLightweightBitmap = true
+                            )
+                            appWidgetManager.updateAppWidget(widgetId, fallbackViews)
+                        }
+                    }
                 }
                 scheduleNextTransitionAlarm(context, snapshot.remainingMillis)
+            } catch (_: Throwable) {
+                // Defensive guard: never allow OEM launcher/widget IPC or OOM errors to crash process.
             } finally {
-                pendingResult.finish()
+                runCatching { sharedSkyline?.recycle() }
+                runCatching { pendingResult.finish() }
             }
         }
     }
@@ -155,10 +184,22 @@ class VakitWidgetProvider : AppWidgetProvider() {
 
         val prefs = runCatching { app?.container?.preferencesRepository?.getSnapshot() }
             .getOrNull() ?: UserPreferences()
-        val city = prefs.resolveSelectedCity(TurkeyCitiesData.findById(prefs.selectedCityId))
+        var city = prefs.resolveSelectedCity(TurkeyCitiesData.findById(prefs.selectedCityId))
 
         if (triggerNetworkSync && app != null) {
-            runCatching { app.container.prayerRepository.syncAtLeast30DaysForLocation(city) }
+            runCatching {
+                val (enrichedCity, syncResult) = app.container.prayerRepository.resolveAndSyncAtLeast30Days(city)
+                if (syncResult.isSuccess &&
+                    (enrichedCity.diyanetIlceId != city.diyanetIlceId ||
+                        enrichedCity.diyanetSehirId != city.diyanetSehirId)
+                ) {
+                    app.container.preferencesRepository.saveSelectedLocation(
+                        city = enrichedCity,
+                        markSetupComplete = prefs.hasCompletedSetup
+                    )
+                    city = enrichedCity
+                }
+            }
         }
 
         val today = runCatching {
@@ -227,28 +268,45 @@ class VakitWidgetProvider : AppWidgetProvider() {
     private fun buildAdaptiveRemoteViews(
         context: Context,
         options: Bundle,
-        snapshot: WidgetSnapshot
+        snapshot: WidgetSnapshot,
+        sharedSkyline: Bitmap?
     ): RemoteViews {
+        val isLightweight = com.example.util.DevicePerformanceProfile.resolveLightweightMode(
+            context = context,
+            mode = snapshot.prefs.performanceMode
+        )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val sizeMap = mapOf(
-                SizeF(280f, 56f) to buildTierViews(context, WidgetHeightTier.RIBBON, snapshot),
-                SizeF(280f, 118f) to buildTierViews(context, WidgetHeightTier.COMPACT, snapshot),
-                SizeF(280f, 215f) to buildTierViews(context, WidgetHeightTier.MEDIUM, snapshot),
-                SizeF(280f, 350f) to buildTierViews(context, WidgetHeightTier.FULL, snapshot)
+                SizeF(280f, 56f) to buildTierViews(context, WidgetHeightTier.RIBBON, snapshot, sharedSkyline, isLightweight),
+                SizeF(280f, 118f) to buildTierViews(context, WidgetHeightTier.COMPACT, snapshot, sharedSkyline, isLightweight),
+                SizeF(280f, 215f) to buildTierViews(context, WidgetHeightTier.MEDIUM, snapshot, sharedSkyline, isLightweight),
+                SizeF(280f, 350f) to buildTierViews(context, WidgetHeightTier.FULL, snapshot, sharedSkyline, isLightweight)
             )
             return RemoteViews(sizeMap)
         }
+        return buildSingleTierViews(context, options, snapshot, sharedSkyline, isLightweight)
+    }
+
+    private fun buildSingleTierViews(
+        context: Context,
+        options: Bundle,
+        snapshot: WidgetSnapshot,
+        sharedSkyline: Bitmap?,
+        forceLightweightBitmap: Boolean
+    ): RemoteViews {
         val minHeight = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 140)
         val maxHeight = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, minHeight)
         val effectiveHeight = if (minHeight > 0) minHeight else maxHeight
         val tier = tierForHeightDp(effectiveHeight)
-        return buildTierViews(context, tier, snapshot)
+        return buildTierViews(context, tier, snapshot, sharedSkyline, forceLightweightBitmap)
     }
 
     private fun buildTierViews(
         context: Context,
         tier: WidgetHeightTier,
-        snapshot: WidgetSnapshot
+        snapshot: WidgetSnapshot,
+        sharedSkyline: Bitmap?,
+        useLightweightBitmap: Boolean
     ): RemoteViews {
         val layoutRes = when (tier) {
             WidgetHeightTier.RIBBON -> R.layout.widget_vakit_tier1_ribbon
@@ -319,10 +377,6 @@ class VakitWidgetProvider : AppWidgetProvider() {
 
         // Procedural Anatolian Twilight Atmospheric Canvas tailored to each tier
         // Modern devices keep 100% full crisp resolution; lightweight/low-RAM devices use compact scale
-        val useLightweightBitmap = com.example.util.DevicePerformanceProfile.resolveLightweightMode(
-            context = context,
-            mode = snapshot.prefs.performanceMode
-        )
         val (heroW, heroH, radius, drawArc, arcY) = when (tier) {
             WidgetHeightTier.RIBBON -> HeroSpec(260, 64, 18f, false, 0.75f)
             WidgetHeightTier.COMPACT -> HeroSpec(260, 76, 15f, false, 0.75f)
@@ -338,7 +392,8 @@ class VakitWidgetProvider : AppWidgetProvider() {
             cornerRadiusPx = radius,
             drawCelestialArc = drawArc,
             arcVerticalFraction = arcY,
-            lightweightMode = useLightweightBitmap
+            lightweightMode = useLightweightBitmap,
+            predecodedSkyline = sharedSkyline
         )
         views.setImageViewBitmap(R.id.widget_hero_bg, heroBitmap)
 
@@ -578,15 +633,17 @@ class VakitWidgetProvider : AppWidgetProvider() {
 
         fun requestUpdateAll(context: Context) {
             val appContext = context.applicationContext
-            val manager = AppWidgetManager.getInstance(appContext)
-            val component = ComponentName(appContext, VakitWidgetProvider::class.java)
-            val ids = manager.getAppWidgetIds(component)
-            if (ids.isNotEmpty()) {
-                val intent = Intent(appContext, VakitWidgetProvider::class.java).apply {
-                    action = AppWidgetManager.ACTION_APPWIDGET_UPDATE
-                    putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids)
+            runCatching {
+                val manager = AppWidgetManager.getInstance(appContext)
+                val component = ComponentName(appContext, VakitWidgetProvider::class.java)
+                val ids = manager.getAppWidgetIds(component)
+                if (ids.isNotEmpty()) {
+                    val intent = Intent(appContext, VakitWidgetProvider::class.java).apply {
+                        action = AppWidgetManager.ACTION_APPWIDGET_UPDATE
+                        putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids)
+                    }
+                    appContext.sendBroadcast(intent)
                 }
-                appContext.sendBroadcast(intent)
             }
             VakitMiniWidgetProvider.requestUpdateAll(appContext)
             VakitGlassWidgetProvider.requestUpdateAll(appContext)
@@ -682,8 +739,8 @@ class VakitWidgetProvider : AppWidgetProvider() {
                 PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
             )
             if (pi != null) {
-                alarmManager.cancel(pi)
-                pi.cancel()
+                runCatching { alarmManager.cancel(pi) }
+                runCatching { pi.cancel() }
             }
         }
     }

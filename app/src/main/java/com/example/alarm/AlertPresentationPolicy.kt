@@ -50,18 +50,18 @@ object AlertPresentationPolicy {
     ): AlertPresentationMode {
         if (!playbackStarted) return AlertPresentationMode.NONE
 
-        // If user is currently inside our app while unlocked, show the seamless in-app overlay
+        // If user is currently inside our app while unlocked, show the seamless full-screen in-app overlay
         if (isAppInForeground && !isDeviceLockedOrScreenOff) {
             return AlertPresentationMode.IN_APP_OVERLAY
         }
 
-        // If screen is off or locked, wake and show the giant lock-screen silence Activity when permitted
-        if (isDeviceLockedOrScreenOff && fullScreenSilenceEnabled && canUseFullScreenIntent) {
+        // Behave like a true alarm clock: whenever full-screen alarm is enabled and permitted,
+        // launch the full-screen PrayerAlertActivity on both locked/off AND unlocked screens.
+        if (fullScreenSilenceEnabled && canUseFullScreenIntent) {
             return AlertPresentationMode.LOCK_SCREEN_FULL_SCREEN
         }
 
-        // Otherwise (user actively using another app, or full-screen disabled/not granted),
-        // never hijack their screen — show a high-priority heads-up banner whose tap opens the giant screen.
+        // Graceful fallback when full-screen alarm is disabled or Android 14+ permission not yet granted
         return AlertPresentationMode.HEADS_UP_BANNER
     }
 

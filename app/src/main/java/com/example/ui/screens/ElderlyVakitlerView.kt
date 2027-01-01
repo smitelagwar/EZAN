@@ -469,11 +469,12 @@ private fun ElderlyPrayerRowCard(
     val activeGoldBadgeFg = if (isDark) Color(0xFF1A1305) else Color.White
     val activeGoldWashBase = if (isDark) Color(0xFFF6C453) else Color(0xFFF5A623)
 
-    val breathPhase: Float
-    val dotPulsePhase: Float
+    // Read animation floats strictly in drawBehind -> zero 60Hz recompositions for ElderlyPrayerRowCard
+    val breathState: androidx.compose.runtime.State<Float>?
+    val dotPulseState: androidx.compose.runtime.State<Float>?
     if (isJustCalled && animLevel.allowsRichMotion && !isLightweight) {
         val infinite = rememberInfiniteTransition(label = "elderly_just_called_${prayerType.key}")
-        val breath by infinite.animateFloat(
+        breathState = infinite.animateFloat(
             initialValue = 0f,
             targetValue = 1f,
             animationSpec = infiniteRepeatable(
@@ -482,7 +483,7 @@ private fun ElderlyPrayerRowCard(
             ),
             label = "elderly_breath"
         )
-        val pulse by infinite.animateFloat(
+        dotPulseState = infinite.animateFloat(
             initialValue = 0f,
             targetValue = 1f,
             animationSpec = infiniteRepeatable(
@@ -491,11 +492,9 @@ private fun ElderlyPrayerRowCard(
             ),
             label = "elderly_dot_pulse"
         )
-        breathPhase = breath
-        dotPulsePhase = pulse
     } else {
-        breathPhase = 0.5f
-        dotPulsePhase = 0f
+        breathState = null
+        dotPulseState = null
     }
 
     val minCardHeight by animateDpAsState(
@@ -512,7 +511,7 @@ private fun ElderlyPrayerRowCard(
 
     val containerColor by animateColorAsState(
         targetValue = when {
-            isJustCalled -> activeGoldWashBase.copy(alpha = (if (isDark) 0.17f else 0.16f) + 0.06f * breathPhase)
+            isJustCalled -> activeGoldWashBase.copy(alpha = if (isDark) 0.17f else 0.16f)
             isNext -> green.copy(alpha = 0.16f)
             else -> MaterialTheme.colorScheme.surfaceContainer
         },
@@ -520,7 +519,7 @@ private fun ElderlyPrayerRowCard(
         label = "elderly_row_bg"
     )
     val borderStroke = when {
-        isJustCalled -> BorderStroke(2.6.dp, activeGold.copy(alpha = 0.78f + 0.22f * breathPhase))
+        isJustCalled -> BorderStroke(2.6.dp, activeGold.copy(alpha = 0.88f))
         isNext -> BorderStroke(2.2.dp, green)
         else -> BorderStroke(1.2.dp, MaterialTheme.colorScheme.outlineVariant)
     }
@@ -588,6 +587,10 @@ private fun ElderlyPrayerRowCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .drawBehind {
+                    val b = breathState?.value ?: return@drawBehind
+                    drawRect(color = activeGoldWashBase.copy(alpha = 0.06f * b))
+                }
                 .padding(horizontal = 14.dp, vertical = if (isJustCalled) 16.dp else 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -649,10 +652,11 @@ private fun ElderlyPrayerRowCard(
                                     modifier = Modifier
                                         .size(8.dp)
                                         .drawBehind {
-                                            if (animLevel.allowsRichMotion) {
-                                                val ringR = size.minDimension * (0.5f + 0.9f * dotPulsePhase)
+                                            val pulse = dotPulseState?.value
+                                            if (pulse != null && animLevel.allowsRichMotion) {
+                                                val ringR = size.minDimension * (0.5f + 0.9f * pulse)
                                                 drawCircle(
-                                                    color = activeGoldBadgeFg.copy(alpha = (1f - dotPulsePhase) * 0.55f),
+                                                    color = activeGoldBadgeFg.copy(alpha = (1f - pulse) * 0.55f),
                                                     radius = ringR
                                                 )
                                             }

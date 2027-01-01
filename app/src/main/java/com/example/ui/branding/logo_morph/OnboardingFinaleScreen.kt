@@ -372,26 +372,28 @@ fun OnboardingFinaleOverlay(
             .fillMaxSize()
             .testTag("onboarding_finale_overlay")
     ) {
+        val isLightweight = com.example.ui.theme.LocalLightweightMode.current
         val logoSize = computeResponsiveLogoSize(maxWidth, maxHeight)
-        val lift = curtainLiftProgress.value.coerceIn(0f, 1f)
-        val bottomCornerRadius = (36f * lift).dp
+        val curtainRoundedShape = remember {
+            RoundedCornerShape(bottomStart = 32.dp, bottomEnd = 32.dp)
+        }
 
         // Full-screen Brand Emerald (or Night Black) architectural curtain that glides upward in Phase 4B
+        // Strictly GPU graphicsLayer-driven -> 0 recompositions during curtain lift!
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
+                    val lift = curtainLiftProgress.value.coerceIn(0f, 1f)
                     alpha = backdropAlpha.value
                     translationY = -size.height * lift
+                    if (!isLightweight && lift > 0.005f) {
+                        shape = curtainRoundedShape
+                        clip = true
+                    } else {
+                        clip = false
+                    }
                 }
-                .clip(
-                    RoundedCornerShape(
-                        topStart = 0.dp,
-                        topEnd = 0.dp,
-                        bottomStart = bottomCornerRadius,
-                        bottomEnd = bottomCornerRadius
-                    )
-                )
                 .background(stageTheme.background),
             contentAlignment = Alignment.Center
         ) {

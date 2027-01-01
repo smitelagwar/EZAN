@@ -198,14 +198,16 @@ class PrayerAlertActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)
             setTurnScreenOn(true)
-        } else {
-            @Suppress("DEPRECATION")
-            window.addFlags(
-                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
-                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
-                    WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
-            )
         }
+        // Always apply legacy window flags as well: Xiaomi MIUI / HyperOS and several OEM
+        // PhoneWindowManager forks check FLAG_SHOW_WHEN_LOCKED & FLAG_TURN_SCREEN_ON directly.
+        @Suppress("DEPRECATION")
+        window.addFlags(
+            WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
+                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
+                WindowManager.LayoutParams.FLAG_ALLOW_LOCK_WHILE_SCREEN_ON
+        )
     }
 
     companion object {
@@ -231,6 +233,7 @@ class PrayerAlertActivity : ComponentActivity() {
         ): Intent = Intent(context, PrayerAlertActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                 Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
                 Intent.FLAG_ACTIVITY_NO_USER_ACTION
             putExtra(EXTRA_PRAYER_KEY, playback.prayerType.key)
             putExtra(EXTRA_TITLE, playback.title)

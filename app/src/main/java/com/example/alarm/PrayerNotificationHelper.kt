@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -28,7 +29,7 @@ object PrayerNotificationHelper {
 
     private const val CHANNEL_SILENT = "vakit_channel_silent_v2"
     private const val CHANNEL_VIBRATE = "vakit_channel_vibrate_v1"
-    private const val CHANNEL_VISUAL_AUDIOFOCUS = "vakit_channel_visual_af_v1"
+    private const val CHANNEL_VISUAL_AUDIOFOCUS = "vakit_channel_alarm_af_v2"
 
     fun hasNotificationPermission(context: Context): Boolean {
         val enabledInSystem = runCatching {
@@ -292,6 +293,7 @@ object PrayerNotificationHelper {
             .setPriority(
                 when {
                     suppressedForCall -> NotificationCompat.PRIORITY_DEFAULT
+                    presentationMode == AlertPresentationMode.LOCK_SCREEN_FULL_SCREEN -> NotificationCompat.PRIORITY_MAX
                     legacyFullScreenAlert -> NotificationCompat.PRIORITY_MAX
                     else -> NotificationCompat.PRIORITY_HIGH
                 }
@@ -320,9 +322,9 @@ object PrayerNotificationHelper {
             )
         }
 
-        // Only attach fullScreenIntent when the screen is off/locked AND user + system permit it.
-        // While the user is actively using another app (HEADS_UP_BANNER) or already inside ezan vakti
-        // (IN_APP_OVERLAY), never force-launch a second full-screen Activity over their current work.
+        // Attach fullScreenIntent AND trigger direct full-screen alarm Activity launch when
+        // full-screen alarm mode is active (behaves like a true alarm clock on both locked and
+        // unlocked screens, including Xiaomi MIUI/HyperOS where fullScreenIntent alone is often throttled).
         if (presentationMode == AlertPresentationMode.LOCK_SCREEN_FULL_SCREEN) {
             builder.setFullScreenIntent(alertScreenPendingIntent, true)
         }
@@ -338,9 +340,30 @@ object PrayerNotificationHelper {
         }
 
         return runCatching {
+            if (presentationMode == AlertPresentationMode.LOCK_SCREEN_FULL_SCREEN) {
+                wakeScreenBrieflyIfOff(context)
+            }
             NotificationManagerCompat.from(context).notify(notificationId, builder.build())
+            if (presentationMode == AlertPresentationMode.LOCK_SCREEN_FULL_SCREEN) {
+                runCatching { context.startActivity(alertScreenIntent) }
+            }
             true
         }.getOrDefault(false)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun wakeScreenBrieflyIfOff(context: Context) {
+        runCatching {
+            val pm = context.getSystemService(PowerManager::class.java) ?: return
+            if (!pm.isInteractive) {
+                val wakeLock = pm.newWakeLock(
+                    PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
+                    "vakit:alarm_screen_wake"
+                )
+                wakeLock.setReferenceCounted(false)
+                wakeLock.acquire(4_000L)
+            }
+        }
     }
 
     private fun ensureChannel(
@@ -383,14 +406,19 @@ object PrayerNotificationHelper {
             }
         }
 
-        if (manager.getNotificationChannel(channelId) == null) {
-            val channel = NotificationChannel(channelId, channelName, importance).apply {
-                description = context.getString(R.string.notif_channel_default_desc)
-                enableVibration(vibrate)
-                setSound(null, null)
-                lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
+        runCatching {
+            if (manager.getNotificationChannel(channelId) == null) {
+                val channel = NotificationChannel(channelId, channelName, importance).apply {
+                    description = context.getString(R.string.notif_channel_default_desc)
+                    enableVibration(vibrate)
+                    setSound(null, null)
+                    lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
+                    if (mode == AlertMode.SOUND) {
+                        runCatching { setBypassDnd(true) }
+                    }
+                }
+                manager.createNotificationChannel(channel)
             }
-            manager.createNotificationChannel(channel)
         }
         return channelId
     }

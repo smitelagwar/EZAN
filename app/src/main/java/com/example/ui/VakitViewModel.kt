@@ -215,11 +215,14 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
     val liveTicker: StateFlow<LiveTickerState> = _liveTicker.asStateFlow()
 
     init {
-        com.example.data.TurkeyBoundaryRepository.prefetchProvinces(app)
         loadInitialHolidaysAsync()
         refreshDeviceCompatibility()
         observePreferencesAndTimetables()
         observeAudioPreview()
+        viewModelScope.launch(Dispatchers.IO) {
+            delay(3_500L)
+            com.example.data.TurkeyBoundaryRepository.prefetchProvinces(app)
+        }
     }
 
     private fun loadInitialHolidaysAsync() {
@@ -465,12 +468,31 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                         needsOfficialRefresh &&
                         lastAutoSyncedCacheKey != data.city.cacheKey
                     ) {
-                        lastAutoSyncedCacheKey = data.city.cacheKey
+                        val attemptedCacheKey = data.city.cacheKey
+                        lastAutoSyncedCacheKey = attemptedCacheKey
                         launch {
                             runCatching {
-                                container.prayerRepository.syncAtLeast30DaysForLocation(data.city)
+                                val (enrichedCity, syncResult) =
+                                    container.prayerRepository.resolveAndSyncAtLeast30Days(data.city)
+                                if (syncResult.isSuccess && syncResult.getOrDefault(0) > 0) {
+                                    if (enrichedCity.diyanetIlceId != data.city.diyanetIlceId ||
+                                        enrichedCity.diyanetSehirId != data.city.diyanetSehirId
+                                    ) {
+                                        container.preferencesRepository.saveSelectedLocation(
+                                            city = enrichedCity,
+                                            markSetupComplete = true
+                                        )
+                                    }
+                                    lastAutoSyncedCacheKey = enrichedCity.cacheKey
+                                } else if (lastAutoSyncedCacheKey == attemptedCacheKey) {
+                                    // Transient failure (offline / timeout): do not permanently lock out retry
+                                    lastAutoSyncedCacheKey = null
+                                }
                             }.onFailure { t ->
                                 if (t is CancellationException) throw t
+                                if (lastAutoSyncedCacheKey == attemptedCacheKey) {
+                                    lastAutoSyncedCacheKey = null
+                                }
                                 Log.w("VakitViewModel", "Auto 30-day refresh failed", t)
                             }
                         }
@@ -1206,6 +1228,13 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
         saveAndSyncLocation(candidateCity, onComplete)
     }
 
+    private fun resolveInitialDistrictIlceId(district: DistrictOption): String? {
+        if (!district.ilceId.isNullOrBlank()) return district.ilceId
+        val isProvinceCenter = district.name.equals("Merkez", ignoreCase = true) ||
+            district.name.equals(district.province.province, ignoreCase = true)
+        return if (isProvinceCenter) district.province.diyanetIlceId else null
+    }
+
     fun confirmDistrictSelection(
         district: DistrictOption,
         onComplete: () -> Unit = {}
@@ -1214,7 +1243,7 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
             district = district.name,
             locality = null,
             diyanetSehirId = district.sehirId ?: district.province.diyanetSehirId,
-            diyanetIlceId = district.ilceId ?: district.province.diyanetIlceId
+            diyanetIlceId = resolveInitialDistrictIlceId(district)
         )
         saveAndSyncLocation(candidateCity, onComplete)
     }
@@ -1232,7 +1261,7 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
             latitude = locality.latitude ?: currentMapLat ?: district.province.latitude,
             longitude = locality.longitude ?: currentMapLon ?: district.province.longitude,
             diyanetSehirId = district.sehirId ?: district.province.diyanetSehirId,
-            diyanetIlceId = district.ilceId ?: district.province.diyanetIlceId
+            diyanetIlceId = resolveInitialDistrictIlceId(district)
         )
         saveAndSyncLocation(candidateCity, onComplete)
     }
@@ -1348,7 +1377,7 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
             latitude = initialLat,
             longitude = initialLon,
             diyanetSehirId = district.sehirId ?: district.province.diyanetSehirId,
-            diyanetIlceId = district.ilceId ?: district.province.diyanetIlceId
+            diyanetIlceId = resolveInitialDistrictIlceId(district)
         )
         saveLocationDuringOnboardingAsync(
             candidateCity = candidateCity,

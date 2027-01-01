@@ -204,7 +204,7 @@ object TurkeyDistrictsCatalog {
                         ?: diyanetByNorm.entries.firstOrNull { (k, _) ->
                             k.length >= 4 && (k == normOfficial || k.replace(" ", "") == normOfficial.replace(" ", ""))
                         }?.value
-                        ?: fallbackIlceId
+                        ?: if (diyanetEntries.isNotEmpty()) fallbackIlceId else null
                 }
             }
             com.example.model.DistrictOption(

@@ -36,6 +36,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -88,80 +90,17 @@ fun QiblaScreen(
     onQuickRefreshLocation: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
     val elderlyMode = LocalElderlyReadingMode.current
-    val reading by compassFlow.collectAsStateWithLifecycle(initialValue = CompassReading())
-
     var showCalibrationSheet by rememberSaveable { mutableStateOf(false) }
 
     val qiblaBearing = remember(city.id, city.latitude, city.longitude) {
-        DiyanetPrayerCalculator.calculateQiblaBearing(city.latitude, city.longitude).toFloat()
+        val raw = DiyanetPrayerCalculator.calculateQiblaBearing(city.latitude, city.longitude).toFloat()
+        if (raw.isFinite()) raw else 151.5f
     }
 
-    // Wrap-safe continuous rotation so dial never spins 360 degrees across North
-    var continuousDialAngle by remember { mutableFloatStateOf(0f) }
-    val targetDialAngle = if (reading.isSensorAvailable) -reading.azimuthDegrees else 0f
-    LaunchedEffect(targetDialAngle) {
-        val currentMod = ((continuousDialAngle % 360f) + 360f) % 360f
-        val targetMod = ((targetDialAngle % 360f) + 360f) % 360f
-        var delta = targetMod - currentMod
-        if (delta > 180f) delta -= 360f
-        if (delta < -180f) delta += 360f
-        continuousDialAngle += delta
-    }
-
-    val animatedDialAngleState = animateFloatAsState(
-        targetValue = continuousDialAngle,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessLow
-        ),
-        label = "compass_dial"
-    )
-
-    val signedDiff = remember(reading.azimuthDegrees, qiblaBearing) {
-        var diff = qiblaBearing - reading.azimuthDegrees
-        while (diff > 180f) diff -= 360f
-        while (diff < -180f) diff += 360f
-        diff
-    }
-    val absDiff = abs(signedDiff)
-    val proximityZone = remember(absDiff, reading.isSensorAvailable) {
-        QiblaHapticEngine.classifyZone(absDiff, reading.isSensorAvailable)
-    }
-    val isAligned = proximityZone == QiblaProximityZone.ALIGNED
-    val needsCalibration = reading.isSensorAvailable &&
-        reading.accuracy <= SensorManager.SENSOR_STATUS_ACCURACY_LOW
-
-    // Graduated proximity haptic feedback
-    val haptic = LocalHapticFeedback.current
-    val hapticEngine = remember(context) { QiblaHapticEngine(context) }
-    var wasAligned by remember { mutableStateOf(false) }
-
-    DisposableEffect(hapticEngine) {
-        onDispose { hapticEngine.reset() }
-    }
-
-    LaunchedEffect(absDiff, reading.isSensorAvailable) {
-        hapticEngine.onBearingDelta(
-            absDiffDegrees = absDiff,
-            sensorAvailable = reading.isSensorAvailable,
-            enabled = true
-        )
-        if (isAligned && !wasAligned) {
-            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-        }
-        wasAligned = isAligned
-    }
-
-    val ringAccent by animateColorAsState(
-        targetValue = when {
-            isAligned -> MaterialTheme.colorScheme.primary
-            proximityZone == QiblaProximityZone.VERY_CLOSE -> MaterialTheme.colorScheme.primary.copy(alpha = 0.78f)
-            else -> MaterialTheme.colorScheme.secondary
-        },
-        label = "qibla_ring"
-    )
+    // Keep live compass collection inside a State holder so the outer screen shell (Title, City
+    // Pill, Disclaimer, ScrollState) never recomposes on high-frequency sensor emissions.
+    val readingState = compassFlow.collectAsStateWithLifecycle(initialValue = CompassReading())
 
     Box(
         modifier = modifier
@@ -286,31 +225,11 @@ fun QiblaScreen(
 
             Spacer(modifier = Modifier.height(18.dp))
 
-            // Alignment Status Pill
-            AlignmentStatusPill(
-                reading = reading,
-                signedDiff = signedDiff,
-                proximityZone = proximityZone,
-                isAligned = isAligned
-            )
-
-            Spacer(modifier = Modifier.height(24.dp))
-
-            // Custom Ottoman Qibla Compass Dial
-            QiblaCompassDial(
-                dialAngleProvider = { animatedDialAngleState.value },
+            // Live Compass Core: isolated so only the dial Canvas animates at sensor cadence,
+            // while Status Pill & Sensor Precision Card only recompose on discrete integer/status changes.
+            QiblaLiveCompassContent(
+                readingState = readingState,
                 qiblaBearing = qiblaBearing,
-                proximityZone = proximityZone,
-                isAligned = isAligned,
-                ringAccent = ringAccent
-            )
-
-            Spacer(modifier = Modifier.height(26.dp))
-
-            // Refined Minimal Sensor Precision & Calibration Card
-            SensorPrecisionCard(
-                reading = reading,
-                needsCalibration = needsCalibration,
                 onOpenCalibration = { showCalibrationSheet = true }
             )
 
@@ -344,20 +263,169 @@ fun QiblaScreen(
     }
 
     if (showCalibrationSheet) {
+        val currentAccuracy by remember { derivedStateOf { readingState.value.accuracy } }
         QiblaCalibrationSheet(
-            accuracy = reading.accuracy,
+            accuracy = currentAccuracy,
             onDismiss = { showCalibrationSheet = false }
         )
     }
 }
 
+private data class QiblaDiscreteStatus(
+    val isSensorAvailable: Boolean,
+    val signedDiffDeg: Int,
+    val turnRight: Boolean,
+    val proximityZone: QiblaProximityZone,
+    val isAligned: Boolean
+)
+
+private data class QiblaPrecisionSnapshot(
+    val isSensorAvailable: Boolean,
+    val accuracy: Int,
+    val needsCalibration: Boolean
+)
+
+internal fun computeSafeSignedQiblaDiff(azimuthDegrees: Float, qiblaBearing: Float): Float {
+    val safeAzimuth = if (azimuthDegrees.isFinite()) azimuthDegrees else 0f
+    val safeBearing = if (qiblaBearing.isFinite()) qiblaBearing else 0f
+    var diff = (safeBearing - safeAzimuth) % 360f
+    if (diff > 180f) diff -= 360f
+    if (diff < -180f) diff += 360f
+    return if (diff.isFinite()) diff else 0f
+}
+
 @Composable
-private fun AlignmentStatusPill(
-    reading: CompassReading,
-    signedDiff: Float,
+private fun QiblaLiveCompassContent(
+    readingState: State<CompassReading>,
+    qiblaBearing: Float,
+    onOpenCalibration: () -> Unit
+) {
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val hapticEngine = remember(context) { QiblaHapticEngine(context) }
+
+    DisposableEffect(hapticEngine) {
+        onDispose { hapticEngine.reset() }
+    }
+
+    val discreteStatus by remember(qiblaBearing) {
+        derivedStateOf {
+            val r = readingState.value
+            val signedDiff = computeSafeSignedQiblaDiff(r.azimuthDegrees, qiblaBearing)
+            val absDiff = abs(signedDiff)
+            val zone = QiblaHapticEngine.classifyZone(absDiff, r.isSensorAvailable)
+            QiblaDiscreteStatus(
+                isSensorAvailable = r.isSensorAvailable,
+                signedDiffDeg = absDiff.roundToInt(),
+                turnRight = signedDiff > 0f,
+                proximityZone = zone,
+                isAligned = zone == QiblaProximityZone.ALIGNED
+            )
+        }
+    }
+
+    val precisionSnapshot by remember {
+        derivedStateOf {
+            val r = readingState.value
+            QiblaPrecisionSnapshot(
+                isSensorAvailable = r.isSensorAvailable,
+                accuracy = r.accuracy,
+                needsCalibration = r.isSensorAvailable &&
+                    r.accuracy <= SensorManager.SENSOR_STATUS_ACCURACY_LOW
+            )
+        }
+    }
+
+    var wasAligned by remember { mutableStateOf(false) }
+    LaunchedEffect(discreteStatus.signedDiffDeg, discreteStatus.isSensorAvailable, discreteStatus.isAligned) {
+        hapticEngine.onBearingDelta(
+            absDiffDegrees = discreteStatus.signedDiffDeg.toFloat(),
+            sensorAvailable = discreteStatus.isSensorAvailable,
+            enabled = true
+        )
+        if (discreteStatus.isAligned && !wasAligned) {
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        }
+        wasAligned = discreteStatus.isAligned
+    }
+
+    AlignmentStatusPill(status = discreteStatus)
+
+    Spacer(modifier = Modifier.height(24.dp))
+
+    QiblaAnimatedDialHost(
+        readingState = readingState,
+        qiblaBearing = qiblaBearing,
+        proximityZone = discreteStatus.proximityZone,
+        isAligned = discreteStatus.isAligned
+    )
+
+    Spacer(modifier = Modifier.height(26.dp))
+
+    SensorPrecisionCard(
+        snapshot = precisionSnapshot,
+        onOpenCalibration = onOpenCalibration
+    )
+}
+
+@Composable
+private fun QiblaAnimatedDialHost(
+    readingState: State<CompassReading>,
+    qiblaBearing: Float,
     proximityZone: QiblaProximityZone,
     isAligned: Boolean
 ) {
+    val reading = readingState.value
+    val safeAzimuth = if (reading.azimuthDegrees.isFinite()) reading.azimuthDegrees else 0f
+    var continuousDialAngle by remember { mutableFloatStateOf(0f) }
+    val targetDialAngle = if (reading.isSensorAvailable) -safeAzimuth else 0f
+    LaunchedEffect(targetDialAngle) {
+        val currentMod = ((continuousDialAngle % 360f) + 360f) % 360f
+        val targetMod = ((targetDialAngle % 360f) + 360f) % 360f
+        var delta = targetMod - currentMod
+        if (delta > 180f) delta -= 360f
+        if (delta < -180f) delta += 360f
+        if (delta.isFinite()) {
+            continuousDialAngle += delta
+        }
+    }
+
+    val animatedDialAngleState = animateFloatAsState(
+        targetValue = continuousDialAngle,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessLow
+        ),
+        label = "compass_dial"
+    )
+
+    val ringAccent by animateColorAsState(
+        targetValue = when {
+            isAligned -> MaterialTheme.colorScheme.primary
+            proximityZone == QiblaProximityZone.VERY_CLOSE -> MaterialTheme.colorScheme.primary.copy(alpha = 0.78f)
+            else -> MaterialTheme.colorScheme.secondary
+        },
+        label = "qibla_ring"
+    )
+
+    QiblaCompassDial(
+        dialAngleProvider = {
+            val v = animatedDialAngleState.value
+            if (v.isFinite()) v else 0f
+        },
+        qiblaBearing = qiblaBearing,
+        proximityZone = proximityZone,
+        isAligned = isAligned,
+        ringAccent = ringAccent
+    )
+}
+
+@Composable
+private fun AlignmentStatusPill(
+    status: QiblaDiscreteStatus
+) {
+    val isAligned = status.isAligned
+    val proximityZone = status.proximityZone
     val elderlyMode = LocalElderlyReadingMode.current
     val pillBg by animateColorAsState(
         targetValue = if (isAligned) {
@@ -411,15 +479,15 @@ private fun AlignmentStatusPill(
                 modifier = Modifier.size(if (elderlyMode) 24.dp else 18.dp)
             )
             Spacer(modifier = Modifier.width(8.dp))
-            val absRounded = abs(signedDiff).roundToInt()
+            val absRounded = status.signedDiffDeg
             val statusText = when {
-                !reading.isSensorAvailable -> stringResource(R.string.qibla_sensor_unavailable_status)
+                !status.isSensorAvailable -> stringResource(R.string.qibla_sensor_unavailable_status)
                 isAligned -> stringResource(R.string.qibla_aligned_status)
-                proximityZone == QiblaProximityZone.VERY_CLOSE && signedDiff > 0 ->
+                proximityZone == QiblaProximityZone.VERY_CLOSE && status.turnRight ->
                     "Çok yakın · ${absRounded}° ${stringResource(R.string.qibla_turn_right)}"
                 proximityZone == QiblaProximityZone.VERY_CLOSE ->
                     "Çok yakın · ${absRounded}° ${stringResource(R.string.qibla_turn_left)}"
-                signedDiff > 0 -> "${absRounded}° ${stringResource(R.string.qibla_turn_right)}"
+                status.turnRight -> "${absRounded}° ${stringResource(R.string.qibla_turn_right)}"
                 else -> "${absRounded}° ${stringResource(R.string.qibla_turn_left)}"
             }
             Text(
@@ -593,16 +661,16 @@ private fun QiblaCompassDial(
 
 @Composable
 private fun SensorPrecisionCard(
-    reading: CompassReading,
-    needsCalibration: Boolean,
+    snapshot: QiblaPrecisionSnapshot,
     onOpenCalibration: () -> Unit
 ) {
     val elderlyMode = LocalElderlyReadingMode.current
+    val needsCalibration = snapshot.needsCalibration
 
     val signalLevel = when {
-        !reading.isSensorAvailable -> 0
-        reading.accuracy >= SensorManager.SENSOR_STATUS_ACCURACY_HIGH -> 3
-        reading.accuracy == SensorManager.SENSOR_STATUS_ACCURACY_MEDIUM -> 2
+        !snapshot.isSensorAvailable -> 0
+        snapshot.accuracy >= SensorManager.SENSOR_STATUS_ACCURACY_HIGH -> 3
+        snapshot.accuracy == SensorManager.SENSOR_STATUS_ACCURACY_MEDIUM -> 2
         else -> 1
     }
 
@@ -635,8 +703,8 @@ private fun SensorPrecisionCard(
     )
 
     Surface(
-        onClick = { if (reading.isSensorAvailable) onOpenCalibration() },
-        enabled = reading.isSensorAvailable,
+        onClick = { if (snapshot.isSensorAvailable) onOpenCalibration() },
+        enabled = snapshot.isSensorAvailable,
         shape = RoundedCornerShape(20.dp),
         color = cardBg,
         border = BorderStroke(if (elderlyMode) 1.4.dp else 1.dp, cardBorder),
@@ -660,7 +728,7 @@ private fun SensorPrecisionCard(
                     Icon(
                         painter = painterResource(
                             when {
-                                !reading.isSensorAvailable -> R.drawable.ic_vakit_info
+                                !snapshot.isSensorAvailable -> R.drawable.ic_vakit_info
                                 signalLevel == 3 -> R.drawable.ic_vakit_check
                                 else -> R.drawable.ic_vakit_nav_qibla
                             }
@@ -675,7 +743,7 @@ private fun SensorPrecisionCard(
             Spacer(modifier = Modifier.width(14.dp))
 
             Column(modifier = Modifier.weight(1f)) {
-                if (!reading.isSensorAvailable) {
+                if (!snapshot.isSensorAvailable) {
                     Text(
                         text = stringResource(R.string.qibla_sensor_unavailable_title),
                         style = if (elderlyMode) {
@@ -734,7 +802,7 @@ private fun SensorPrecisionCard(
                 }
             }
 
-            if (reading.isSensorAvailable) {
+            if (snapshot.isSensorAvailable) {
                 Spacer(modifier = Modifier.width(10.dp))
                 Surface(
                     shape = RoundedCornerShape(50),

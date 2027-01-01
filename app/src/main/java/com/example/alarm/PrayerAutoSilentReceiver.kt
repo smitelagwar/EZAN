@@ -11,8 +11,10 @@ import com.example.audio.EzanAudioFocusPlayer
 import com.example.data.TurkeyCitiesData
 import com.example.domain.DiyanetPrayerCalculator
 import com.example.model.PrayerType
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import java.util.Calendar
 
@@ -23,8 +25,8 @@ class PrayerAutoSilentReceiver : BroadcastReceiver() {
             PrayerAutoSilentManager.ACTION_RESTORE_RINGER -> {
                 val wl = acquireShortWakeLock(context, "vakit:auto_silent_restore", 6_000L)
                 try {
-                    PrayerAutoSilentManager.cancelDeferredSilentAlarm(context)
-                    PrayerAutoSilentManager.restorePreviousState(context)
+                    runCatching { PrayerAutoSilentManager.cancelDeferredSilentAlarm(context) }
+                    runCatching { PrayerAutoSilentManager.restorePreviousState(context) }
                 } finally {
                     releaseWakeLockSafely(wl)
                 }
@@ -47,7 +49,7 @@ class PrayerAutoSilentReceiver : BroadcastReceiver() {
                 )
                 val app = context.applicationContext as? VakitApplication
 
-                CoroutineScope(Dispatchers.IO).launch {
+                CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, _ -> }).launch {
                     try {
                         val prefs = app?.container?.preferencesRepository?.getSnapshot()
                         val now = DiyanetPrayerCalculator.nowInTurkey()
@@ -155,9 +157,11 @@ class PrayerAutoSilentReceiver : BroadcastReceiver() {
                                 justFiredSilentKey = firedSilentKey
                             )
                         }
+                    } catch (_: Throwable) {
+                        // Prevent OEM/AudioManager/DataStore errors in background receiver from crashing.
                     } finally {
                         releaseWakeLockSafely(wl)
-                        pendingResult.finish()
+                        runCatching { pendingResult.finish() }
                     }
                 }
             }

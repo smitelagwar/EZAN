@@ -13,6 +13,7 @@ import com.example.audio.EzanAudioFocusPlayer
 import com.example.data.TurkeyCitiesData
 import com.example.domain.DiyanetPrayerCalculator
 import com.example.model.PrayerType
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -27,12 +28,16 @@ import java.util.Calendar
 @RequiresApi(Build.VERSION_CODES.N)
 class VakitQuickSettingsTileService : TileService() {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, _ -> }
+    )
 
     override fun onStartListening() {
         super.onStartListening()
         scope.launch {
-            com.example.alarm.PrayerAutoSilentManager.reconcileOnBootOrResume(applicationContext)
+            runCatching {
+                com.example.alarm.PrayerAutoSilentManager.reconcileOnBootOrResume(applicationContext)
+            }
         }
         refreshTileState()
     }
@@ -41,6 +46,7 @@ class VakitQuickSettingsTileService : TileService() {
         super.onClick()
         val app = applicationContext as? VakitApplication ?: return
         scope.launch {
+            runCatching {
             val now = DiyanetPrayerCalculator.nowInTurkey()
             val todayIso = DiyanetPrayerCalculator.formatIsoDate(
                 now.get(Calendar.YEAR),
@@ -94,6 +100,7 @@ class VakitQuickSettingsTileService : TileService() {
             )
             com.example.widget.VakitWidgetProvider.requestUpdateAll(applicationContext)
             refreshTileState()
+            }
         }
     }
 
@@ -106,6 +113,7 @@ class VakitQuickSettingsTileService : TileService() {
         val tile = qsTile ?: return
         val app = applicationContext as? VakitApplication ?: return
         scope.launch {
+            runCatching {
             val now = DiyanetPrayerCalculator.nowInTurkey()
             val todayIso = DiyanetPrayerCalculator.formatIsoDate(
                 now.get(Calendar.YEAR),
@@ -164,6 +172,7 @@ class VakitQuickSettingsTileService : TileService() {
                 }
             }
             runCatching { tile.updateTile() }
+            }
         }
     }
 

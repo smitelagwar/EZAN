@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.os.Build
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
@@ -61,6 +62,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -317,12 +319,19 @@ internal fun PermissionsStepContent(
     onOpenBatteryOptimizationSettings: () -> Unit,
     onContinue: () -> Unit
 ) {
-    val readyCount = listOf(
-        state.hasNotificationPermission,
-        state.canScheduleExactAlarms,
-        state.isIgnoringBatteryOptimizations
-    ).count { it }
-    val allReady = readyCount == 3
+    val context = LocalContext.current
+    val requiresFullScreenPermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+    val permissionFlags = buildList {
+        add(state.hasNotificationPermission)
+        add(state.canScheduleExactAlarms)
+        if (requiresFullScreenPermission) {
+            add(state.canUseFullScreenIntent)
+        }
+        add(state.isIgnoringBatteryOptimizations)
+    }
+    val totalCount = permissionFlags.size
+    val readyCount = permissionFlags.count { it }
+    val allReady = readyCount == totalCount
 
     Column(
         modifier = Modifier
@@ -388,7 +397,7 @@ internal fun PermissionsStepContent(
                             Spacer(modifier = Modifier.width(5.dp))
                         }
                         Text(
-                            text = if (allReady) "Tamamlandı" else "$readyCount / 3",
+                            text = if (allReady) "Tamamlandı" else "$readyCount / $totalCount",
                             style = TabularTimeStyle.copy(
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold
@@ -418,6 +427,19 @@ internal fun PermissionsStepContent(
                     onAction = onRequestExactAlarmPermission,
                     testTag = "oobe_perm_alarm_btn"
                 )
+                if (requiresFullScreenPermission) {
+                    IosInsetDivider(startPadding = 64.dp)
+                    IosPermissionRow(
+                        iconRes = R.drawable.ic_vakit_bell,
+                        title = "Tam Ekran Alarm",
+                        isReady = state.canUseFullScreenIntent,
+                        actionLabel = "Aç",
+                        onAction = {
+                            com.example.alarm.AlertPresentationPolicy.openFullScreenIntentSettings(context)
+                        },
+                        testTag = "oobe_perm_fullscreen_btn"
+                    )
+                }
                 IosInsetDivider(startPadding = 64.dp)
                 IosPermissionRow(
                     iconRes = R.drawable.ic_vakit_battery,

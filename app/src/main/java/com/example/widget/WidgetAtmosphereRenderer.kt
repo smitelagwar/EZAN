@@ -55,19 +55,26 @@ object WidgetAtmosphereRenderer {
         cornerRadiusPx: Float,
         drawCelestialArc: Boolean,
         arcVerticalFraction: Float = 0.72f,
-        lightweightMode: Boolean = false
+        lightweightMode: Boolean = false,
+        predecodedSkyline: Bitmap? = null
     ): Bitmap {
         val scale = if (lightweightMode) 0.75f else 1f
         val w = (widthPx * scale).toInt().coerceAtLeast(120)
         val h = (heightPx * scale).toInt().coerceAtLeast(48)
         val effectiveRadius = cornerRadiusPx * scale
-        val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val bitmap = try {
+            Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        } catch (_: OutOfMemoryError) {
+            Bitmap.createBitmap((w / 2).coerceAtLeast(64), (h / 2).coerceAtLeast(32), Bitmap.Config.RGB_565)
+        }
         val canvas = Canvas(bitmap)
+        val drawW = bitmap.width
+        val drawH = bitmap.height
         val palette = paletteFor(period)
         val clampedProgress = progress.coerceIn(0.04f, 0.97f)
 
         // Clip entire atmospheric hero to crisp rounded rectangle
-        val clipRect = RectF(0f, 0f, w.toFloat(), h.toFloat())
+        val clipRect = RectF(0f, 0f, drawW.toFloat(), drawH.toFloat())
         val clipPath = Path().apply {
             addRoundRect(clipRect, effectiveRadius, effectiveRadius, Path.Direction.CW)
         }
@@ -77,7 +84,7 @@ object WidgetAtmosphereRenderer {
         // 1. Vertical 3-stop celestial sky gradient
         val skyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = LinearGradient(
-                0f, 0f, 0f, h.toFloat(),
+                0f, 0f, 0f, drawH.toFloat(),
                 intArrayOf(palette.top, palette.mid, palette.bottom),
                 floatArrayOf(0f, 0.56f, 1f),
                 Shader.TileMode.CLAMP
@@ -86,15 +93,19 @@ object WidgetAtmosphereRenderer {
         canvas.drawRect(clipRect, skyPaint)
 
         // 2. Subtle Anatolian Mosque Skyline along bottom horizon
-        decodeCompactSkyline(context, w)?.let { skyline ->
-            val skylineH = (h * 0.62f).toInt().coerceAtLeast(32)
+        val ownsSkyline = predecodedSkyline == null
+        val skyline = predecodedSkyline ?: decodeCompactSkyline(context, drawW)
+        if (skyline != null && !skyline.isRecycled) {
+            val skylineH = (drawH * 0.62f).toInt().coerceAtLeast(32)
             val srcRect = Rect(0, 0, skyline.width, skyline.height)
-            val dstRect = Rect(0, h - skylineH, w, h)
+            val dstRect = Rect(0, drawH - skylineH, drawW, drawH)
             val imgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
                 alpha = 74 // ~29% opacity matching VakitHeroCard
             }
             canvas.drawBitmap(skyline, srcRect, dstRect, imgPaint)
-            skyline.recycle()
+            if (ownsSkyline) {
+                skyline.recycle()
+            }
         }
 
         // 3. Contrast scrim for crisp readability across every period
@@ -190,8 +201,8 @@ object WidgetAtmosphereRenderer {
             style = Paint.Style.STROKE
             strokeWidth = 1.6f
         }
-        val insetRect = RectF(0.8f, 0.8f, w - 0.8f, h - 0.8f)
-        canvas.drawRoundRect(insetRect, cornerRadiusPx, cornerRadiusPx, borderPaint)
+        val insetRect = RectF(0.8f, 0.8f, drawW - 0.8f, drawH - 0.8f)
+        canvas.drawRoundRect(insetRect, effectiveRadius, effectiveRadius, borderPaint)
 
         canvas.restore()
         return bitmap
@@ -251,8 +262,8 @@ object WidgetAtmosphereRenderer {
         return bmp
     }
 
-    private fun decodeCompactSkyline(context: Context, targetWidth: Int): Bitmap? {
-        return runCatching {
+    internal fun decodeCompactSkyline(context: Context, targetWidth: Int): Bitmap? {
+        return try {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeResource(
                 context.resources,
@@ -272,7 +283,9 @@ object WidgetAtmosphereRenderer {
                 R.drawable.img_anatolian_skyline_1798555003532,
                 opts
             )
-        }.getOrNull()
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     private fun withAlpha(color: Int, alpha: Int): Int {

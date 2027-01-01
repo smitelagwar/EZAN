@@ -58,6 +58,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathOperation
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -371,7 +372,7 @@ private fun NextHolidaySpotlightCard(holiday: ReligiousHoliday) {
                         center = haloCenter
                     )
 
-                    // 2) Minimalist geometric crescent & single twinkling star watermark (zero-GC Path reuse)
+                    // 2) Minimalist geometric crescent & single twinkling star watermark (cached PathOp + GPU translate)
                     val floatOffsetY = if (allowMotion) {
                         (sin(effectiveBreath * PI).toFloat() - 0.5f) * 3.dp.toPx()
                     } else {
@@ -379,31 +380,34 @@ private fun NextHolidaySpotlightCard(holiday: ReligiousHoliday) {
                     }
                     val crescentCenter = Offset(w - 28.dp.toPx(), 27.dp.toPx() + floatOffsetY)
                     val crescentR = 12.dp.toPx()
-                    crescentOuter.reset()
-                    crescentOuter.addOval(
-                        androidx.compose.ui.geometry.Rect(
-                            center = crescentCenter,
-                            radius = crescentR
+                    if (crescentPath.isEmpty) {
+                        crescentOuter.reset()
+                        crescentOuter.addOval(
+                            androidx.compose.ui.geometry.Rect(
+                                center = Offset.Zero,
+                                radius = crescentR
+                            )
                         )
-                    )
-                    crescentInner.reset()
-                    crescentInner.addOval(
-                        androidx.compose.ui.geometry.Rect(
-                            center = Offset(
-                                crescentCenter.x + crescentR * 0.42f,
-                                crescentCenter.y - crescentR * 0.18f
-                            ),
-                            radius = crescentR * 0.86f
+                        crescentInner.reset()
+                        crescentInner.addOval(
+                            androidx.compose.ui.geometry.Rect(
+                                center = Offset(crescentR * 0.42f, -crescentR * 0.18f),
+                                radius = crescentR * 0.86f
+                            )
                         )
-                    )
-                    crescentPath.reset()
-                    crescentPath.op(crescentOuter, crescentInner, PathOperation.Difference)
+                        crescentPath.op(crescentOuter, crescentInner, PathOperation.Difference)
+                    }
                     val crescentAlpha = if (isDark) {
                         0.22f + effectiveBreath * 0.15f
                     } else {
                         0.24f + effectiveBreath * 0.13f
                     }
-                    drawPath(path = crescentPath, color = goldBright.copy(alpha = crescentAlpha))
+                    translate(
+                        left = crescentCenter.x,
+                        top = crescentCenter.y
+                    ) {
+                        drawPath(path = crescentPath, color = goldBright.copy(alpha = crescentAlpha))
+                    }
 
                     // Delicate 4-point star tucked beside the crescent
                     val starCenter = Offset(

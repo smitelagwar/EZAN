@@ -74,7 +74,15 @@ object SharedHttpClient {
     fun newBuilder(): OkHttpClient.Builder = baseClient.newBuilder()
 
     fun evictIdleConnections() {
-        cachedClient?.connectionPool?.evictAll()
+        val client = cachedClient ?: return
+        // Closing idle TLS sockets (ConscryptEngineSocket.close -> SSLOutputStream.writeInternal)
+        // performs network I/O for TLS close_notify and throws NetworkOnMainThreadException if
+        // invoked on the main thread from Application.onTrimMemory(). Always offload off-main.
+        runCatching {
+            client.dispatcher.executorService.execute {
+                runCatching { client.connectionPool.evictAll() }
+            }
+        }
     }
 
     private fun applyLegacyIsrgTrustIfAvailable(

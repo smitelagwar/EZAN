@@ -670,8 +670,8 @@ object PrayerAlarmScheduler {
             PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
         )
         if (pi != null) {
-            alarmManager.cancel(pi)
-            pi.cancel()
+            runCatching { alarmManager.cancel(pi) }
+            runCatching { pi.cancel() }
         }
     }
 
@@ -758,8 +758,8 @@ object PrayerAlarmScheduler {
             PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
         )
         if (pi != null) {
-            alarmManager.cancel(pi)
-            pi.cancel()
+            runCatching { alarmManager.cancel(pi) }
+            runCatching { pi.cancel() }
         }
     }
 

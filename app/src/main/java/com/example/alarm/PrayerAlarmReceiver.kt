@@ -9,8 +9,11 @@ import com.example.data.TurkeyCitiesData
 import com.example.domain.DiyanetPrayerCalculator
 import com.example.model.PrayerAlertConfig
 import com.example.model.PrayerType
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Calendar
 
@@ -29,7 +32,7 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
                 ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "vakit:alarm_dispatch")
                 ?.apply {
                     setReferenceCounted(false)
-                    acquire(12_000L)
+                    acquire(18_000L)
                 }
         }.getOrNull()
 
@@ -46,7 +49,7 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
             0L
         )
 
-        CoroutineScope(Dispatchers.IO).launch {
+        CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, _ -> }).launch {
             try {
                 PrayerAutoSilentManager.reconcileOnBootOrResume(context)
                 if (app != null) {
@@ -89,7 +92,8 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
                         dayOfMonth = tomorrow.get(Calendar.DAY_OF_MONTH),
                         temkinOffsetMinutes = prefs.temkinOffsetMinutes
                     )
-                    val resolvedPrayerTime = prayerTimeExtra.ifBlank { todayTimes.timeFor(prayerType) }
+                    val livePrayerTime = todayTimes.timeFor(prayerType)
+                    val resolvedPrayerTime = livePrayerTime.ifBlank { prayerTimeExtra }
                     val firedKey = PrayerAlarmScheduler.buildFiredKey(
                         prayerType = prayerType,
                         isReminder = isReminder,
@@ -98,17 +102,30 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
                     )
 
                     val todayPrayerMainMillis = computePrayerTriggerMillisOnDay(now, resolvedPrayerTime)
-                    val expectedTriggerMillis = if (scheduledTriggerMillisExtra > 0L) {
-                        scheduledTriggerMillisExtra
-                    } else if (todayPrayerMainMillis > 0L) {
-                        val offsetMs = if (isReminder || isFridayReminder || isSahurAlarm) {
-                            reminderMinutes.coerceAtLeast(0) * 60_000L
-                        } else {
-                            0L
-                        }
+                    val offsetMs = if (isReminder || isFridayReminder || isSahurAlarm) {
+                        reminderMinutes.coerceAtLeast(0) * 60_000L
+                    } else {
+                        0L
+                    }
+                    val liveExpectedTriggerMillis = if (todayPrayerMainMillis > 0L) {
                         todayPrayerMainMillis - offsetMs
                     } else {
                         0L
+                    }
+                    // If the live Room DB was upgraded to official Diyanet times after this alarm was
+                    // scheduled (e.g. offline estimate 18:54 -> official Diyanet 18:55), use the later
+                    // authoritative live time so the alarm never rings 1 minute early.
+                    val expectedTriggerMillis = when {
+                        scheduledTriggerMillisExtra > 0L && liveExpectedTriggerMillis > 0L -> {
+                            val driftMs = liveExpectedTriggerMillis - scheduledTriggerMillisExtra
+                            if (driftMs in 1L..(30 * 60_000L)) {
+                                liveExpectedTriggerMillis
+                            } else {
+                                scheduledTriggerMillisExtra
+                            }
+                        }
+                        scheduledTriggerMillisExtra > 0L -> scheduledTriggerMillisExtra
+                        else -> liveExpectedTriggerMillis
                     }
                     val deliveryDecision = evaluateDeliveryFreshness(
                         scheduledTriggerMillis = expectedTriggerMillis,
@@ -122,6 +139,18 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
                         !suppressedForFriday &&
                         tryClaimDispatch(todayIso, firedKey, now.timeInMillis, context)
                     ) {
+                        // If Android/OEM AlarmManager delivered the broadcast a couple seconds early
+                        // (e.g. 18:54:57 for 18:55:00), wait cleanly for the exact minute boundary so
+                        // ezan never starts inside the previous minute.
+                        val earlyWaitMs = if (expectedTriggerMillis > 0L) {
+                            expectedTriggerMillis - System.currentTimeMillis()
+                        } else {
+                            0L
+                        }
+                        if (earlyWaitMs in 100L..MAX_EARLY_GRACE_MS) {
+                            delay(earlyWaitMs)
+                        }
+
                         val dispatchConfig = resolveDispatchConfig(
                             prefs = prefs,
                             prayerType = prayerType,
@@ -158,15 +187,22 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
                     }
 
                     // Always chain-schedule next upcoming alarms & sync live countdown/widgets even if
-                    // a delayed alarm was safely suppressed, so the next prayer stays armed on time.
+                    // a delayed/early alarm was safely suppressed. When suppressed EARLY (e.g. stale
+                    // 18:54 alarm vs official 18:55), pass justFiredKey = null so the exact 18:55
+                    // alarm is immediately re-armed instead of skipped until tomorrow.
+                    val rescheduleNow = DiyanetPrayerCalculator.nowInTurkey()
                     PrayerAlarmScheduler.scheduleUpcomingAlarms(
                         context = context,
                         prefs = prefs,
                         today = todayTimes,
                         tomorrow = tomorrowTimes,
                         forceReschedule = true,
-                        nowCalOverride = now,
-                        justFiredKey = firedKey
+                        nowCalOverride = rescheduleNow,
+                        justFiredKey = if (deliveryDecision == AlarmDeliveryDecision.SKIP_STALE_EARLY) {
+                            null
+                        } else {
+                            firedKey
+                        }
                     )
                     LiveCountdownNotificationHelper.syncNotification(
                         context = context,
@@ -177,11 +213,14 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
                     )
                     com.example.widget.VakitWidgetProvider.requestUpdateAll(context)
                 }
+            } catch (_: Throwable) {
+                // Defensive guard: never allow an OEM/storage/notification failure inside a
+                // BroadcastReceiver coroutine to crash the process.
             } finally {
                 runCatching {
                     if (dispatchWakeLock?.isHeld == true) dispatchWakeLock.release()
                 }
-                pendingResult.finish()
+                runCatching { pendingResult.finish() }
             }
         }
     }
@@ -190,7 +229,7 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
         private const val DISPATCH_LEDGER_PREFS = "vakit_alarm_dispatch_ledger"
         private const val DISPATCH_DEDUP_WINDOW_MS = 10 * 60_000L
         const val MAX_LATE_GRACE_MS = 2 * 60_000L
-        const val MAX_EARLY_GRACE_MS = 2 * 60_000L
+        const val MAX_EARLY_GRACE_MS = 5_000L
 
         private val dispatchedLock = Any()
         private val dispatchedTimestamps = HashMap<String, Long>()

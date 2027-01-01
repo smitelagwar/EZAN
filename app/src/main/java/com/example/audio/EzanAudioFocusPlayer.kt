@@ -131,7 +131,7 @@ object EzanAudioFocusPlayer {
     private const val EXTRA_VOLUME_STREAM_VALUE = "android.media.EXTRA_VOLUME_STREAM_VALUE"
     private const val EXTRA_PREV_VOLUME_STREAM_VALUE = "android.media.EXTRA_PREV_VOLUME_STREAM_VALUE"
     private const val MAX_PLAYBACK_WAKELOCK_MS = 180_000L
-    private const val SELF_VOLUME_CHANGE_GRACE_MS = 750L
+    private const val SELF_VOLUME_CHANGE_GRACE_MS = 1_200L
     private const val POWER_KEY_ARM_GRACE_MS = 600L
     const val DEFAULT_CHIME_REPEAT_GAP_MS = 450L
     const val MIN_DURATION_ON_TIME_PRAYER_MS = 15_000L
@@ -140,7 +140,9 @@ object EzanAudioFocusPlayer {
     const val MIN_DURATION_TEST_PREVIEW_MS = 12_000L
     private const val MAX_CHIME_REPEAT_CYCLES = 20
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Main.immediate + kotlinx.coroutines.CoroutineExceptionHandler { _, _ -> }
+    )
     private val lock = Any()
 
     private var appContextRef: Context? = null
@@ -860,11 +862,12 @@ object EzanAudioFocusPlayer {
         watchdogJob?.cancel()
         watchdogJob = scope.launch {
             while (isActive && _isPlaying.value) {
-                if (watchCalls && isCallAudioMode(am.mode)) {
+                val audioMode = runCatching { am.mode }.getOrDefault(AudioManager.MODE_NORMAL)
+                if (watchCalls && isCallAudioMode(audioMode)) {
                     stop(EzanStopReason.PHONE_CALL_OR_FOCUS_LOSS)
                     break
                 }
-                if (watchVolumeKeys && hasAnyWatchedVolumeChanged(am)) {
+                if (watchVolumeKeys && runCatching { hasAnyWatchedVolumeChanged(am) }.getOrDefault(false)) {
                     stop(EzanStopReason.VOLUME_KEY)
                     break
                 }

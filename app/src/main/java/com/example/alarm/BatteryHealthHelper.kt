@@ -21,6 +21,7 @@ enum class OemBatteryBrand(val shortLabel: String) {
 enum class OemStepActionType {
     AUTOSTART,
     BATTERY_SAVER,
+    LOCK_SCREEN_POPUP,
     APP_INFO,
     MANUAL_TIP
 }
@@ -103,6 +104,13 @@ object BatteryHealthHelper {
                     detail = "Uygulama Bilgileri → Pil tasarrufu bölümünden \"Kısıtlama yok\" seçeneğini işaretleyin.",
                     buttonLabel = "Pil Ayarını Aç",
                     actionType = OemStepActionType.BATTERY_SAVER
+                ),
+                OemGuideStep(
+                    id = "xiaomi_lockscreen_popup",
+                    title = "Kilit Ekranında & Arka Planda Açılır Pencere",
+                    detail = "Diğer İzinler ekranında \"Kilit ekranında göster\" ve \"Arka planda çalışırken açılır pencereleri görüntüle\" izinlerini açın; vakit girince tam ekran alarm anında açılır.",
+                    buttonLabel = "Diğer İzinleri Aç",
+                    actionType = OemStepActionType.LOCK_SCREEN_POPUP
                 ),
                 OemGuideStep(
                     id = "xiaomi_lock",
@@ -270,6 +278,7 @@ object BatteryHealthHelper {
         val oemCandidates: List<Intent> = when (actionType) {
             OemStepActionType.AUTOSTART -> buildAutostartIntents(brand)
             OemStepActionType.BATTERY_SAVER -> buildOemBatteryIntents(brand)
+            OemStepActionType.LOCK_SCREEN_POPUP -> buildLockScreenPopupIntents(context, brand)
             OemStepActionType.APP_INFO,
             OemStepActionType.MANUAL_TIP -> emptyList()
         }
@@ -334,6 +343,22 @@ object BatteryHealthHelper {
         )
         OemBatteryBrand.VIVO,
         OemBatteryBrand.GENERIC -> emptyList()
+    }
+
+    private fun buildLockScreenPopupIntents(context: Context, brand: OemBatteryBrand): List<Intent> = when (brand) {
+        OemBatteryBrand.XIAOMI -> listOf(
+            Intent("miui.intent.action.APP_PERM_EDITOR").apply {
+                setClassName(
+                    "com.miui.securitycenter",
+                    "com.miui.permcenter.permissions.PermissionsEditorActivity"
+                )
+                putExtra("extra_pkgname", context.packageName)
+            },
+            Intent("miui.intent.action.APP_PERM_EDITOR").apply {
+                putExtra("extra_pkgname", context.packageName)
+            }
+        )
+        else -> emptyList()
     }
 
     private fun componentIntent(pkg: String, cls: String): Intent =

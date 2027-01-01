@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.SystemClock
 import com.example.model.BuiltInSounds
 import com.example.model.SoundCategory
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -28,7 +29,9 @@ import kotlinx.coroutines.launch
  */
 class PrayerAudioPreviewPlayer(private val context: Context) {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, _ -> }
+    )
 
     private var mediaPlayer: MediaPlayer? = null
     private var focusRequest: AudioFocusRequest? = null
@@ -152,6 +155,7 @@ class PrayerAudioPreviewPlayer(private val context: Context) {
                 setDataSource(context, uri)
                 setVolume(initialGain, initialGain)
                 setOnCompletionListener { mp ->
+                    if (mediaPlayer !== mp) return@setOnCompletionListener
                     if (remainingBuiltInRepeats > 0) {
                         remainingBuiltInRepeats -= 1
                         runCatching {
@@ -162,29 +166,43 @@ class PrayerAudioPreviewPlayer(private val context: Context) {
                         stop()
                     }
                 }
-                setOnErrorListener { _, _, _ ->
-                    stop()
+                setOnErrorListener { mp, _, _ ->
+                    if (mediaPlayer === mp) {
+                        stop()
+                    } else {
+                        runCatching { mp.release() }
+                    }
                     true
                 }
-                prepare()
-                start()
+                setOnPreparedListener { mp ->
+                    if (mediaPlayer !== mp || _playingSoundId.value != idKey) {
+                        runCatching { mp.release() }
+                        return@setOnPreparedListener
+                    }
+                    runCatching {
+                        mp.start()
+                        fadeInJob?.cancel()
+                        if (fadeInDurationMs > 0L) {
+                            val startedAt = SystemClock.elapsedRealtime()
+                            fadeInJob = scope.launch {
+                                while (isActive && _playingSoundId.value == idKey && mediaPlayer === mp) {
+                                    val elapsed = SystemClock.elapsedRealtime() - startedAt
+                                    val gain = EzanAudioFocusPlayer.computeFadeInGain(
+                                        elapsed,
+                                        fadeInDurationMs,
+                                        fineGain
+                                    )
+                                    runCatching { mp.setVolume(gain, gain) }
+                                    if (elapsed >= fadeInDurationMs) break
+                                    delay(80L)
+                                }
+                            }
+                        }
+                    }.onFailure { stop() }
+                }
             }
             mediaPlayer = player
             _playingSoundId.value = idKey
-
-            fadeInJob?.cancel()
-            if (fadeInDurationMs > 0L) {
-                val startedAt = SystemClock.elapsedRealtime()
-                fadeInJob = scope.launch {
-                    while (isActive && _playingSoundId.value == idKey && mediaPlayer === player) {
-                        val elapsed = SystemClock.elapsedRealtime() - startedAt
-                        val gain = EzanAudioFocusPlayer.computeFadeInGain(elapsed, fadeInDurationMs, fineGain)
-                        runCatching { player.setVolume(gain, gain) }
-                        if (elapsed >= fadeInDurationMs) break
-                        delay(80L)
-                    }
-                }
-            }
 
             autoStopJob?.cancel()
             autoStopJob = scope.launch {
@@ -193,6 +211,7 @@ class PrayerAudioPreviewPlayer(private val context: Context) {
                     stop()
                 }
             }
+            player.prepareAsync()
         }.onFailure {
             stop()
         }
@@ -238,22 +257,24 @@ class PrayerAudioPreviewPlayer(private val context: Context) {
 
     private fun requestFocus(attrs: AudioAttributes, streamType: Int): Boolean {
         val am = audioManager ?: return true
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
-                .setAudioAttributes(attrs)
-                .setWillPauseWhenDucked(true)
-                .setOnAudioFocusChangeListener(focusListener)
-                .build()
-            focusRequest = req
-            am.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-        } else {
-            @Suppress("DEPRECATION")
-            am.requestAudioFocus(
-                focusListener,
-                streamType,
-                AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
-            ) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-        }
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                    .setAudioAttributes(attrs)
+                    .setWillPauseWhenDucked(true)
+                    .setOnAudioFocusChangeListener(focusListener)
+                    .build()
+                focusRequest = req
+                am.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+            } else {
+                @Suppress("DEPRECATION")
+                am.requestAudioFocus(
+                    focusListener,
+                    streamType,
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
+                ) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+            }
+        }.getOrDefault(false)
     }
 
     private fun abandonFocus() {

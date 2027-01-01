@@ -8,6 +8,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -64,7 +65,9 @@ object LiveMapTileCache {
     private const val LEGACY_CACHE_DIR_NAME = "vakit_map_tiles_v1"
     private const val USER_AGENT = "EzanVaktiTR/1.2 (com.aistudio.ezanvakti.qrmztx; Android)"
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, _ -> }
+    )
     private val concurrencyGate = Semaphore(4)
     private val inFlight = ConcurrentHashMap<MapTileKey, Deferred<ImageBitmap?>>()
     private val failedRecently = ConcurrentHashMap<MapTileKey, Long>()
@@ -232,6 +235,13 @@ object LiveMapTileCache {
                     }
                     bmp
                 }
+            } catch (_: OutOfMemoryError) {
+                clearMemoryCache()
+                failedRecently[key] = System.currentTimeMillis()
+                null
+            } catch (_: Throwable) {
+                failedRecently[key] = System.currentTimeMillis()
+                null
             } finally {
                 inFlight.remove(key)
             }
@@ -252,7 +262,7 @@ object LiveMapTileCache {
     }
 
     private fun fetchAndDecode(client: OkHttpClient, url: String): ImageBitmap? {
-        return runCatching {
+        return try {
             val req = Request.Builder()
                 .url(url)
                 .cacheControl(
@@ -282,6 +292,11 @@ object LiveMapTileCache {
                 }
                 bmp.asImageBitmap()
             }
-        }.getOrNull()
+        } catch (_: OutOfMemoryError) {
+            clearMemoryCache()
+            null
+        } catch (_: Throwable) {
+            null
+        }
     }
 }

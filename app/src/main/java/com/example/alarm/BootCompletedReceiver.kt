@@ -7,8 +7,10 @@ import android.os.PowerManager
 import com.example.VakitApplication
 import com.example.data.TurkeyCitiesData
 import com.example.domain.DiyanetPrayerCalculator
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import java.util.Calendar
 
@@ -37,7 +39,7 @@ class BootCompletedReceiver : BroadcastReceiver() {
                 }
         }.getOrNull()
         val app = context.applicationContext as? VakitApplication
-        CoroutineScope(Dispatchers.IO).launch {
+        CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, _ -> }).launch {
             try {
                 PrayerAutoSilentManager.reconcileOnBootOrResume(context)
                 com.example.audio.SystemAudioVolumeGuard.reconcileIfOrphaned(context)
@@ -84,11 +86,13 @@ class BootCompletedReceiver : BroadcastReceiver() {
                     com.example.widget.VakitWidgetProvider.requestUpdateAll(context)
                     com.example.work.DiyanetWorkScheduler.syncSchedule(context, prefs.backgroundAutoRefreshEnabled)
                 }
+            } catch (_: Throwable) {
+                // Prevent boot/time-change background receiver exceptions from crashing the app.
             } finally {
                 runCatching {
                     if (wakeLock?.isHeld == true) wakeLock.release()
                 }
-                pendingResult.finish()
+                runCatching { pendingResult.finish() }
             }
         }
     }

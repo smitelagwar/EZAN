@@ -61,15 +61,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.model.DailyPrayerTimes
 import com.example.model.FastingCountdown
 import com.example.model.NextPrayerCountdown
 import com.example.model.PrayerType
 import com.example.model.TurkishCity
+import com.example.ui.LiveTickerState
 import com.example.ui.theme.LocalAnimationLevel
 import com.example.ui.theme.PrayerAtmospheres
 import com.example.ui.theme.SkyAtmosphere
+import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -108,6 +111,7 @@ fun VakitHeroCard(
     isRamadanToday: Boolean = false,
     isFastingViewActive: Boolean = false,
     fastingCountdown: FastingCountdown? = null,
+    liveTickerFlow: StateFlow<LiveTickerState>? = null,
     onToggleFastingQuickView: () -> Unit = {},
     density: HeroDensity = HeroDensity.STANDARD,
     fillHeight: Boolean = false,
@@ -135,18 +139,6 @@ fun VakitHeroCard(
         targetValue = targetAtmo.accentGlow,
         animationSpec = tween(colorDur, easing = FastOutSlowInEasing),
         label = "hero_glow"
-    )
-
-    val useFastingDisplay = isFastingViewActive && fastingCountdown != null
-    val rawProgress = if (useFastingDisplay) {
-        fastingCountdown!!.periodProgress
-    } else {
-        countdown.periodProgress
-    }.coerceIn(0.03f, 0.98f)
-    val animatedProgressState = animateFloatAsState(
-        targetValue = rawProgress,
-        animationSpec = tween(animLevel.duration(450, 180), easing = FastOutSlowInEasing),
-        label = "celestial_progress"
     )
 
     val effectiveDayOffset = if (showDaySwitcher) selectedDayOffset else 0
@@ -347,94 +339,20 @@ fun VakitHeroCard(
                     label = "hero_day_content"
                 ) { offset ->
                     if (offset == 0) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            val showViewSwitch = useFastingDisplay || isRamadanToday
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Surface(
-                                    color = accentGlow.copy(alpha = 0.14f),
-                                    shape = CircleShape
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(6.dp)
-                                                .background(accentGlow, CircleShape)
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = if (useFastingDisplay) {
-                                                "${fastingCountdown!!.targetTitle} · ${fastingCountdown.targetTime}"
-                                            } else {
-                                                "${countdown.nextPrayer.turkishName} · ${countdown.nextPrayerTime}"
-                                            },
-                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                            color = targetAtmo.onSkyPrimary,
-                                            maxLines = 1,
-                                            modifier = Modifier.testTag("hero_target_label")
-                                        )
-                                    }
-                                }
-
-                                if (showViewSwitch) {
-                                    Surface(
-                                        color = Color.White.copy(alpha = 0.10f),
-                                        shape = CircleShape,
-                                        border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.14f)),
-                                        modifier = Modifier
-                                            .minimumInteractiveComponentSize()
-                                            .clip(CircleShape)
-                                            .clickable(onClick = onToggleFastingQuickView)
-                                            .testTag("hero_fasting_switch_button")
-                                    ) {
-                                        Text(
-                                            text = if (useFastingDisplay) "Normal" else "İftar · Sahur",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                                            color = targetAtmo.onSkyPrimary,
-                                            maxLines = 1,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                        )
-                                    }
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(if (density == HeroDensity.COMPACT) 4.dp else 6.dp))
-
-                            Text(
-                                text = if (useFastingDisplay) {
-                                    fastingCountdown!!.formattedCountdown
-                                } else {
-                                    countdown.formattedCountdown
-                                },
-                                style = MaterialTheme.typography.displayLarge.copy(
-                                    fontSize = countdownFontSize,
-                                    lineHeight = (countdownFontSize.value * 1.04f).sp,
-                                    letterSpacing = (-0.6).sp
-                                ),
-                                color = targetAtmo.onSkyPrimary,
-                                maxLines = 1,
-                                modifier = Modifier.testTag("live_countdown_text")
-                            )
-
-                            Spacer(modifier = Modifier.height(if (density == HeroDensity.COMPACT) 4.dp else 7.dp))
-
-                            CelestialProgressArc(
-                                progressProvider = { animatedProgressState.value },
-                                accentColor = accentGlow,
-                                fromLabel = if (useFastingDisplay) fastingCountdown!!.fromLabel else countdown.currentPeriod.turkishName,
-                                toLabel = if (useFastingDisplay) fastingCountdown!!.toLabel else countdown.nextPrayer.turkishName,
-                                textColor = targetAtmo.onSkyMuted,
-                                arcHeight = arcHeight
-                            )
-                        }
+                        HeroLiveCountdownSlot(
+                            fallbackCountdown = countdown,
+                            fallbackFastingCountdown = fastingCountdown,
+                            liveTickerFlow = liveTickerFlow,
+                            isRamadanToday = isRamadanToday,
+                            isFastingViewActive = isFastingViewActive,
+                            onToggleFastingQuickView = onToggleFastingQuickView,
+                            accentGlow = accentGlow,
+                            onSkyPrimary = targetAtmo.onSkyPrimary,
+                            onSkyMuted = targetAtmo.onSkyMuted,
+                            countdownFontSize = countdownFontSize,
+                            arcHeight = arcHeight,
+                            compact = density == HeroDensity.COMPACT
+                        )
                     } else {
                         val dayTitle = if (offset < 0) "Dün" else "Yarın"
                         Column(
@@ -557,6 +475,123 @@ fun VakitHeroCard(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun HeroLiveCountdownSlot(
+    fallbackCountdown: NextPrayerCountdown,
+    fallbackFastingCountdown: FastingCountdown?,
+    liveTickerFlow: StateFlow<LiveTickerState>?,
+    isRamadanToday: Boolean,
+    isFastingViewActive: Boolean,
+    onToggleFastingQuickView: () -> Unit,
+    accentGlow: Color,
+    onSkyPrimary: Color,
+    onSkyMuted: Color,
+    countdownFontSize: androidx.compose.ui.unit.TextUnit,
+    arcHeight: Dp,
+    compact: Boolean
+) {
+    val animLevel = LocalAnimationLevel.current
+    val ticker = if (liveTickerFlow != null) {
+        liveTickerFlow.collectAsStateWithLifecycle().value
+    } else {
+        null
+    }
+    val countdown = ticker?.countdown ?: fallbackCountdown
+    val fasting = if (ticker != null) ticker.fastingCountdown else fallbackFastingCountdown
+    val activeFasting = if (isFastingViewActive) fasting else null
+    val rawProgress = (activeFasting?.periodProgress ?: countdown.periodProgress).coerceIn(0.03f, 0.98f)
+    val animatedProgressState = animateFloatAsState(
+        targetValue = rawProgress,
+        animationSpec = tween(animLevel.duration(450, 180), easing = FastOutSlowInEasing),
+        label = "celestial_progress"
+    )
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        val showViewSwitch = activeFasting != null || isRamadanToday
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                color = accentGlow.copy(alpha = 0.14f),
+                shape = CircleShape
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .background(accentGlow, CircleShape)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (activeFasting != null) {
+                            "${activeFasting.targetTitle} · ${activeFasting.targetTime}"
+                        } else {
+                            "${countdown.nextPrayer.turkishName} · ${countdown.nextPrayerTime}"
+                        },
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = onSkyPrimary,
+                        maxLines = 1,
+                        modifier = Modifier.testTag("hero_target_label")
+                    )
+                }
+            }
+
+            if (showViewSwitch) {
+                Surface(
+                    color = Color.White.copy(alpha = 0.10f),
+                    shape = CircleShape,
+                    border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.14f)),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(CircleShape)
+                        .clickable(onClick = onToggleFastingQuickView)
+                        .testTag("hero_fasting_switch_button")
+                ) {
+                    Text(
+                        text = if (activeFasting != null) "Normal" else "İftar · Sahur",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                        color = onSkyPrimary,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(if (compact) 4.dp else 6.dp))
+
+        Text(
+            text = activeFasting?.formattedCountdown ?: countdown.formattedCountdown,
+            style = MaterialTheme.typography.displayLarge.copy(
+                fontSize = countdownFontSize,
+                lineHeight = (countdownFontSize.value * 1.04f).sp,
+                letterSpacing = (-0.6).sp
+            ),
+            color = onSkyPrimary,
+            maxLines = 1,
+            modifier = Modifier.testTag("live_countdown_text")
+        )
+
+        Spacer(modifier = Modifier.height(if (compact) 4.dp else 7.dp))
+
+        CelestialProgressArc(
+            progressProvider = { animatedProgressState.value },
+            accentColor = accentGlow,
+            fromLabel = activeFasting?.fromLabel ?: countdown.currentPeriod.turkishName,
+            toLabel = activeFasting?.toLabel ?: countdown.nextPrayer.turkishName,
+            textColor = onSkyMuted,
+            arcHeight = arcHeight
+        )
     }
 }
 

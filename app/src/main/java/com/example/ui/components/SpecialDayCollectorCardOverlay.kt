@@ -820,6 +820,7 @@ private fun CollectorSacredArtCanvas(
     val outerCrescent = remember { Path() }
     val innerCrescent = remember { Path() }
     val crescent = remember { Path() }
+    val cachedCrescentSize = remember { FloatArray(2) }
     val starPath = remember { Path() }
     val octagramPath = remember { Path() }
 
@@ -876,20 +877,24 @@ private fun CollectorSacredArtCanvas(
             style = Stroke(width = 1.dp.toPx())
         )
 
-        // Luminous Crescent Moon centerpiece
+        // Luminous Crescent Moon centerpiece (compute PathOperation.Difference once per size!)
         val moonR = minDim * 0.21f
         val moonCenter = Offset(cx - moonR * 0.12f, cy)
-        outerCrescent.reset()
-        outerCrescent.addOval(Rect(center = moonCenter, radius = moonR))
-        innerCrescent.reset()
-        innerCrescent.addOval(
-            Rect(
-                center = Offset(moonCenter.x + moonR * 0.44f, moonCenter.y - moonR * 0.14f),
-                radius = moonR * 0.84f
+        if (cachedCrescentSize[0] != w || cachedCrescentSize[1] != h) {
+            outerCrescent.reset()
+            outerCrescent.addOval(Rect(center = moonCenter, radius = moonR))
+            innerCrescent.reset()
+            innerCrescent.addOval(
+                Rect(
+                    center = Offset(moonCenter.x + moonR * 0.44f, moonCenter.y - moonR * 0.14f),
+                    radius = moonR * 0.84f
+                )
             )
-        )
-        crescent.reset()
-        crescent.op(outerCrescent, innerCrescent, PathOperation.Difference)
+            crescent.reset()
+            crescent.op(outerCrescent, innerCrescent, PathOperation.Difference)
+            cachedCrescentSize[0] = w
+            cachedCrescentSize[1] = h
+        }
         drawPath(
             path = crescent,
             brush = Brush.linearGradient(

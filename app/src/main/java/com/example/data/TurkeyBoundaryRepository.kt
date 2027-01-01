@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.LruCache
 import com.example.model.TurkishCity
 import com.example.ui.components.WebMercator
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -50,7 +51,9 @@ object TurkeyBoundaryRepository {
     private const val OVERPASS_BASE = "https://overpass-api.de/api/interpreter"
     private const val OVERPASS_MIRROR_BASE = "https://overpass.kumi.systems/api/interpreter"
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, _ -> }
+    )
     private val adm1Mutex = Mutex()
     private val provinceDistrictLocks = ConcurrentHashMap<Int, Mutex>()
     private val subLocalityLocks = ConcurrentHashMap<String, Mutex>()

@@ -10,8 +10,10 @@ import com.example.data.TurkeyCitiesData
 import com.example.domain.DiyanetPrayerCalculator
 import com.example.shortcuts.AppShortcutManager
 import com.example.widget.VakitWidgetProvider
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import java.util.Calendar
 
@@ -39,7 +41,7 @@ class LiveCountdownReceiver : BroadcastReceiver() {
                 }
         }.getOrNull()
         val app = context.applicationContext as? VakitApplication
-        CoroutineScope(Dispatchers.IO).launch {
+        CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, _ -> }).launch {
             try {
                 PrayerAutoSilentManager.reconcileOnBootOrResume(context)
                 if (app == null) return@launch
@@ -148,11 +150,13 @@ class LiveCountdownReceiver : BroadcastReceiver() {
                         )
                     }
                 }
+            } catch (_: Throwable) {
+                // Prevent background live notification sync errors from crashing the process.
             } finally {
                 runCatching {
                     if (wakeLock?.isHeld == true) wakeLock.release()
                 }
-                pendingResult.finish()
+                runCatching { pendingResult.finish() }
             }
         }
     }
