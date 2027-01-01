@@ -66,6 +66,7 @@ internal fun SettingsLiveNotificationPage(
     onToggleLiveCountdownNotification: (Boolean) -> Unit,
     onSelectLiveNotificationStyle: (LiveNotificationStyle) -> Unit,
     onToggleLiveNotificationPromoted: (Boolean) -> Unit,
+    onToggleLiveNotificationPinToTop: (Boolean) -> Unit = {},
     onToggleLiveNotificationShowCity: (Boolean) -> Unit,
     onToggleLiveNotificationShowNextTime: (Boolean) -> Unit,
     onToggleLiveNotificationShowQuickActions: (Boolean) -> Unit,
@@ -97,6 +98,7 @@ internal fun SettingsLiveNotificationPage(
                     onToggleLiveCountdownNotification = onToggleLiveCountdownNotification,
                     onSelectLiveNotificationStyle = onSelectLiveNotificationStyle,
                     onToggleLiveNotificationPromoted = onToggleLiveNotificationPromoted,
+                    onToggleLiveNotificationPinToTop = onToggleLiveNotificationPinToTop,
                     onToggleLiveNotificationShowCity = onToggleLiveNotificationShowCity,
                     onToggleLiveNotificationShowNextTime = onToggleLiveNotificationShowNextTime,
                     onToggleLiveNotificationShowQuickActions = onToggleLiveNotificationShowQuickActions,
@@ -139,6 +141,7 @@ internal fun SettingsLiveNotificationPage(
                     onToggleLiveCountdownNotification = onToggleLiveCountdownNotification,
                     onSelectLiveNotificationStyle = onSelectLiveNotificationStyle,
                     onToggleLiveNotificationPromoted = onToggleLiveNotificationPromoted,
+                    onToggleLiveNotificationPinToTop = onToggleLiveNotificationPinToTop,
                     onToggleLiveNotificationShowCity = onToggleLiveNotificationShowCity,
                     onToggleLiveNotificationShowNextTime = onToggleLiveNotificationShowNextTime,
                     onToggleLiveNotificationShowQuickActions = onToggleLiveNotificationShowQuickActions,
@@ -160,6 +163,7 @@ private fun LiveNotificationControlsList(
     onToggleLiveCountdownNotification: (Boolean) -> Unit,
     onSelectLiveNotificationStyle: (LiveNotificationStyle) -> Unit,
     onToggleLiveNotificationPromoted: (Boolean) -> Unit,
+    onToggleLiveNotificationPinToTop: (Boolean) -> Unit,
     onToggleLiveNotificationShowCity: (Boolean) -> Unit,
     onToggleLiveNotificationShowNextTime: (Boolean) -> Unit,
     onToggleLiveNotificationShowQuickActions: (Boolean) -> Unit,
@@ -193,6 +197,22 @@ private fun LiveNotificationControlsList(
                         checked = prefs.liveCountdownNotificationEnabled,
                         onCheckedChange = onToggleLiveCountdownNotification,
                         switchTag = "live_notif_master_switch"
+                    )
+
+                    SettingsDivider(insetToText = true)
+
+                    SettingsSwitchRow(
+                        iconRes = R.drawable.ic_vakit_pin,
+                        title = "En Üstte Tut",
+                        subtitle = if (prefs.liveNotificationPinToTop) {
+                            "Bildirim listesinde ve kilit ekranında en üstte sabit kalır"
+                        } else {
+                            "Diğer bildirimlerle birlikte normal sırada görünür"
+                        },
+                        subtitleAccent = prefs.liveNotificationPinToTop,
+                        checked = prefs.liveNotificationPinToTop,
+                        onCheckedChange = onToggleLiveNotificationPinToTop,
+                        switchTag = "live_pin_to_top_switch"
                     )
 
                     SettingsDivider(insetToText = false)
@@ -306,11 +326,11 @@ private fun LiveNotificationControlsList(
                 SettingsGroupCard {
                     SettingsSwitchRow(
                         iconRes = R.drawable.ic_vakit_sparkle,
-                        title = "Canlı Çip",
+                        title = "Durum Çubuğu Canlı Çipi",
                         subtitle = if (prefs.liveNotificationStyle != LiveNotificationStyle.PROGRESS) {
-                            "Yalnızca İlerleme görünümünde çalışır"
+                            "Ekranın en üstünde saatin yanında küçük kalan süre kapsülü gösterir · İlerleme görünümünde çalışır"
                         } else {
-                            "Durum çubuğunda mini geri sayım çipi"
+                            "Ekranın en üstünde saatin yanında kalan süreyi küçük kapsül olarak gösterir (Android 16+)"
                         },
                         checked = prefs.liveNotificationPromotedEnabled,
                         onCheckedChange = onToggleLiveNotificationPromoted,

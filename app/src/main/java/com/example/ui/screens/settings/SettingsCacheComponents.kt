@@ -14,12 +14,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -56,8 +55,14 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+private enum class CacheDeleteTarget {
+    OFFICIAL_30_DAY,
+    ANNUAL,
+    ALL
+}
+
 /**
- * Live month-by-month progress bar + instant Cancel button shown inside the Location card
+ * Live month-by-month progress bar + instant Cancel button shown inside the Location & Data card
  * while the 12-month hybrid Diyanet offline cache is downloading.
  */
 @Composable
@@ -167,54 +172,59 @@ internal fun AnnualSyncProgressStrip(
 }
 
 /**
- * Calm, transparent offline cache summary & management card inside Konum & Görünüm.
- * Displays active city cache coverage split by Official Diyanet vs Annual Estimate,
- * estimated local disk size, last successful update timestamp, and manual cache reset.
+ * Minimalist offline cache management card inside Konum & Veriler.
+ * Separately lists 30-day official Diyanet data and annual (12-month) cache so each can be
+ * inspected and deleted independently without clutter.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun OfflineCacheManagementCard(
     cityDisplayName: String,
     diagnostics: CacheDiagnostics,
     isSyncingAny: Boolean,
+    onClearOfficial30DayCache: () -> Unit,
+    onClearAnnualCache: () -> Unit,
     onClearCache: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val green = vakitSuccessGreen()
     val secondaryAccent = MaterialTheme.colorScheme.secondary
-    var showConfirmDialog by remember { mutableStateOf(false) }
+    var pendingDelete by remember { mutableStateOf<CacheDeleteTarget?>(null) }
 
-    val hasCachedData = diagnostics.totalUpcomingDays > 0 || diagnostics.estimatedStorageBytes > 0L
-    val canClear = hasCachedData && !isSyncingAny
+    val hasOfficial = diagnostics.officialDiyanetDays > 0
+    val hasAnnual = diagnostics.annualEstimateDays > 0
+    val hasAnyCache = hasOfficial || hasAnnual || diagnostics.totalUpcomingDays > 0
+    val canClearAll = hasAnyCache && !isSyncingAny
 
     SettingsGroupCard(modifier = modifier.testTag("cache_management_card")) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = SettingsGrid.CardHorizontal, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            // Header: Active cached city + total days badge
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Minimal header: Title + total ready badge + compact size/date
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = SettingsGrid.CardHorizontal, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = "Çevrimdışı Önbellek",
+                        text = cityDisplayName,
                         style = MaterialTheme.typography.titleSmall.copy(
                             fontSize = 15.sp,
                             fontWeight = FontWeight.SemiBold
                         ),
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = cityDisplayName,
+                        text = "${formatCacheBytes(diagnostics.estimatedStorageBytes)} · ${
+                            formatLastSyncLabel(diagnostics.lastSyncedAtMillis)
+                        }",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("cache_size_label")
                     )
                 }
                 Spacer(modifier = Modifier.width(8.dp))
@@ -230,7 +240,7 @@ internal fun OfflineCacheManagementCard(
                         text = if (diagnostics.totalUpcomingDays > 0) {
                             "${diagnostics.totalUpcomingDays} gün hazır"
                         } else {
-                            "Yedek hesaplama"
+                            "Yedek hesap"
                         },
                         style = MaterialTheme.typography.labelMedium.copy(
                             fontWeight = FontWeight.SemiBold
@@ -247,67 +257,48 @@ internal fun OfflineCacheManagementCard(
                 }
             }
 
-            // Source breakdown pills (Resmi Diyanet vs Yıllık Önbellek)
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                CacheSourcePill(
-                    dotColor = green,
-                    text = "${diagnostics.officialDiyanetDays} gün Resmi Diyanet",
-                    testTag = "cache_official_days_pill"
-                )
-                if (diagnostics.annualEstimateDays > 0) {
-                    CacheSourcePill(
-                        dotColor = secondaryAccent,
-                        text = "${diagnostics.annualEstimateDays} gün Yıllık Önbellek",
-                        testTag = "cache_annual_days_pill"
-                    )
-                }
-            }
+            SettingsDivider(insetToText = false)
 
-            // Metadata: Disk size + Last sync + Clear action
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = "Boyut: ${formatCacheBytes(diagnostics.estimatedStorageBytes)} · ${
-                            formatLastSyncLabel(diagnostics.lastSyncedAtMillis)
-                        }",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("cache_size_label")
-                    )
-                    Text(
-                        text = "Yeni şehirde eski veri silinir · 7 günden eski günler temizlenir",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.82f),
-                        maxLines = 2
-                    )
-                }
+            // Row 1: 30-Day Official Diyanet Data (independent delete)
+            CacheLayerDeleteRow(
+                dotColor = green,
+                title = "30 Günlük Diyanet Verisi",
+                valueLabel = if (hasOfficial) "${diagnostics.officialDiyanetDays} gün" else "İndirilmedi",
+                canDelete = hasOfficial && !isSyncingAny,
+                rowTag = "cache_official_days_pill",
+                deleteButtonTag = "clear_30day_cache_button",
+                onDeleteClick = { pendingDelete = CacheDeleteTarget.OFFICIAL_30_DAY }
+            )
 
-                Spacer(modifier = Modifier.width(6.dp))
+            SettingsDivider(insetToText = true)
 
+            // Row 2: Annual Offline Data (independent delete)
+            CacheLayerDeleteRow(
+                dotColor = secondaryAccent,
+                title = "Yıllık Önbellek",
+                valueLabel = if (hasAnnual) "${diagnostics.annualEstimateDays} gün" else "İndirilmedi",
+                canDelete = hasAnnual && !isSyncingAny,
+                rowTag = "cache_annual_days_pill",
+                deleteButtonTag = "clear_annual_cache_button",
+                onDeleteClick = { pendingDelete = CacheDeleteTarget.ANNUAL }
+            )
+
+            // Footer: Clean "Tümünü Temizle" row when both layers (or any cache) exist
+            if (hasOfficial && hasAnnual) {
+                SettingsDivider(insetToText = false)
                 Box(
                     modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(10.dp))
-                        .alpha(if (canClear) 1f else 0.38f)
-                        .clickable(enabled = canClear) { showConfirmDialog = true }
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .alpha(if (canClearAll) 1f else 0.38f)
+                        .clickable(enabled = canClearAll) { pendingDelete = CacheDeleteTarget.ALL }
                         .testTag("clear_cache_button")
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                        .padding(horizontal = SettingsGrid.CardHorizontal, vertical = 12.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "Temizle",
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontWeight = FontWeight.SemiBold
-                        ),
+                        text = "Tüm Önbelleği Temizle",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.error
                     )
                 }
@@ -315,32 +306,49 @@ internal fun OfflineCacheManagementCard(
         }
     }
 
-    if (showConfirmDialog) {
+    pendingDelete?.let { target ->
+        val (dialogTitle, dialogBody, confirmTag) = when (target) {
+            CacheDeleteTarget.OFFICIAL_30_DAY -> Triple(
+                "30 günlük veri silinsin mi?",
+                "İndirilen 30 günlük resmi Diyanet vakitleri silinir. Yıllık önbellek varsa korunur; istediğiniz zaman yeniden indirebilirsiniz.",
+                "confirm_clear_30day_cache_button"
+            )
+            CacheDeleteTarget.ANNUAL -> Triple(
+                "Yıllık önbellek silinsin mi?",
+                "İndirilen yıllık çevrimdışı vakitler cihazdan silinir. 30 günlük resmi Diyanet verisi varsa korunur.",
+                "confirm_clear_annual_cache_button"
+            )
+            CacheDeleteTarget.ALL -> Triple(
+                "Tüm önbellek temizlensin mi?",
+                "İndirilen 30 günlük ve yıllık vakit kayıtlarının tamamı silinir. Uygulama cihaz içi hesaplayıcıyla çalışmaya devam eder.",
+                "confirm_clear_cache_button"
+            )
+        }
         AlertDialog(
-            onDismissRequest = { showConfirmDialog = false },
-            title = { Text(text = "Önbellek temizlensin mi?") },
-            text = {
-                Text(
-                    text = "İndirilen çevrimdışı vakit kayıtları cihazdan silinir. İnternet olmasa bile uygulama cihaz içi hesaplayıcıyla çalışmaya devam eder; istediğiniz an yeniden indirebilirsiniz."
-                )
-            },
+            onDismissRequest = { pendingDelete = null },
+            title = { Text(text = dialogTitle) },
+            text = { Text(text = dialogBody) },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        showConfirmDialog = false
-                        onClearCache()
+                        pendingDelete = null
+                        when (target) {
+                            CacheDeleteTarget.OFFICIAL_30_DAY -> onClearOfficial30DayCache()
+                            CacheDeleteTarget.ANNUAL -> onClearAnnualCache()
+                            CacheDeleteTarget.ALL -> onClearCache()
+                        }
                     },
-                    modifier = Modifier.testTag("confirm_clear_cache_button")
+                    modifier = Modifier.testTag(confirmTag)
                 ) {
                     Text(
-                        text = "Temizle",
+                        text = "Sil",
                         color = MaterialTheme.colorScheme.error,
                         fontWeight = FontWeight.SemiBold
                     )
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showConfirmDialog = false }) {
+                TextButton(onClick = { pendingDelete = null }) {
                     Text(text = "Vazgeç")
                 }
             }
@@ -349,31 +357,68 @@ internal fun OfflineCacheManagementCard(
 }
 
 @Composable
-private fun CacheSourcePill(
+private fun CacheLayerDeleteRow(
     dotColor: Color,
-    text: String,
-    testTag: String
+    title: String,
+    valueLabel: String,
+    canDelete: Boolean,
+    rowTag: String,
+    deleteButtonTag: String,
+    onDeleteClick: () -> Unit
 ) {
     Row(
         modifier = Modifier
-            .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f))
-            .padding(horizontal = 10.dp, vertical = 5.dp)
-            .testTag(testTag),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .padding(start = SettingsGrid.CardHorizontal, end = 8.dp, top = 6.dp, bottom = 6.dp)
+            .testTag(rowTag),
+        verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
-                .size(6.dp)
+                .size(8.dp)
                 .clip(CircleShape)
-                .background(dotColor)
+                .background(if (canDelete) dotColor else MaterialTheme.colorScheme.outlineVariant)
         )
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-            color = MaterialTheme.colorScheme.onSurface
-        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.Medium
+                ),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = valueLabel,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (canDelete) dotColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
+        }
+        Spacer(modifier = Modifier.width(6.dp))
+        Box(
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .clip(RoundedCornerShape(10.dp))
+                .alpha(if (canDelete) 1f else 0.32f)
+                .clickable(enabled = canDelete, onClick = onDeleteClick)
+                .testTag(deleteButtonTag)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "Sil",
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold
+                ),
+                color = if (canDelete) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 }
 

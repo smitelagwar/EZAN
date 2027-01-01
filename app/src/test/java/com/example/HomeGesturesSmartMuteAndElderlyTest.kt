@@ -181,7 +181,7 @@ class HomeGesturesSmartMuteAndElderlyTest {
 
         composeTestRule.onNodeWithTag("prayer_alert_popup").assertIsDisplayed()
         composeTestRule.onNodeWithTag("popup_category_on_time").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("popup_category_pre_reminder").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("popup_category_pre_reminder").assertDoesNotExist()
         composeTestRule.onNodeWithTag("sheet_quick_sound").assertIsDisplayed()
         composeTestRule.onNodeWithTag("sheet_quick_vibrate").assertIsDisplayed()
         composeTestRule.onNodeWithTag("sheet_quick_silent").assertIsDisplayed()

@@ -478,6 +478,10 @@ class SoundAndFridayAlertsRobolectricTest {
             "Cuma Cami Modu açık olduğu için Cuma günleri Öğle ezanı susturulur; diğer günler bu ayar çalışır."
         ).assertIsDisplayed()
 
+        // ON_TIME pop-up must NOT duplicate Ön Hatırlatma controls
+        composeTestRule.onNodeWithTag("popup_category_on_time").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("popup_category_pre_reminder").assertDoesNotExist()
+
         // Open inline Sound Picker sub-view for On-Time -> pick Real Ezan -> return to main pop-up
         composeTestRule.onNodeWithTag("popup_on_time_sound_row").performClick()
         composeTestRule.waitForIdle()
@@ -488,7 +492,45 @@ class SoundAndFridayAlertsRobolectricTest {
         composeTestRule.onNodeWithTag("popup_sound_done_button").performClick()
         composeTestRule.waitForIdle()
 
-        // Enable Pre-Reminder directly in Category 2 -> pick 10 dk + Vibrate
+        // Save
+        composeTestRule.onNodeWithTag("save_prayer_alert_button").performClick()
+        composeTestRule.waitForIdle()
+
+        assertEquals(AlertMode.SOUND, saved?.alertMode)
+        assertEquals("ezan_klasik", saved?.soundId)
+    }
+
+    @Test
+    fun `PrayerAlertSheet in PRE_REMINDER mode edits only Vakit Öncesi Uyarı and preserves on-time settings`() {
+        var saved: PrayerAlertConfig? = null
+        val initial = PrayerAlertConfig(
+            prayerType = PrayerType.IKINDI,
+            alertMode = AlertMode.SOUND,
+            soundId = "ezan_klasik",
+            preReminderMinutes = 0,
+            preReminderMode = AlertMode.SOUND
+        )
+
+        composeTestRule.setContent {
+            VakitTheme(darkTheme = true, elderlyReadingMode = false, animationLevel = AnimationLevel.OFF) {
+                PrayerAlertSheet(
+                    initialConfig = initial,
+                    prayerTimeDisplay = "16:40",
+                    playingSoundId = null,
+                    onToggleBuiltInPreview = {},
+                    onSave = { saved = it },
+                    onDismiss = {},
+                    initialTab = PrayerAlertSheetTab.PRE_REMINDER
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        // PRE_REMINDER pop-up shows ONLY Vakit Öncesi Uyarı (no VAKİTTE UYARI duplication)
+        composeTestRule.onNodeWithTag("popup_category_pre_reminder").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("popup_category_on_time").assertDoesNotExist()
+        composeTestRule.onNodeWithText("VAKİT ÖNCESİ UYARI").assertIsDisplayed()
+
         composeTestRule.onNodeWithTag("sheet_pre_reminder_switch").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("reminder_chip_10").performClick()
@@ -496,7 +538,6 @@ class SoundAndFridayAlertsRobolectricTest {
         composeTestRule.onNodeWithTag("sheet_pre_mode_vibrate").performClick()
         composeTestRule.waitForIdle()
 
-        // Save
         composeTestRule.onNodeWithTag("save_prayer_alert_button").performClick()
         composeTestRule.waitForIdle()
 

@@ -32,6 +32,7 @@ class LiveCountdownReceiver : BroadcastReceiver() {
         val app = context.applicationContext as? VakitApplication
         CoroutineScope(Dispatchers.IO).launch {
             try {
+                PrayerAutoSilentManager.reconcileOnBootOrResume(context)
                 if (app == null) return@launch
                 val container = app.container
 

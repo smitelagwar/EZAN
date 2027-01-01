@@ -55,6 +55,9 @@ object LiveCountdownNotificationHelper {
     @Volatile
     private var lastPostedLockScreenVisible: Boolean? = null
 
+    @Volatile
+    private var lastPostedPinToTop: Boolean? = null
+
     private const val REQUEST_CODE_LIVE_REFRESH = 3601
     private const val REQUEST_CODE_OPEN_APP = 3602
     private const val REQUEST_CODE_TOGGLE_MUTE = 3603
@@ -171,7 +174,8 @@ object LiveCountdownNotificationHelper {
         isMutedToday: Boolean,
         nextPrayerClockTime: String? = null,
         showNextTime: Boolean = false,
-        showCity: Boolean = false
+        showCity: Boolean = false,
+        muteLabelOverride: String? = null
     ): String {
         val parts = mutableListOf<String>()
         if (showNextTime && !nextPrayerClockTime.isNullOrBlank()) {
@@ -181,7 +185,7 @@ object LiveCountdownNotificationHelper {
             parts.add(cityDisplayName)
         }
         if (isMutedToday) {
-            parts.add("Bugünlük sessizde")
+            parts.add(muteLabelOverride ?: "Bugünlük sessizde")
         }
         return parts.joinToString(" · ")
     }
@@ -216,6 +220,11 @@ object LiveCountdownNotificationHelper {
             null
         }
         val isMutedNow = prefs.isGloballyMuted(today.dateIso, now.timeInMillis)
+        val muteDisplayLabel = when {
+            prefs.isMutedToday(today.dateIso) -> "Bugünlük sessizde"
+            prefs.isTimedMuteActive(now.timeInMillis) -> "Geçici sessizde"
+            else -> "Bugünlük sessizde"
+        }
         val city = prefs.resolveSelectedCity(TurkeyCitiesData.findById(prefs.selectedCityId))
 
         val targetLabel = formatLiveTargetLabel(countdown, fastingCountdown, isFastingActive)
@@ -236,19 +245,23 @@ object LiveCountdownNotificationHelper {
             isMutedToday = isMutedNow,
             nextPrayerClockTime = nextClockTime,
             showNextTime = prefs.liveNotificationShowNextTime,
-            showCity = prefs.liveNotificationShowCity
+            showCity = prefs.liveNotificationShowCity,
+            muteLabelOverride = muteDisplayLabel
         )
+        val nowWallMillis = System.currentTimeMillis()
         val targetEpochMillis = if (isFastingActive && fastingCountdown != null) {
             fastingCountdown.targetEpochMillis
         } else {
             countdown.targetEpochMillis
-        }.coerceAtLeast(System.currentTimeMillis() + 5_000L)
-        val chronometerBase = computeChronometerBaseElapsed(targetEpochMillis)
+        }.coerceAtLeast(nowWallMillis + 5_000L)
+        val remainingMillis = (targetEpochMillis - nowWallMillis).coerceAtLeast(1_000L)
+        val chronometerBase = computeChronometerBaseElapsed(targetEpochMillis, nowWallMillis)
+        val legacyCountdownText = formatLegacyCountdownText(remainingMillis)
 
         val showOnLockScreen = prefs.liveNotificationShowOnLockScreen
+        val pinToTop = prefs.liveNotificationPinToTop
         val usePromotedChannel = showOnLockScreen &&
-            prefs.liveNotificationStyle == LiveNotificationStyle.PROGRESS &&
-            prefs.liveNotificationPromotedEnabled
+            (pinToTop || (prefs.liveNotificationStyle == LiveNotificationStyle.PROGRESS && prefs.liveNotificationPromotedEnabled))
         val channelId = when {
             !showOnLockScreen -> CHANNEL_LIVE_COUNTDOWN
             usePromotedChannel -> CHANNEL_LIVE_UPDATE_PROMOTED
@@ -280,10 +293,10 @@ object LiveCountdownNotificationHelper {
         } else {
             NotificationCompat.VISIBILITY_SECRET
         }
-        val notificationPriority = if (showOnLockScreen) {
-            NotificationCompat.PRIORITY_DEFAULT
-        } else {
-            NotificationCompat.PRIORITY_LOW
+        val notificationPriority = when {
+            showOnLockScreen && pinToTop -> NotificationCompat.PRIORITY_HIGH
+            showOnLockScreen -> NotificationCompat.PRIORITY_DEFAULT
+            else -> NotificationCompat.PRIORITY_LOW
         }
 
         val builder = NotificationCompat.Builder(context, channelId)
@@ -302,6 +315,20 @@ object LiveCountdownNotificationHelper {
             .setContentIntent(openPi)
             .setDeleteIntent(deletePi)
 
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            builder.setSound(null)
+            builder.setVibrate(longArrayOf(0L))
+        }
+
+        if (pinToTop) {
+            // Lexicographically first sort key + promoted-ongoing request keeps Vakit pinned at the
+            // very top of the notification shade & lock screen above standard notifications.
+            builder.setSortKey("0000")
+            if (showOnLockScreen) {
+                builder.setRequestPromotedOngoing(true)
+            }
+        }
+
         when (prefs.liveNotificationStyle) {
             LiveNotificationStyle.PROGRESS -> {
                 val progressUnits = (progressFraction * 1000f).roundToInt().coerceIn(0, 1000)
@@ -311,7 +338,7 @@ object LiveCountdownNotificationHelper {
                     targetLabel
                 }
                 val bodyText = when {
-                    isMutedNow -> "Bugünlük sessizde · $title"
+                    isMutedNow -> "$muteDisplayLabel · $title"
                     else -> title
                 }
                 val chipText = formatShortCriticalChipText(
@@ -337,37 +364,87 @@ object LiveCountdownNotificationHelper {
                             .setColor(GOLD_MILESTONE_COLOR)
                     )
 
-                builder
-                    .setContentTitle(headerTitle)
-                    .setContentText(bodyText)
-                    .setStyle(progressStyle)
-                    .setShowWhen(true)
-                    .setWhen(targetEpochMillis)
-                    .setUsesChronometer(true)
-                    .setChronometerCountDown(true)
-
-                if (prefs.liveNotificationShowCity && city.displayName.isNotBlank()) {
-                    builder.setSubText(city.displayName)
-                }
-                if (prefs.liveNotificationPromotedEnabled && showOnLockScreen) {
+                if (supportsAndroid16LiveUpdates()) {
                     builder
-                        .setRequestPromotedOngoing(true)
-                        .setShortCriticalText(chipText)
-                }
-                if (showOnLockScreen) {
-                    val publicProgress = NotificationCompat.Builder(context, channelId)
-                        .setSmallIcon(R.drawable.ic_notification_gun)
-                        .setColor(EMERALD_PROGRESS_COLOR)
                         .setContentTitle(headerTitle)
                         .setContentText(bodyText)
+                        .setStyle(progressStyle)
                         .setShowWhen(true)
                         .setWhen(targetEpochMillis)
                         .setUsesChronometer(true)
                         .setChronometerCountDown(true)
-                        .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-                        .setCategory(NotificationCompat.CATEGORY_STATUS)
-                        .build()
-                    builder.setPublicVersion(publicProgress)
+
+                    if (prefs.liveNotificationShowCity && city.displayName.isNotBlank()) {
+                        builder.setSubText(city.displayName)
+                    }
+                    if (prefs.liveNotificationPromotedEnabled && showOnLockScreen) {
+                        builder
+                            .setRequestPromotedOngoing(true)
+                            .setShortCriticalText(chipText)
+                    }
+                    if (showOnLockScreen) {
+                        val publicProgress = NotificationCompat.Builder(context, channelId)
+                            .setSmallIcon(R.drawable.ic_notification_gun)
+                            .setColor(EMERALD_PROGRESS_COLOR)
+                            .setContentTitle(headerTitle)
+                            .setContentText(bodyText)
+                            .setStyle(progressStyle)
+                            .setShowWhen(true)
+                            .setWhen(targetEpochMillis)
+                            .setUsesChronometer(true)
+                            .setChronometerCountDown(true)
+                            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                            .setCategory(NotificationCompat.CATEGORY_STATUS)
+                            .apply {
+                                if (prefs.liveNotificationShowCity && city.displayName.isNotBlank()) {
+                                    setSubText(city.displayName)
+                                }
+                            }
+                            .build()
+                        builder.setPublicVersion(publicProgress)
+                    }
+                } else {
+                    // Android 12–15: render a bold, large-typography progress card (28sp countdown +
+                    // live emerald progress bar) so the lock screen & shade look prominent and crisp.
+                    val progressViews = buildProgressRemoteViews(
+                        context = context,
+                        targetLabel = targetLabel,
+                        chronometerBase = chronometerBase,
+                        legacyCountdownText = legacyCountdownText,
+                        metaSubtitle = metaSubtitle,
+                        progressUnits = progressUnits,
+                        isMutedNow = isMutedNow
+                    )
+                    builder
+                        .setContentTitle(headerTitle)
+                        .setContentText(bodyText)
+                        .setStyle(NotificationCompat.DecoratedCustomViewStyle())
+                        .setCustomContentView(progressViews)
+                        .setCustomBigContentView(progressViews)
+                        .setShowWhen(false)
+                        .setUsesChronometer(false)
+
+                    if (prefs.liveNotificationPromotedEnabled && showOnLockScreen) {
+                        builder
+                            .setRequestPromotedOngoing(true)
+                            .setShortCriticalText(chipText)
+                    }
+                    if (showOnLockScreen) {
+                        val publicProgress = NotificationCompat.Builder(context, channelId)
+                            .setSmallIcon(R.drawable.ic_notification_gun)
+                            .setColor(EMERALD_PROGRESS_COLOR)
+                            .setContentTitle(headerTitle)
+                            .setContentText(bodyText)
+                            .setStyle(NotificationCompat.DecoratedCustomViewStyle())
+                            .setCustomContentView(progressViews)
+                            .setCustomBigContentView(progressViews)
+                            .setShowWhen(false)
+                            .setUsesChronometer(false)
+                            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                            .setCategory(NotificationCompat.CATEGORY_STATUS)
+                            .build()
+                        builder.setPublicVersion(publicProgress)
+                    }
                 }
             }
 
@@ -376,6 +453,7 @@ object LiveCountdownNotificationHelper {
                     context = context,
                     targetLabel = targetLabel,
                     chronometerBase = chronometerBase,
+                    legacyCountdownText = legacyCountdownText,
                     metaSubtitle = metaSubtitle,
                     isMutedNow = isMutedNow
                 )
@@ -415,6 +493,7 @@ object LiveCountdownNotificationHelper {
                     context = context,
                     targetLabel = targetLabel,
                     chronometerBase = chronometerBase,
+                    legacyCountdownText = legacyCountdownText,
                     metaSubtitle = metaSubtitle,
                     isMutedNow = isMutedNow
                 )
@@ -422,6 +501,7 @@ object LiveCountdownNotificationHelper {
                     context = context,
                     targetLabel = targetLabel,
                     chronometerBase = chronometerBase,
+                    legacyCountdownText = legacyCountdownText,
                     metaSubtitle = metaSubtitle,
                     today = today,
                     nextPrayer = countdown.nextPrayer
@@ -488,44 +568,109 @@ object LiveCountdownNotificationHelper {
         val posted = runCatching {
             val nm = NotificationManagerCompat.from(context)
             val needsFreshPost = (lastPostedChannelId != null && lastPostedChannelId != channelId) ||
-                (lastPostedLockScreenVisible != null && lastPostedLockScreenVisible != showOnLockScreen)
+                (lastPostedLockScreenVisible != null && lastPostedLockScreenVisible != showOnLockScreen) ||
+                (lastPostedPinToTop != null && lastPostedPinToTop != pinToTop)
             if (needsFreshPost) {
                 nm.cancel(NOTIFICATION_ID_LIVE_COUNTDOWN)
             }
             nm.notify(NOTIFICATION_ID_LIVE_COUNTDOWN, notification)
             lastPostedChannelId = channelId
             lastPostedLockScreenVisible = showOnLockScreen
+            lastPostedPinToTop = pinToTop
             true
         }.getOrDefault(false)
 
         if (posted) {
             val nowMs = System.currentTimeMillis()
             val boundaryMs = (targetEpochMillis + 2_000L).coerceAtLeast(nowMs + 60_000L)
-            // Keep progress bar & critical chip text crisp every 5 minutes in PROGRESS mode, 15 min otherwise
-            val refreshStepMs = if (prefs.liveNotificationStyle == LiveNotificationStyle.PROGRESS) {
-                5 * 60_000L
+            val muteExpiryMs = if (prefs.mutedUntilEpochMillis > nowMs) {
+                (prefs.mutedUntilEpochMillis + 1_500L).coerceAtLeast(nowMs + 15_000L)
             } else {
-                15 * 60_000L
+                Long.MAX_VALUE
             }
-            val nextRefreshAt = minOf(boundaryMs, nowMs + refreshStepMs)
+            // Keep progress bar & critical chip text crisp every 5 minutes in PROGRESS mode, 15 min otherwise;
+            // on Android 6.0 (API 23) refresh static remaining text every 2 minutes via non-wakeup RTC alarm.
+            val refreshStepMs = when {
+                Build.VERSION.SDK_INT < Build.VERSION_CODES.N -> 2 * 60_000L
+                prefs.liveNotificationStyle == LiveNotificationStyle.PROGRESS -> 5 * 60_000L
+                else -> 15 * 60_000L
+            }
+            val nextRefreshAt = minOf(boundaryMs, muteExpiryMs, nowMs + refreshStepMs)
             scheduleNextRefresh(context, nextRefreshAt)
         }
         return posted
+    }
+
+    internal fun formatLegacyCountdownText(remainingMillis: Long): String {
+        val totalMinutes = ((remainingMillis.coerceAtLeast(0L) + 59_999L) / 60_000L).toInt()
+        val hours = totalMinutes / 60
+        val minutes = totalMinutes % 60
+        return when {
+            hours > 0 -> String.format(java.util.Locale.US, "%d sa %02d dk", hours, minutes)
+            minutes > 0 -> String.format(java.util.Locale.US, "%d dk", minutes)
+            else -> "< 1 dk"
+        }
+    }
+
+    private fun RemoteViews.bindCountdownChronometer(
+        viewId: Int,
+        chronometerBase: Long,
+        legacyCountdownText: String
+    ) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            setChronometer(viewId, chronometerBase, null, true)
+            setChronometerCountDown(viewId, true)
+        } else {
+            // Android 6.0 (API 23) lacks setChronometerCountDown; display static formatted countdown
+            // so the notification never counts upward in the wrong direction.
+            setChronometer(viewId, SystemClock.elapsedRealtime(), legacyCountdownText, false)
+            setTextViewText(viewId, legacyCountdownText)
+        }
+    }
+
+    private fun buildProgressRemoteViews(
+        context: Context,
+        targetLabel: String,
+        chronometerBase: Long,
+        legacyCountdownText: String,
+        metaSubtitle: String,
+        progressUnits: Int,
+        isMutedNow: Boolean
+    ): RemoteViews = RemoteViews(context.packageName, R.layout.notification_live_progress).apply {
+        setTextViewText(R.id.prog_target_label, targetLabel)
+        bindCountdownChronometer(R.id.prog_countdown_chronometer, chronometerBase, legacyCountdownText)
+        val cleanMeta = metaSubtitle
+            .removeSuffix(" · Bugünlük sessizde")
+            .removePrefix("Bugünlük sessizde")
+            .removeSuffix(" · Geçici sessizde")
+            .removePrefix("Geçici sessizde")
+            .trim()
+        if (cleanMeta.isNotBlank()) {
+            setTextViewText(R.id.prog_meta_subtitle, cleanMeta)
+            setViewVisibility(R.id.prog_meta_subtitle, View.VISIBLE)
+        } else {
+            setViewVisibility(R.id.prog_meta_subtitle, View.GONE)
+        }
+        setProgressBar(R.id.prog_period_bar, 1000, progressUnits.coerceIn(0, 1000), false)
+        setViewVisibility(R.id.prog_muted_badge, if (isMutedNow) View.VISIBLE else View.GONE)
     }
 
     private fun buildCompactRemoteViews(
         context: Context,
         targetLabel: String,
         chronometerBase: Long,
+        legacyCountdownText: String,
         metaSubtitle: String,
         isMutedNow: Boolean
     ): RemoteViews = RemoteViews(context.packageName, R.layout.notification_live_countdown).apply {
         setTextViewText(R.id.live_target_label, targetLabel)
-        setChronometer(R.id.live_countdown_chronometer, chronometerBase, null, true)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            setChronometerCountDown(R.id.live_countdown_chronometer, true)
-        }
-        val cleanMeta = metaSubtitle.removeSuffix(" · Bugünlük sessizde").removePrefix("Bugünlük sessizde").trim()
+        bindCountdownChronometer(R.id.live_countdown_chronometer, chronometerBase, legacyCountdownText)
+        val cleanMeta = metaSubtitle
+            .removeSuffix(" · Bugünlük sessizde")
+            .removePrefix("Bugünlük sessizde")
+            .removeSuffix(" · Geçici sessizde")
+            .removePrefix("Geçici sessizde")
+            .trim()
         if (cleanMeta.isNotBlank()) {
             setTextViewText(R.id.live_meta_subtitle, cleanMeta)
             setViewVisibility(R.id.live_meta_subtitle, View.VISIBLE)
@@ -539,6 +684,7 @@ object LiveCountdownNotificationHelper {
         context: Context,
         targetLabel: String,
         chronometerBase: Long,
+        legacyCountdownText: String,
         metaSubtitle: String,
         today: DailyPrayerTimes,
         nextPrayer: PrayerType
@@ -549,10 +695,7 @@ object LiveCountdownNotificationHelper {
 
         return RemoteViews(context.packageName, R.layout.notification_live_schedule).apply {
             setTextViewText(R.id.sched_target_label, targetLabel)
-            setChronometer(R.id.sched_countdown_chronometer, chronometerBase, null, true)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                setChronometerCountDown(R.id.sched_countdown_chronometer, true)
-            }
+            bindCountdownChronometer(R.id.sched_countdown_chronometer, chronometerBase, legacyCountdownText)
             if (metaSubtitle.isNotBlank()) {
                 setTextViewText(R.id.sched_meta_subtitle, metaSubtitle)
                 setViewVisibility(R.id.sched_meta_subtitle, View.VISIBLE)
@@ -589,6 +732,7 @@ object LiveCountdownNotificationHelper {
     fun cancel(context: Context) {
         lastPostedChannelId = null
         lastPostedLockScreenVisible = null
+        lastPostedPinToTop = null
         runCatching {
             NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID_LIVE_COUNTDOWN)
         }

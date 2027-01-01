@@ -193,15 +193,21 @@ fun GiantSilenceScreenContent(
     val buttonContainer = if (isCompletedNaturally) green else primaryInk
     val buttonContent = if (isCompletedNaturally) Color.White else surfaceBg
 
-    val gestureHint = remember(playback.silenceOnVolumeKeyEnabled, playback.silenceOnFlipEnabled) {
-        when {
-            playback.silenceOnVolumeKeyEnabled && playback.silenceOnFlipEnabled ->
-                "Ses tuşu veya ters çevirme de susturur"
-            playback.silenceOnVolumeKeyEnabled ->
-                "Ses tuşuna basmak da susturur"
-            playback.silenceOnFlipEnabled ->
-                "Telefonu ters çevirmek de susturur"
-            else -> null
+    val gestureHint = remember(
+        playback.silenceOnVolumeKeyEnabled,
+        playback.silenceOnPowerKeyEnabled,
+        playback.silenceOnFlipEnabled
+    ) {
+        val methods = buildList {
+            if (playback.silenceOnVolumeKeyEnabled) add("Ses tuşu")
+            if (playback.silenceOnPowerKeyEnabled) add("güç tuşu")
+            if (playback.silenceOnFlipEnabled) add("ters çevirme")
+        }
+        when (methods.size) {
+            0 -> null
+            1 -> "${methods[0].replaceFirstChar { it.uppercase() }} de susturur"
+            2 -> "${methods[0].replaceFirstChar { it.uppercase() }} veya ${methods[1]} de susturur"
+            else -> "${methods[0].replaceFirstChar { it.uppercase() }}, ${methods[1]} veya ${methods[2]} de susturur"
         }
     }
 

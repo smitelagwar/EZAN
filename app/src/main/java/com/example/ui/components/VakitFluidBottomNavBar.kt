@@ -117,6 +117,7 @@ fun VakitFluidBottomNavBar(
 
     val safeSelectedIndex = selectedIndex.coerceIn(0, items.lastIndex)
     val animLevel = LocalAnimationLevel.current
+    val isLightweight = com.example.ui.theme.LocalLightweightMode.current
     val view = LocalView.current
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
@@ -233,10 +234,14 @@ fun VakitFluidBottomNavBar(
                     scaleY = dockScale
                 }
                 .shadow(
-                    elevation = if (isScrubbing) 18.dp else 10.dp,
+                    elevation = when {
+                        isLightweight -> 2.dp
+                        isScrubbing -> 18.dp
+                        else -> 10.dp
+                    },
                     shape = RoundedCornerShape(30.dp),
                     ambientColor = Color.Black.copy(alpha = if (isDark) 0.55f else 0.14f),
-                    spotColor = if (isScrubbing) navAccent.copy(alpha = 0.25f) else Color.Black.copy(alpha = 0.18f)
+                    spotColor = if (isScrubbing && !isLightweight) navAccent.copy(alpha = 0.25f) else Color.Black.copy(alpha = 0.18f)
                 )
                 .onSizeChanged { barWidthPx = it.width.toFloat() }
                 .pointerInput(items.size) {

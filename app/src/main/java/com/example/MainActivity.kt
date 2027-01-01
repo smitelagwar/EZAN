@@ -148,6 +148,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         com.example.alarm.AlertPresentationPolicy.isAppInForeground = false
+        (application as? VakitApplication)?.container?.audioPreviewPlayer?.stop()
         super.onStop()
     }
 
@@ -200,6 +201,8 @@ private fun VakitAppRoot(
     val snackbarHostState = remember { SnackbarHostState() }
 
     var showCityPicker by remember { mutableStateOf(false) }
+    var showQuickControlsSheet by remember { mutableStateOf(false) }
+    var previewSpecialDayCard by remember { mutableStateOf<com.example.ui.components.SpecialDayCardContent?>(null) }
     var editingPrayerType by remember { mutableStateOf<PrayerType?>(null) }
     var editingPrayerTab by remember { mutableStateOf(PrayerAlertSheetTab.ON_TIME) }
     // Mode C — Cold Launch fast #26 splash (runs once on returning cold launch, never repeats on task-switch)
@@ -414,11 +417,22 @@ private fun VakitAppRoot(
         runCatching { context.startActivity(intent) }
     }
 
+    val deviceProfile = remember(context) {
+        com.example.util.DevicePerformanceProfile.inspect(context)
+    }
+    val lightweightMode = remember(state.preferences.performanceMode, deviceProfile) {
+        com.example.util.DevicePerformanceProfile.resolveLightweightMode(
+            mode = state.preferences.performanceMode,
+            profile = deviceProfile
+        )
+    }
+
     CompositionLocalProvider(LocalAppBrightnessOverride provides effectiveWindowBrightness) {
     VakitTheme(
         darkTheme = darkTheme,
         elderlyReadingMode = state.preferences.elderlyReadingMode,
-        animationLevel = state.preferences.animationLevel
+        animationLevel = state.preferences.animationLevel,
+        lightweightMode = lightweightMode
     ) {
         if (!state.isPreferencesLoaded) {
             // Exact Brand Emerald (#0F3D34) matching Native Splash — zero flash of white/gray
@@ -714,6 +728,7 @@ private fun VakitAppRoot(
                                     onToggleMuteToday = { viewModel.toggleMuteToday() },
                                     onSelectHomeDayOffset = { viewModel.setHomeDayOffset(it) },
                                     onToggleFastingQuickView = { viewModel.toggleFastingQuickView() },
+                                    onOpenQuickControls = { showQuickControlsSheet = true },
                                     staggerRevealNonce = homeStaggerRevealNonce
                                 )
                             }
@@ -749,10 +764,13 @@ private fun VakitAppRoot(
                                     onSync30Days = { viewModel.syncDiyanet30Days(userInitiated = true) },
                                     onSyncAnnualCache = { viewModel.syncAnnualDiyanetCache() },
                                     onCancelAnnualCache = { viewModel.cancelAnnualDiyanetSync() },
+                                    onClearOfficial30DayCache = { viewModel.clearOfficial30DayCache() },
+                                    onClearAnnualCache = { viewModel.clearAnnualCache() },
                                     onClearPrayerCache = { viewModel.clearOfflinePrayerCache() },
                                     onToggleBackgroundAutoRefresh = { viewModel.setBackgroundAutoRefreshEnabled(it) },
                                     onToggleShowHomeDaySwitcher = { viewModel.setShowHomeDaySwitcher(it) },
                                     onPinHomeWidget = { viewModel.requestPinHomeWidget() },
+                                    onPinHomeWidgetStyle = { viewModel.requestPinHomeWidget(it) },
                                     onToggleElderlyReadingMode = { viewModel.setElderlyReadingMode(it) },
                                     onToggleAppBrightness = {
                                         livePreviewBrightnessPercent = null
@@ -845,8 +863,10 @@ private fun VakitAppRoot(
                                     onTogglePauseEzanDuringCall = { viewModel.setPauseEzanDuringCall(it) },
                                     onToggleSilenceEzanOnFlip = { viewModel.setSilenceEzanOnFlip(it) },
                                     onToggleSilenceEzanOnVolumeKey = { viewModel.setSilenceEzanOnVolumeKey(it) },
+                                    onToggleSilenceEzanOnPowerKey = { viewModel.setSilenceEzanOnPowerKey(it) },
                                     onSelectThemeMode = { viewModel.setThemeMode(it) },
                                     onSelectAnimationLevel = { viewModel.setAnimationLevel(it) },
+                                    onSelectPerformanceMode = { viewModel.setPerformanceMode(it) },
                                     onToggleLiveCountdownNotification = { enabled ->
                                         if (enabled && !state.hasNotificationPermission) {
                                             viewModel.setLiveCountdownNotificationEnabled(true)
@@ -857,6 +877,7 @@ private fun VakitAppRoot(
                                     },
                                     onSelectLiveNotificationStyle = { viewModel.setLiveNotificationStyle(it) },
                                     onToggleLiveNotificationPromoted = { viewModel.setLiveNotificationPromotedEnabled(it) },
+                                    onToggleLiveNotificationPinToTop = { viewModel.setLiveNotificationPinToTop(it) },
                                     onToggleLiveNotificationShowCity = { viewModel.setLiveNotificationShowCity(it) },
                                     onToggleLiveNotificationShowNextTime = { viewModel.setLiveNotificationShowNextTime(it) },
                                     onToggleLiveNotificationShowQuickActions = { viewModel.setLiveNotificationShowQuickActions(it) },
@@ -881,6 +902,17 @@ private fun VakitAppRoot(
                                     },
                                     onSelectSahurAlarmMinutes = { viewModel.setSahurAlarmMinutesBeforeImsak(it) },
                                     onSelectSahurAlarmSoundId = { viewModel.setSahurAlarmSoundId(it) },
+                                    onToggleSpecialDayCards = { viewModel.setSpecialDayCardsEnabled(it) },
+                                    onPreviewSpecialDayCard = { holiday ->
+                                        previewSpecialDayCard = com.example.ui.components.SpecialDayCardCatalog.toCardContent(
+                                            holiday = holiday,
+                                            isPreview = true
+                                        )
+                                    },
+                                    onResetSeenSpecialDayCards = { viewModel.clearSeenSpecialDayCards() },
+                                    onToggleOemStepCompleted = { stepId, done ->
+                                        viewModel.toggleOemStepCompleted(stepId, done)
+                                    },
                                     onChangeTemkinOffset = { viewModel.setTemkinOffset(it) },
                                     onReopenOnboardingWizard = { viewModel.reopenOnboardingWizard() },
                                     onResetApp = {
@@ -956,9 +988,32 @@ private fun VakitAppRoot(
                         editingPrayerType = null
                     },
                     initialTab = editingPrayerTab,
-                    isFridayOgleSuppressed = state.preferences.shouldSuppressFridayOgleAlert
+                    isFridayOgleSuppressed = state.preferences.shouldSuppressFridayOgleAlert,
+                    onStopPreview = { viewModel.stopAudioPreview() }
                 )
             }
+            if (showQuickControlsSheet) {
+                com.example.ui.components.HomeQuickControlsSheet(
+                    state = state,
+                    onDismiss = { showQuickControlsSheet = false },
+                    onToggleMuteToday = { viewModel.toggleMuteToday() },
+                    onToggleMuteTwoHours = { viewModel.setMuteTwoHoursEnabled(it) },
+                    onToggleSkipNextPrayer = { viewModel.setSkipNextPrayerEnabled(it) },
+                    onUnmuteAllTemporary = { viewModel.unmuteAllTemporary() },
+                    onToggleLiveCountdownNotification = { enabled ->
+                        if (enabled && !state.hasNotificationPermission) {
+                            viewModel.setLiveCountdownNotificationEnabled(true)
+                            requestNotifications()
+                        } else {
+                            viewModel.setLiveCountdownNotificationEnabled(enabled)
+                        }
+                    },
+                    onToggleElderlyReadingMode = { viewModel.setElderlyReadingMode(it) },
+                    onCycleThemeMode = { viewModel.cycleThemeMode() },
+                    onSyncNow = { viewModel.syncDiyanet30Days(userInitiated = true) }
+                )
+            }
+
             // Mode C — Daily Fast Cold Launch (~520ms, never shown during or right after Mode B Finale)
             if (showReturningFastSplash &&
                 !isShowingOnboardingFinale &&
@@ -991,6 +1046,38 @@ private fun VakitAppRoot(
                     onFinished = {
                         isShowingOnboardingFinale = false
                         finaleBackdropOpaque = false
+                    }
+                )
+            }
+
+            // Collectible 3D Kandil / Special Day Card Overlay (test preview or automatic one-time occasion)
+            val activeCollectorCard = previewSpecialDayCard ?: run {
+                val canShowAuto = state.isPreferencesLoaded &&
+                    state.preferences.hasCompletedSetup &&
+                    !state.isReplayingOnboarding &&
+                    !isShowingOnboardingFinale &&
+                    !showReturningFastSplash &&
+                    activePlayback == null
+                if (canShowAuto) {
+                    state.pendingSpecialDayHoliday?.let { holiday ->
+                        com.example.ui.components.SpecialDayCardCatalog.toCardContent(
+                            holiday = holiday,
+                            isPreview = false
+                        )
+                    }
+                } else {
+                    null
+                }
+            }
+            if (activeCollectorCard != null) {
+                com.example.ui.components.SpecialDayCollectorCardOverlay(
+                    card = activeCollectorCard,
+                    onDismiss = {
+                        if (activeCollectorCard.isPreview) {
+                            previewSpecialDayCard = null
+                        } else {
+                            viewModel.markSpecialDayCardSeen(activeCollectorCard.holiday.cardId)
+                        }
                     }
                 )
             }

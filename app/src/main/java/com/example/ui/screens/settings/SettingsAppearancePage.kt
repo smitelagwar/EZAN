@@ -16,16 +16,12 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -38,7 +34,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -47,18 +42,15 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -68,9 +60,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -78,7 +68,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
@@ -86,7 +75,6 @@ import com.example.model.AnimationLevel
 import com.example.model.ThemeMode
 import com.example.model.UserPreferences
 import com.example.ui.VakitUiState
-import kotlin.math.roundToInt
 import com.example.ui.components.VakitGreenCheckCircle
 import com.example.ui.components.vakitSuccessGreen
 import com.example.ui.theme.AlabasterBackground
@@ -96,34 +84,29 @@ import com.example.ui.theme.CardSurfaceLight
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.InkOnBackground
 import com.example.ui.theme.LocalAnimationLevel
-import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.MidnightBackground
 import com.example.ui.theme.StarlightOnBackground
 import com.example.ui.theme.SurfaceVariantDark
 import com.example.ui.theme.SurfaceVariantLight
 import com.example.ui.theme.TabularTimeStyle
 import com.example.ui.theme.TurquoisePrimaryDark
+import kotlin.math.roundToInt
 
+/**
+ * Dedicated Görünüm page: Theme selector, Büyük Yazı with live preview,
+ * Sabit Ekran Parlaklığı, Home Day Switcher toggle, and binary Animasyonlar toggle.
+ */
 @Composable
-internal fun SettingsLocationAppearancePage(
+internal fun SettingsAppearancePage(
     state: VakitUiState,
-    onOpenCityPicker: () -> Unit,
-    onQuickRefreshLocation: () -> Unit = {},
-    onToggleTravelAutoLocation: (Boolean) -> Unit = {},
-    onSync30Days: () -> Unit,
-    onSyncAnnualCache: () -> Unit,
-    onCancelAnnualCache: () -> Unit = {},
-    onClearPrayerCache: () -> Unit = {},
-    onToggleBackgroundAutoRefresh: (Boolean) -> Unit,
-    onToggleShowHomeDaySwitcher: (Boolean) -> Unit = {},
+    onSelectThemeMode: (ThemeMode) -> Unit,
     onToggleElderlyReadingMode: (Boolean) -> Unit,
     onToggleAppBrightness: (Boolean) -> Unit = {},
     onChangeAppBrightnessPercent: (Int) -> Unit = {},
     onPreviewAppBrightnessPercent: (Int?) -> Unit = {},
-    onSelectThemeMode: (ThemeMode) -> Unit,
+    onToggleShowHomeDaySwitcher: (Boolean) -> Unit = {},
     onSelectAnimationLevel: (AnimationLevel) -> Unit,
-    onChangeTemkinOffset: (Int) -> Unit,
-    onPinHomeWidget: () -> Unit,
+    onSelectPerformanceMode: (com.example.model.PerformanceMode) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val green = vakitSuccessGreen()
@@ -136,6 +119,7 @@ internal fun SettingsLocationAppearancePage(
         UserPreferences.APP_BRIGHTNESS_MAX
     )
     val selectedTheme = state.preferences.themeMode
+    val animationsEnabled = state.preferences.animationLevel != AnimationLevel.OFF
 
     val previewTitleSp by animateFloatAsState(
         targetValue = if (elderlyOn) 20.5f else 15.5f,
@@ -174,22 +158,17 @@ internal fun SettingsLocationAppearancePage(
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
-            .testTag("settings_location_appearance_page"),
+            .testTag("settings_appearance_page"),
         contentPadding = PaddingValues(
             horizontal = SettingsGrid.ScreenHorizontal,
             vertical = 12.dp
         ),
         verticalArrangement = Arrangement.spacedBy(SettingsGrid.GroupSpacing)
     ) {
-        // 1. APPEARANCE AT THE VERY TOP (Otomatik · Açık · Koyu + Büyük Yazı + Animasyonlar)
-        item(key = "appearance_section") {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                SettingsSectionHeader("Görünüm")
-
-                // Animated Miniature Theme Preview Selector Card
+        // 1. Theme Preview Selector Card
+        item(key = "appearance_theme_group") {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                SettingsSectionHeader("Tema")
                 SettingsGroupCard {
                     Column(
                         modifier = Modifier
@@ -211,15 +190,19 @@ internal fun SettingsLocationAppearancePage(
                             }
                         }
 
-                        // Subtle live status line confirming automatic system theme tracking
                         ThemeLiveStatusRow(
                             themeMode = selectedTheme,
                             systemDark = systemDark
                         )
                     }
                 }
+            }
+        }
 
-                // Reading Comfort & Motion Card
+        // 2. Display & Comfort Controls
+        item(key = "appearance_display_group") {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                SettingsSectionHeader("Ekran ve Okuma")
                 SettingsGroupCard {
                     SettingsSwitchRow(
                         iconRes = R.drawable.ic_vakit_text_size,
@@ -320,313 +303,130 @@ internal fun SettingsLocationAppearancePage(
 
                     SettingsDivider(insetToText = false)
 
-                    val currentAnimLevel = state.preferences.animationLevel
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = SettingsGrid.CardHorizontal, vertical = 14.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            SettingsLeadingIcon(iconRes = R.drawable.ic_vakit_sparkle)
-                            Spacer(modifier = Modifier.width(SettingsGrid.IconGap))
-                            Text(
-                                text = "Animasyonlar",
-                                style = MaterialTheme.typography.titleSmall.copy(
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Medium
-                                ),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.weight(1f)
-                            )
-                            MotionRhythmIndicator(level = currentAnimLevel)
-                        }
-                        Spacer(modifier = Modifier.height(12.dp))
-                        SettingsSegmentedControl(
-                            labels = listOf("Tam", "Azalt", "Kapalı"),
-                            selectedIndex = when (currentAnimLevel) {
-                                AnimationLevel.FULL -> 0
-                                AnimationLevel.REDUCED -> 1
-                                AnimationLevel.OFF -> 2
-                            },
-                            onSelect = { idx ->
-                                val next = when (idx) {
-                                    1 -> AnimationLevel.REDUCED
-                                    2 -> AnimationLevel.OFF
-                                    else -> AnimationLevel.FULL
-                                }
-                                onSelectAnimationLevel(next)
-                            },
-                            testTags = listOf("anim_level_full", "anim_level_reduced", "anim_level_off")
-                        )
-                    }
+                    SettingsSwitchRow(
+                        iconRes = R.drawable.ic_vakit_sparkle,
+                        title = "Animasyonlar",
+                        subtitle = if (animationsEnabled) {
+                            "Tüm geçiş ve vurgu animasyonları açık"
+                        } else {
+                            "Tüm animasyonlar kapalı"
+                        },
+                        subtitleAccent = animationsEnabled,
+                        checked = animationsEnabled,
+                        onCheckedChange = { enabled ->
+                            onSelectAnimationLevel(if (enabled) AnimationLevel.FULL else AnimationLevel.OFF)
+                        },
+                        switchTag = "anim_enabled_switch"
+                    )
+
+                    SettingsDivider(insetToText = false)
+
+                    PerformanceModeSection(
+                        selectedMode = state.preferences.performanceMode,
+                        onSelectMode = onSelectPerformanceMode
+                    )
                 }
             }
         }
 
-        // 2. LOCATION & OFFLINE SYNC
-        item(key = "loc_section") {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                SettingsSectionHeader("Konum")
-                SettingsGroupCard {
-                    SettingsNavRow(
-                        iconRes = R.drawable.ic_vakit_pin,
-                        title = state.selectedCity.displayName,
-                        subtitle = if (state.cachedOfflineDaysCount > 0) {
-                            "${state.cachedOfflineDaysCount} gün çevrimdışı hazır"
-                        } else {
-                            "Çevrimdışı yedek hazır"
-                        },
-                        trailingValue = "Değiştir",
-                        trailingValueColor = green,
-                        onClick = onOpenCityPicker,
-                        testTag = "change_location_button"
-                    )
-                    SettingsDivider(insetToText = true)
-                    SettingsActionRow(
-                        iconRes = R.drawable.ic_vakit_sync,
-                        title = "Konumu GPS ile Yenile",
-                        subtitle = if (state.isDetectingLocation) {
-                            "GPS ile güncel konum alınıyor..."
-                        } else {
-                            "Tek dokunuşla bulunduğun konumu güncelle"
-                        },
-                        isLoading = state.isDetectingLocation,
-                        isIconSpinning = state.isDetectingLocation,
-                        enabled = !state.isDetectingLocation,
-                        onClick = onQuickRefreshLocation,
-                        testTag = "quick_refresh_location_button"
-                    )
-                    SettingsDivider(insetToText = true)
-                    SettingsSwitchRow(
-                        iconRes = R.drawable.ic_vakit_nav_qibla,
-                        title = "Seyahat Modu",
-                        subtitle = if (state.preferences.travelAutoLocationEnabled) {
-                            "Uygulama açıldığında şehir değiştiyse vakitleri otomatik günceller"
-                        } else {
-                            "Şehir değiştiğinde konumu ve vakitleri otomatik yenile"
-                        },
-                        subtitleAccent = state.preferences.travelAutoLocationEnabled,
-                        checked = state.preferences.travelAutoLocationEnabled,
-                        onCheckedChange = onToggleTravelAutoLocation,
-                        switchTag = "travel_auto_location_switch"
-                    )
-                    SettingsDivider(insetToText = true)
-                    SettingsActionRow(
-                        iconRes = R.drawable.ic_vakit_sync,
-                        title = "30 Günlük Güncelle",
-                        subtitle = if (state.isSyncing) "Resmi Diyanet vakitleri alınıyor..." else "Resmi T.C. Diyanet verisi",
-                        isLoading = state.isSyncing,
-                        isIconSpinning = state.isSyncing,
-                        enabled = !state.isSyncing && !state.isSyncingAnnual,
-                        onClick = onSync30Days,
-                        testTag = "sync_30_days_button"
-                    )
-                    SettingsDivider(insetToText = true)
-                    SettingsActionRow(
-                        iconRes = R.drawable.ic_vakit_download,
-                        title = "Yıllık Önbellek İndir",
-                        subtitle = if (state.isSyncingAnnual) {
-                            state.annualSyncProgress.currentLabel.ifBlank { "12 aylık takvim indiriliyor..." }
-                        } else {
-                            "İlk 30 gün Diyanet · 12 ay çevrimdışı"
-                        },
-                        isLoading = state.isSyncingAnnual,
-                        enabled = !state.isSyncing && !state.isSyncingAnnual,
-                        onClick = onSyncAnnualCache,
-                        testTag = "sync_annual_cache_button"
-                    )
-                    AnnualSyncProgressStrip(
-                        progress = state.annualSyncProgress,
-                        onCancel = onCancelAnnualCache
-                    )
-                    SettingsDivider(insetToText = true)
-                    SettingsSwitchRow(
-                        iconRes = R.drawable.ic_vakit_auto_theme,
-                        title = "Otomatik Güncelle",
-                        subtitle = "Wi-Fi ve şarjda resmi 30 günü tazele",
-                        checked = state.preferences.backgroundAutoRefreshEnabled,
-                        onCheckedChange = onToggleBackgroundAutoRefresh,
-                        switchTag = "bg_auto_refresh_switch"
-                    )
-                }
+        item(key = "appearance_footer") { SettingsFooterSpacer() }
+    }
+}
 
-                OfflineCacheManagementCard(
-                    cityDisplayName = state.selectedCity.displayName,
-                    diagnostics = state.cacheDiagnostics,
-                    isSyncingAny = state.isSyncing || state.isSyncingAnnual,
-                    onClearCache = onClearPrayerCache
+@Composable
+private fun PerformanceModeSection(
+    selectedMode: com.example.model.PerformanceMode,
+    onSelectMode: (com.example.model.PerformanceMode) -> Unit
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val green = vakitSuccessGreen()
+    val profile = remember(context) {
+        com.example.util.DevicePerformanceProfile.inspect(context)
+    }
+    val effectiveLightweight = com.example.util.DevicePerformanceProfile.resolveLightweightMode(
+        mode = selectedMode,
+        profile = profile
+    )
+    val subtitle = when (selectedMode) {
+        com.example.model.PerformanceMode.AUTO -> if (profile.autoRecommendsLightweight) {
+            "Eski veya düşük RAM cihaz algılandı · Hafif Mod etkin"
+        } else {
+            "Modern cihaz algılandı · Tam Kalite etkin"
+        }
+        com.example.model.PerformanceMode.LIGHTWEIGHT ->
+            "Eski cihazlar ve pil tasarrufu için hafif çizim modu etkin"
+        com.example.model.PerformanceMode.FULL_QUALITY ->
+            "Tüm modern animasyonlar ve görsel efektler tam kapasite açık"
+    }
+    val badgeText = if (effectiveLightweight) "Hafif Mod" else "Tam Kalite"
+    val modes = com.example.model.PerformanceMode.entries
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(
+                horizontal = SettingsGrid.CardHorizontal,
+                vertical = 14.dp
+            ),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            SettingsLeadingIcon(
+                iconRes = R.drawable.ic_vakit_battery,
+                tintOverride = if (effectiveLightweight) green else MaterialTheme.colorScheme.primary
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Performans Modu",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = green.copy(alpha = 0.14f)
+                    ) {
+                        Text(
+                            text = badgeText,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = green,
+                            modifier = Modifier
+                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                                .testTag("performance_mode_active_badge")
+                        )
+                    }
+                }
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
 
-        // 3. TOOLS & CALIBRATION
-        item(key = "tools_section") {
-            val offset = state.preferences.temkinOffsetMinutes
-            val canDecrease = offset > -10
-            val canIncrease = offset < 10
-
-            Column(modifier = Modifier.fillMaxWidth()) {
-                SettingsSectionHeader("Araçlar")
-                SettingsGroupCard {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = SettingsGrid.MinRowHeight)
-                            .padding(start = SettingsGrid.CardHorizontal, end = 6.dp, top = 6.dp, bottom = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        SettingsLeadingIcon(iconRes = R.drawable.ic_vakit_clock)
-                        Spacer(modifier = Modifier.width(SettingsGrid.IconGap))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Temkin (dk)",
-                                style = MaterialTheme.typography.titleSmall.copy(
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Medium
-                                ),
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = if (offset == 0) "±10 dk ince ayar" else "Diyanet vaktine uygulanır",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (offset != 0) green else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-
-                        AnimatedVisibility(
-                            visible = offset != 0,
-                            enter = if (animLevel.allowsMotion) {
-                                fadeIn(tween(animLevel.duration(180))) + expandHorizontally()
-                            } else {
-                                fadeIn(snap())
-                            },
-                            exit = if (animLevel.allowsMotion) {
-                                fadeOut(tween(animLevel.duration(140))) + shrinkHorizontally()
-                            } else {
-                                fadeOut(snap())
-                            }
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable { onChangeTemkinOffset(0) }
-                                    .testTag("temkin_reset_button")
-                                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "Sıfırla",
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontWeight = FontWeight.SemiBold
-                                    ),
-                                    color = green
-                                )
-                            }
-                        }
-
-                        IconButton(
-                            onClick = { onChangeTemkinOffset((offset - 1).coerceAtLeast(-10)) },
-                            enabled = canDecrease,
-                            modifier = Modifier.testTag("temkin_minus_button")
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .alpha(if (canDecrease) 1f else 0.35f)
-                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh, CircleShape),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_vakit_minus),
-                                    contentDescription = "1 dakika azalt",
-                                    tint = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
-
-                        AnimatedContent(
-                            targetState = offset,
-                            transitionSpec = {
-                                if (!animLevel.allowsMotion) {
-                                    fadeIn(snap()) togetherWith fadeOut(snap())
-                                } else {
-                                    val up = targetState > initialState
-                                    val dur = animLevel.duration(180, 90)
-                                    (slideInVertically(tween(dur)) { if (up) it / 2 else -it / 2 } + fadeIn(tween(dur)))
-                                        .togetherWith(
-                                            slideOutVertically(tween(dur)) { if (up) -it / 2 else it / 2 } + fadeOut(tween(dur))
-                                        )
-                                }
-                            },
-                            label = "temkin_rolling_value",
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier.widthIn(min = 34.dp)
-                        ) { value ->
-                            Text(
-                                text = if (value > 0) "+$value" else "$value",
-                                style = TabularTimeStyle.copy(
-                                    fontSize = 15.5.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                ),
-                                color = if (value != 0) green else MaterialTheme.colorScheme.onSurface,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier
-                                    .widthIn(min = 34.dp)
-                                    .testTag("temkin_value_text")
-                            )
-                        }
-
-                        IconButton(
-                            onClick = { onChangeTemkinOffset((offset + 1).coerceAtMost(10)) },
-                            enabled = canIncrease,
-                            modifier = Modifier.testTag("temkin_plus_button")
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .alpha(if (canIncrease) 1f else 0.35f)
-                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh, CircleShape),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_vakit_plus),
-                                    contentDescription = "1 dakika artır",
-                                    tint = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    SettingsDivider(insetToText = true)
-
-                    SettingsActionRow(
-                        iconRes = R.drawable.ic_vakit_widget,
-                        title = "Ana Ekran Widget'ı Ekle",
-                        subtitle = "Canlı vakit ve geri sayım aracı",
-                        onClick = onPinHomeWidget,
-                        testTag = "pin_home_widget_button"
-                    )
-                }
-            }
-        }
-
-        item(key = "loc_footer") { SettingsFooterSpacer() }
+        SettingsChipRow(
+            labels = modes.map { it.label },
+            selectedIndex = modes.indexOf(selectedMode).coerceAtLeast(0),
+            onSelect = { index -> onSelectMode(modes[index]) },
+            testTags = modes.map { "performance_mode_${it.key}" }
+        )
     }
 }
 
 /**
- * Zero-permission app-scoped screen brightness control for effortless readability.
- * Automatically elevates screen brightness when the app is open and restores the phone's
- * normal brightness the moment the user exits.
+ * Zero-permission app-scoped screen brightness control ("Sabit Ekran Parlaklığı").
  */
 @Composable
 private fun AppBrightnessControlSection(
@@ -655,7 +455,7 @@ private fun AppBrightnessControlSection(
 
     SettingsSwitchRow(
         iconRes = R.drawable.ic_vakit_sun,
-        title = "Otomatik Ekran Parlaklığı",
+        title = "Sabit Ekran Parlaklığı",
         subtitle = if (enabled) {
             if (shownPercent >= UserPreferences.APP_BRIGHTNESS_MAX) {
                 "Uygulama maksimum parlaklıkta açılır · Çıkınca eskiye döner"
@@ -795,10 +595,6 @@ private fun AppBrightnessControlSection(
     }
 }
 
-/**
- * High-craft miniature visual theme preview tile for Otomatik / Açık / Koyu.
- * Shows an authentic mini-card preview of each theme with tactile spring animation on select.
- */
 @Composable
 private fun ThemePreviewTile(
     mode: ThemeMode,
@@ -814,7 +610,6 @@ private fun ThemePreviewTile(
     val scale by animateFloatAsState(
         targetValue = when {
             pressed && animLevel.allowsRichMotion -> 0.96f
-            selected && animLevel.allowsRichMotion -> 1.0f
             else -> 1f
         },
         animationSpec = if (animLevel.allowsRichMotion) {
@@ -826,21 +621,13 @@ private fun ThemePreviewTile(
     )
 
     val borderColor by animateColorAsState(
-        targetValue = if (selected) {
-            green
-        } else {
-            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-        },
+        targetValue = if (selected) green else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
         animationSpec = if (animLevel.allowsMotion) tween(animLevel.duration(220, 100)) else snap(),
         label = "theme_tile_border_${mode.key}"
     )
 
     val containerBg by animateColorAsState(
-        targetValue = if (selected) {
-            green.copy(alpha = 0.10f)
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerLow
-        },
+        targetValue = if (selected) green.copy(alpha = 0.10f) else MaterialTheme.colorScheme.surfaceContainerLow,
         animationSpec = if (animLevel.allowsMotion) tween(animLevel.duration(220, 100)) else snap(),
         label = "theme_tile_bg_${mode.key}"
     )
@@ -889,7 +676,6 @@ private fun ThemePreviewTile(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Miniature live-style theme card artwork
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1034,7 +820,6 @@ private fun DarkMiniPreview(iconTilt: Float) {
 private fun AutoSplitMiniPreview(iconTilt: Float) {
     Box(modifier = Modifier.fillMaxSize()) {
         Row(modifier = Modifier.fillMaxSize()) {
-            // Left half: Light theme swatch
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -1051,7 +836,6 @@ private fun AutoSplitMiniPreview(iconTilt: Float) {
                         .background(SurfaceVariantLight)
                 )
             }
-            // Right half: Dark theme swatch
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -1070,7 +854,6 @@ private fun AutoSplitMiniPreview(iconTilt: Float) {
             }
         }
 
-        // Centered rotating emblem bridging Light & Dark
         Box(
             modifier = Modifier
                 .align(Alignment.Center)
@@ -1098,8 +881,9 @@ private fun ThemeLiveStatusRow(
 ) {
     val green = vakitSuccessGreen()
     val animLevel = LocalAnimationLevel.current
+    val isLightweight = com.example.ui.theme.LocalLightweightMode.current
 
-    val dotAlpha = if (themeMode == ThemeMode.DYNAMIC && animLevel.allowsRichMotion) {
+    val dotAlpha = if (themeMode == ThemeMode.DYNAMIC && animLevel.allowsRichMotion && !isLightweight) {
         val infinite = rememberInfiniteTransition(label = "auto_theme_pulse")
         val a by infinite.animateFloat(
             initialValue = 0.45f,
@@ -1155,73 +939,6 @@ private fun ThemeLiveStatusRow(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.testTag("theme_auto_status_label")
-            )
-        }
-    }
-}
-
-/**
- * Minimal 3-bar live motion preview so the user immediately sees Tam / Azalt / Kapalı in action.
- */
-@Composable
-private fun MotionRhythmIndicator(level: AnimationLevel) {
-    val green = vakitSuccessGreen()
-    val muted = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-
-    val heights: List<Float> = when (level) {
-        AnimationLevel.FULL -> {
-            val infinite = rememberInfiniteTransition(label = "motion_full_wave")
-            val b1 by infinite.animateFloat(
-                initialValue = 6f,
-                targetValue = 16f,
-                animationSpec = infiniteRepeatable(tween(650, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-                label = "bar1"
-            )
-            val b2 by infinite.animateFloat(
-                initialValue = 15f,
-                targetValue = 6f,
-                animationSpec = infiniteRepeatable(tween(520, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-                label = "bar2"
-            )
-            val b3 by infinite.animateFloat(
-                initialValue = 8f,
-                targetValue = 14f,
-                animationSpec = infiniteRepeatable(tween(780, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-                label = "bar3"
-            )
-            listOf(b1, b2, b3)
-        }
-        AnimationLevel.REDUCED -> {
-            val infinite = rememberInfiniteTransition(label = "motion_reduced_breath")
-            val b by infinite.animateFloat(
-                initialValue = 8f,
-                targetValue = 12f,
-                animationSpec = infiniteRepeatable(tween(1500, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-                label = "reduced_bar"
-            )
-            listOf(8f, b, 8f)
-        }
-        AnimationLevel.OFF -> listOf(7f, 7f, 7f)
-    }
-
-    val barColor by animateColorAsState(
-        targetValue = if (level == AnimationLevel.OFF) muted else green,
-        animationSpec = if (level.allowsMotion) tween(200) else snap(),
-        label = "motion_bar_color"
-    )
-
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.height(18.dp)
-    ) {
-        heights.forEach { h ->
-            Box(
-                modifier = Modifier
-                    .width(3.dp)
-                    .height(h.dp)
-                    .clip(CircleShape)
-                    .background(barColor)
             )
         }
     }

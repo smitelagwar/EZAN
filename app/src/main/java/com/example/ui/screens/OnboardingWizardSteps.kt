@@ -189,7 +189,7 @@ internal fun AudioStepContent(
                         .padding(horizontal = 16.dp, vertical = 12.dp)
                 ) {
                     Text(
-                        text = "Ön Hatırlatma",
+                        text = "Vakit Öncesi Uyarı",
                         style = MaterialTheme.typography.titleSmall.copy(
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Medium

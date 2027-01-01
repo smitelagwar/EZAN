@@ -51,13 +51,15 @@ import com.example.ui.components.VakitBrandColors
 import com.example.ui.components.VakitMotionEase
 import com.example.ui.components.vakitSuccessGreen
 import com.example.ui.screens.settings.SettingsActionRow
+import com.example.ui.screens.settings.SettingsAdvancedPage
+import com.example.ui.screens.settings.SettingsAppearancePage
 import com.example.ui.screens.settings.SettingsDevicePage
 import com.example.ui.screens.settings.SettingsDivider
 import com.example.ui.screens.settings.SettingsFooterSpacer
 import com.example.ui.screens.settings.SettingsGrid
 import com.example.ui.screens.settings.SettingsGroupCard
 import com.example.ui.screens.settings.SettingsLiveNotificationPage
-import com.example.ui.screens.settings.SettingsLocationAppearancePage
+import com.example.ui.screens.settings.SettingsLocationDataPage
 import com.example.ui.screens.settings.SettingsNavRow
 import com.example.ui.screens.settings.SettingsSectionHeader
 import com.example.ui.screens.settings.SettingsSilenceOptionsPage
@@ -81,10 +83,15 @@ enum class SettingsCategory(
         labelRes = R.string.settings_cat_cuma_silent,
         iconRes = R.drawable.ic_vakit_moon
     ),
-    LOCATION_DISPLAY(
-        key = "location_display",
-        labelRes = R.string.settings_cat_location_display,
+    LOCATION_DATA(
+        key = "location_data",
+        labelRes = R.string.settings_cat_location_data,
         iconRes = R.drawable.ic_vakit_pin
+    ),
+    APPEARANCE(
+        key = "appearance",
+        labelRes = R.string.settings_cat_appearance,
+        iconRes = R.drawable.ic_vakit_auto_theme
     ),
     BATTERY_DEVICE(
         key = "battery_device",
@@ -100,6 +107,11 @@ enum class SettingsCategory(
         key = "silence_options",
         labelRes = R.string.settings_cat_silence_options,
         iconRes = R.drawable.ic_vakit_bell_off
+    ),
+    ADVANCED(
+        key = "advanced",
+        labelRes = R.string.settings_cat_advanced,
+        iconRes = R.drawable.ic_vakit_widget
     )
 }
 
@@ -112,10 +124,13 @@ fun SettingsScreen(
     onSync30Days: () -> Unit,
     onSyncAnnualCache: () -> Unit,
     onCancelAnnualCache: () -> Unit = {},
+    onClearOfficial30DayCache: () -> Unit = {},
+    onClearAnnualCache: () -> Unit = {},
     onClearPrayerCache: () -> Unit = {},
     onToggleBackgroundAutoRefresh: (Boolean) -> Unit,
     onToggleShowHomeDaySwitcher: (Boolean) -> Unit = {},
     onPinHomeWidget: () -> Unit,
+    onPinHomeWidgetStyle: (com.example.widget.VakitWidgetStyle) -> Unit = { onPinHomeWidget() },
     onToggleElderlyReadingMode: (Boolean) -> Unit,
     onToggleAppBrightness: (Boolean) -> Unit = {},
     onChangeAppBrightnessPercent: (Int) -> Unit = {},
@@ -161,11 +176,14 @@ fun SettingsScreen(
     onTogglePauseEzanDuringCall: (Boolean) -> Unit,
     onToggleSilenceEzanOnFlip: (Boolean) -> Unit,
     onToggleSilenceEzanOnVolumeKey: (Boolean) -> Unit,
+    onToggleSilenceEzanOnPowerKey: (Boolean) -> Unit = {},
     onSelectThemeMode: (ThemeMode) -> Unit,
     onSelectAnimationLevel: (AnimationLevel) -> Unit,
+    onSelectPerformanceMode: (com.example.model.PerformanceMode) -> Unit = {},
     onToggleLiveCountdownNotification: (Boolean) -> Unit,
     onSelectLiveNotificationStyle: (LiveNotificationStyle) -> Unit = {},
     onToggleLiveNotificationPromoted: (Boolean) -> Unit = {},
+    onToggleLiveNotificationPinToTop: (Boolean) -> Unit = {},
     onToggleLiveNotificationShowCity: (Boolean) -> Unit = {},
     onToggleLiveNotificationShowNextTime: (Boolean) -> Unit = {},
     onToggleLiveNotificationShowQuickActions: (Boolean) -> Unit = {},
@@ -180,6 +198,10 @@ fun SettingsScreen(
     onToggleSahurAlarm: (Boolean) -> Unit,
     onSelectSahurAlarmMinutes: (Int) -> Unit,
     onSelectSahurAlarmSoundId: (String) -> Unit,
+    onToggleSpecialDayCards: (Boolean) -> Unit = {},
+    onPreviewSpecialDayCard: (com.example.model.ReligiousHoliday) -> Unit = {},
+    onResetSeenSpecialDayCards: () -> Unit = {},
+    onToggleOemStepCompleted: (String, Boolean) -> Unit = { _, _ -> },
     onChangeTemkinOffset: (Int) -> Unit,
     onReopenOnboardingWizard: () -> Unit,
     onResetApp: () -> Unit,
@@ -266,10 +288,13 @@ fun SettingsScreen(
                         onToggleBuiltInPreview = onToggleBuiltInPreview,
                         onToggleFridayReminder = onToggleFridayReminder,
                         onSelectFridayReminderMinutes = onSelectFridayReminderMinutes,
+                        onToggleSpecialDayCards = onToggleSpecialDayCards,
+                        onPreviewSpecialDayCard = onPreviewSpecialDayCard,
+                        onResetSeenSpecialDayCards = onResetSeenSpecialDayCards,
                         modifier = Modifier.weight(1f)
                     )
 
-                    SettingsCategory.LOCATION_DISPLAY -> SettingsLocationAppearancePage(
+                    SettingsCategory.LOCATION_DATA -> SettingsLocationDataPage(
                         state = state,
                         onOpenCityPicker = onOpenCityPicker,
                         onQuickRefreshLocation = onQuickRefreshLocation,
@@ -277,17 +302,23 @@ fun SettingsScreen(
                         onSync30Days = onSync30Days,
                         onSyncAnnualCache = onSyncAnnualCache,
                         onCancelAnnualCache = onCancelAnnualCache,
+                        onClearOfficial30DayCache = onClearOfficial30DayCache,
+                        onClearAnnualCache = onClearAnnualCache,
                         onClearPrayerCache = onClearPrayerCache,
                         onToggleBackgroundAutoRefresh = onToggleBackgroundAutoRefresh,
-                        onToggleShowHomeDaySwitcher = onToggleShowHomeDaySwitcher,
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    SettingsCategory.APPEARANCE -> SettingsAppearancePage(
+                        state = state,
+                        onSelectThemeMode = onSelectThemeMode,
                         onToggleElderlyReadingMode = onToggleElderlyReadingMode,
                         onToggleAppBrightness = onToggleAppBrightness,
                         onChangeAppBrightnessPercent = onChangeAppBrightnessPercent,
                         onPreviewAppBrightnessPercent = onPreviewAppBrightnessPercent,
-                        onSelectThemeMode = onSelectThemeMode,
+                        onToggleShowHomeDaySwitcher = onToggleShowHomeDaySwitcher,
                         onSelectAnimationLevel = onSelectAnimationLevel,
-                        onChangeTemkinOffset = onChangeTemkinOffset,
-                        onPinHomeWidget = onPinHomeWidget,
+                        onSelectPerformanceMode = onSelectPerformanceMode,
                         modifier = Modifier.weight(1f)
                     )
 
@@ -306,6 +337,7 @@ fun SettingsScreen(
                         onSync30Days = onSync30Days,
                         onOpenSoundSettings = { activeSubPage = SettingsCategory.EZAN_SOUND },
                         onSendTestNotification = onSendTestNotification,
+                        onToggleOemStepCompleted = onToggleOemStepCompleted,
                         modifier = Modifier.weight(1f)
                     )
 
@@ -314,6 +346,7 @@ fun SettingsScreen(
                         onToggleLiveCountdownNotification = onToggleLiveCountdownNotification,
                         onSelectLiveNotificationStyle = onSelectLiveNotificationStyle,
                         onToggleLiveNotificationPromoted = onToggleLiveNotificationPromoted,
+                        onToggleLiveNotificationPinToTop = onToggleLiveNotificationPinToTop,
                         onToggleLiveNotificationShowCity = onToggleLiveNotificationShowCity,
                         onToggleLiveNotificationShowNextTime = onToggleLiveNotificationShowNextTime,
                         onToggleLiveNotificationShowQuickActions = onToggleLiveNotificationShowQuickActions,
@@ -334,6 +367,7 @@ fun SettingsScreen(
                         onToggleAlarmAudioStream = onToggleAlarmAudioStream,
                         onToggleSilenceEzanOnFlip = onToggleSilenceEzanOnFlip,
                         onToggleSilenceEzanOnVolumeKey = onToggleSilenceEzanOnVolumeKey,
+                        onToggleSilenceEzanOnPowerKey = onToggleSilenceEzanOnPowerKey,
                         onTogglePauseEzanDuringCall = onTogglePauseEzanDuringCall,
                         onToggleAutoSilent = onToggleAutoSilent,
                         onSelectAutoSilentDuration = onSelectAutoSilentDuration,
@@ -343,6 +377,14 @@ fun SettingsScreen(
                         onRequestDndPolicyAccess = onRequestDndPolicyAccess,
                         onTestAutoSilentNow = onTestAutoSilentNow,
                         onRestoreRingerNow = onRestoreRingerNow,
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    SettingsCategory.ADVANCED -> SettingsAdvancedPage(
+                        state = state,
+                        onPinHomeWidget = onPinHomeWidget,
+                        onPinHomeWidgetStyle = onPinHomeWidgetStyle,
+                        onChangeTemkinOffset = onChangeTemkinOffset,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -447,21 +489,30 @@ private fun SettingsHubContent(
                 SettingsSectionHeader("Ayarlar")
                 SettingsGroupCard {
                     SettingsNavRow(
-                        iconRes = SettingsCategory.LOCATION_DISPLAY.iconRes,
-                        title = stringResource(SettingsCategory.LOCATION_DISPLAY.labelRes),
+                        iconRes = SettingsCategory.LOCATION_DATA.iconRes,
+                        title = stringResource(SettingsCategory.LOCATION_DATA.labelRes),
                         trailingValue = buildString {
                             append(state.selectedCity.province)
-                            append(" · ")
+                            if (prefs.travelAutoLocationEnabled) {
+                                append(" · Seyahat")
+                            }
+                        },
+                        onClick = { onOpenSubPage(SettingsCategory.LOCATION_DATA) },
+                        testTag = "settings_tab_${SettingsCategory.LOCATION_DATA.key}"
+                    )
+                    SettingsDivider(insetToText = true)
+                    SettingsNavRow(
+                        iconRes = SettingsCategory.APPEARANCE.iconRes,
+                        title = stringResource(SettingsCategory.APPEARANCE.labelRes),
+                        trailingValue = buildString {
                             append(themeSummary)
                             if (prefs.appBrightnessEnabled) {
                                 append(" · ")
                                 append(if (prefs.appBrightnessPercent >= 100) "Maks" else "%${prefs.appBrightnessPercent}")
-                            } else if (prefs.travelAutoLocationEnabled) {
-                                append(" · Seyahat")
                             }
                         },
-                        onClick = { onOpenSubPage(SettingsCategory.LOCATION_DISPLAY) },
-                        testTag = "settings_tab_${SettingsCategory.LOCATION_DISPLAY.key}"
+                        onClick = { onOpenSubPage(SettingsCategory.APPEARANCE) },
+                        testTag = "settings_tab_${SettingsCategory.APPEARANCE.key}"
                     )
                     SettingsDivider(insetToText = true)
                     SettingsNavRow(
@@ -509,6 +560,19 @@ private fun SettingsHubContent(
                         showAttentionDot = !healthReady,
                         onClick = { onOpenSubPage(SettingsCategory.BATTERY_DEVICE) },
                         testTag = "settings_tab_${SettingsCategory.BATTERY_DEVICE.key}"
+                    )
+                    SettingsDivider(insetToText = true)
+                    SettingsNavRow(
+                        iconRes = SettingsCategory.ADVANCED.iconRes,
+                        title = stringResource(SettingsCategory.ADVANCED.labelRes),
+                        trailingValue = if (prefs.temkinOffsetMinutes != 0) {
+                            val sign = if (prefs.temkinOffsetMinutes > 0) "+" else ""
+                            "Temkin ${sign}${prefs.temkinOffsetMinutes} dk"
+                        } else {
+                            "Widget · Temkin"
+                        },
+                        onClick = { onOpenSubPage(SettingsCategory.ADVANCED) },
+                        testTag = "settings_tab_${SettingsCategory.ADVANCED.key}"
                     )
                 }
             }

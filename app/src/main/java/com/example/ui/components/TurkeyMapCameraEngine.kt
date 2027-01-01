@@ -55,7 +55,7 @@ data class TurkeyMapCameraTarget(
     val districtName: String? = null,
     val localityName: String? = null,
     val badgeLabel: String? = null,
-    val showPin: Boolean = true,
+    val showPin: Boolean = false,
     val isResolvingCoords: Boolean = false
 )
 
@@ -105,8 +105,8 @@ fun buildPickerMapTarget(
             districtName = selectedCity.district,
             localityName = selectedCity.locality,
             badgeLabel = "Seçili",
-            showPin = true,
-            isResolvingCoords = isResolvingMapCoords
+            showPin = false,
+            isResolvingCoords = false
         )
     }
 
@@ -130,7 +130,7 @@ fun buildPickerMapTarget(
                 districtName = top.districtName,
                 localityName = top.localityName,
                 badgeLabel = top.badgeLabel,
-                showPin = true,
+                showPin = false,
                 isResolvingCoords = false
             )
         }
@@ -141,27 +141,19 @@ fun buildPickerMapTarget(
         val isMerkez = pickerDistrict.name.equals("Merkez", ignoreCase = true)
         val lat = pickerMapLat?.takeIf { it.isFinite() } ?: province.latitude
         val lon = pickerMapLon?.takeIf { it.isFinite() } ?: province.longitude
-        val stillAtProvinceCenter = isResolvingMapCoords &&
-            !isMerkez &&
-            abs(lat - province.latitude) < 1e-4 &&
-            abs(lon - province.longitude) < 1e-4
         return TurkeyMapCameraTarget(
-            level = if (stillAtProvinceCenter) MapFocusLevel.PROVINCE else MapFocusLevel.DISTRICT,
+            level = MapFocusLevel.DISTRICT,
             latitude = lat,
             longitude = lon,
-            zoom = if (stillAtProvinceCenter) {
-                (WebMercator.provinceFocusZoom(province.plateCode) + 0.85).coerceAtMost(10.6)
-            } else {
-                null
-            },
+            zoom = null,
             title = if (isMerkez) "${province.province} Merkez" else pickerDistrict.name,
             subtitle = "${province.province} · Mahalle veya köy seçin",
             plateCode = province.plateCode,
             districtName = pickerDistrict.name,
             localityName = null,
             badgeLabel = if (isMerkez) "Merkez" else "İlçe",
-            showPin = true,
-            isResolvingCoords = isResolvingMapCoords
+            showPin = false,
+            isResolvingCoords = false
         )
     }
 
@@ -179,7 +171,7 @@ fun buildPickerMapTarget(
             districtName = null,
             localityName = null,
             badgeLabel = "İl",
-            showPin = true,
+            showPin = false,
             isResolvingCoords = false
         )
     }
@@ -353,7 +345,7 @@ object WebMercator {
 class VanWijkNuijFlight(
     private val start: MapCameraState,
     private val target: MapCameraState,
-    private val rho: Double = 1.38
+    private val rho: Double = 1.26
 ) {
     private val dx: Double = target.worldX - start.worldX
     private val dy: Double = target.worldY - start.worldY
@@ -388,12 +380,12 @@ class VanWijkNuijFlight(
     }
 
     /**
-     * Computes a snappy yet silky flight duration proportional to hyperbolic distance S.
+     * Computes a snappy, instant-response flight duration proportional to hyperbolic distance S.
      */
     fun recommendedDurationMs(richMotion: Boolean): Int {
         if (totalPathLengthS < 1e-4) return 0
-        val base = (310.0 + totalPathLengthS * 115.0).toInt().coerceIn(420, 740)
-        return if (richMotion) base else (base * 0.44f).toInt().coerceAtLeast(160)
+        val base = (210.0 + totalPathLengthS * 76.0).toInt().coerceIn(250, 440)
+        return if (richMotion) base else (base * 0.58f).toInt().coerceIn(155, 260)
     }
 
     /**

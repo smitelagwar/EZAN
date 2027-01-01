@@ -57,6 +57,10 @@ class QiblaCompassManager(private val context: Context) {
         var lastEmittedDeg = Float.NaN
         var lastEmittedAccuracy = Int.MIN_VALUE
 
+        val isLegacyOrLowEnd = com.example.util.DevicePerformanceProfile.isLegacyOrLowEndDevice(context)
+        val filterAlpha = if (isLegacyOrLowEnd) 0.14 else 0.16
+        val minAngleDeltaDeg = if (isLegacyOrLowEnd) 0.6f else 0.2f
+
         fun emitMatrixAzimuth() {
             val rotation = displayManager?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation
                 ?: Surface.ROTATION_0
@@ -70,14 +74,13 @@ class QiblaCompassManager(private val context: Context) {
             SensorManager.getOrientation(remappedMatrix, orientation)
 
             val rawRad = orientation[0].toDouble()
-            val alpha = 0.16
             if (!initialized) {
                 smoothedSin = sin(rawRad)
                 smoothedCos = cos(rawRad)
                 initialized = true
             } else {
-                smoothedSin = smoothedSin * (1.0 - alpha) + sin(rawRad) * alpha
-                smoothedCos = smoothedCos * (1.0 - alpha) + cos(rawRad) * alpha
+                smoothedSin = smoothedSin * (1.0 - filterAlpha) + sin(rawRad) * filterAlpha
+                smoothedCos = smoothedCos * (1.0 - filterAlpha) + cos(rawRad) * filterAlpha
             }
             val smoothedDeg = ((Math.toDegrees(atan2(smoothedSin, smoothedCos)) + 360.0) % 360.0).toFloat()
             val angleDelta = if (lastEmittedDeg.isNaN()) {
@@ -86,7 +89,7 @@ class QiblaCompassManager(private val context: Context) {
                 val rawDiff = kotlin.math.abs(smoothedDeg - lastEmittedDeg)
                 minOf(rawDiff, 360f - rawDiff)
             }
-            if (angleDelta < 0.2f && currentAccuracy == lastEmittedAccuracy) {
+            if (angleDelta < minAngleDeltaDeg && currentAccuracy == lastEmittedAccuracy) {
                 return
             }
             lastEmittedDeg = smoothedDeg

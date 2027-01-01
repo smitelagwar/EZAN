@@ -224,14 +224,14 @@ class TravelModeAndAdvancedQiblaTest {
             }
         }
 
-        // Open Konum & Görünüm sub-page
-        composeRule.onNodeWithTag("settings_tab_location_display").performClick()
-        composeRule.onNodeWithTag("settings_location_appearance_page")
+        // Open Konum & Veriler sub-page
+        composeRule.onNodeWithTag("settings_tab_location_data").performClick()
+        composeRule.onNodeWithTag("settings_location_data_page")
             .performScrollToNode(hasTestTag("quick_refresh_location_button"))
         composeRule.onNodeWithTag("quick_refresh_location_button").assertIsDisplayed().performClick()
         assertEquals(1, quickRefreshes)
 
-        composeRule.onNodeWithTag("settings_location_appearance_page")
+        composeRule.onNodeWithTag("settings_location_data_page")
             .performScrollToNode(hasTestTag("travel_auto_location_switch"))
         composeRule.onNodeWithTag("travel_auto_location_switch").assertIsDisplayed().performClick()
         assertEquals(true, travelEnabled)

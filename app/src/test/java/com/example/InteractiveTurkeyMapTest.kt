@@ -28,6 +28,7 @@ import com.example.ui.theme.LocalAnimationLevel
 import com.example.ui.theme.VakitTheme
 import kotlin.math.abs
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -95,7 +96,14 @@ class InteractiveTurkeyMapTest {
             "Cross-country flight should arc outward mid-flight (midZoom=${atMid.zoom} < start=${startCam.zoom})",
             atMid.zoom < startCam.zoom - 1.5
         )
-        assertTrue(crossCountry.recommendedDurationMs(richMotion = true) in 420..1250)
+        assertTrue(
+            "Snappy rich flight should stay in 250..460 ms (was ${crossCountry.recommendedDurationMs(richMotion = true)})",
+            crossCountry.recommendedDurationMs(richMotion = true) in 250..460
+        )
+        assertTrue(
+            "Reduced/low-end flight should stay in 155..260 ms (was ${crossCountry.recommendedDurationMs(richMotion = false)})",
+            crossCountry.recommendedDurationMs(richMotion = false) in 155..260
+        )
 
         // Pure zoom (zero pan, u1 == 0) must stay finite across all t
         val pureZoom = VanWijkNuijFlight(
@@ -176,7 +184,24 @@ class InteractiveTurkeyMapTest {
         assertEquals(MapFocusLevel.PROVINCE, province.level)
         assertEquals("Ağrı", province.title)
 
-        // 3. District selected with resolved coords
+        // 3. District selected immediately focuses DISTRICT even before geocoder completes (zero delay!)
+        val districtInstant = buildPickerMapTarget(
+            isConfirmed = false,
+            selectedCity = agri,
+            pickerProvince = agri,
+            pickerDistrict = dogubayazit,
+            pickerMapLat = agri.latitude,
+            pickerMapLon = agri.longitude,
+            isResolvingMapCoords = true,
+            searchQuery = "",
+            searchResults = emptyList()
+        )
+        assertEquals(MapFocusLevel.DISTRICT, districtInstant.level)
+        assertEquals("Doğubayazıt", districtInstant.title)
+        assertFalse(districtInstant.showPin)
+        assertFalse(districtInstant.isResolvingCoords)
+
+        // 3b. District selected with resolved coords
         val district = buildPickerMapTarget(
             isConfirmed = false,
             selectedCity = agri,
@@ -191,6 +216,7 @@ class InteractiveTurkeyMapTest {
         assertEquals(MapFocusLevel.DISTRICT, district.level)
         assertEquals("Doğubayazıt", district.title)
         assertEquals(39.5469, district.latitude, 1e-4)
+        assertFalse(district.showPin)
 
         // 4. Live search preview
         val searchPreview = buildPickerMapTarget(
@@ -219,8 +245,9 @@ class InteractiveTurkeyMapTest {
         )
         assertEquals(MapFocusLevel.DISTRICT, searchPreview.level)
         assertEquals("Kadıköy", searchPreview.title)
+        assertFalse(searchPreview.showPin)
 
-        // 5. Confirmed locality
+        // 5. Confirmed locality (no center pin dot — border framing only)
         val confirmedCity = agri.copy(district = "Doğubayazıt", locality = "Ahmedihani", latitude = 39.548, longitude = 44.086)
         val confirmed = buildPickerMapTarget(
             isConfirmed = true,
@@ -234,7 +261,9 @@ class InteractiveTurkeyMapTest {
             searchResults = emptyList()
         )
         assertEquals(MapFocusLevel.LOCALITY, confirmed.level)
-        assertTrue(confirmed.showPin)
+        assertFalse(confirmed.showPin)
+        assertFalse(province.showPin)
+        assertFalse(country.showPin)
     }
 
     @Test

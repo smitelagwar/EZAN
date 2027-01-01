@@ -18,7 +18,9 @@ class BootCompletedReceiver : BroadcastReceiver() {
         if (action != Intent.ACTION_BOOT_COMPLETED &&
             action != Intent.ACTION_TIME_CHANGED &&
             action != Intent.ACTION_TIMEZONE_CHANGED &&
-            action != Intent.ACTION_MY_PACKAGE_REPLACED
+            action != Intent.ACTION_MY_PACKAGE_REPLACED &&
+            action != "android.intent.action.QUICKBOOT_POWERON" &&
+            action != "android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED"
         ) {
             return
         }
@@ -28,6 +30,7 @@ class BootCompletedReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 PrayerAutoSilentManager.reconcileOnBootOrResume(context)
+                com.example.audio.SystemAudioVolumeGuard.reconcileIfOrphaned(context)
                 if (app != null) {
                     val container = app.container
                     val prefs = container.preferencesRepository.getSnapshot()

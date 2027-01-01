@@ -54,10 +54,13 @@ object WidgetAtmosphereRenderer {
         heightPx: Int,
         cornerRadiusPx: Float,
         drawCelestialArc: Boolean,
-        arcVerticalFraction: Float = 0.72f
+        arcVerticalFraction: Float = 0.72f,
+        lightweightMode: Boolean = false
     ): Bitmap {
-        val w = widthPx.coerceAtLeast(120)
-        val h = heightPx.coerceAtLeast(48)
+        val scale = if (lightweightMode) 0.75f else 1f
+        val w = (widthPx * scale).toInt().coerceAtLeast(120)
+        val h = (heightPx * scale).toInt().coerceAtLeast(48)
+        val effectiveRadius = cornerRadiusPx * scale
         val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         val palette = paletteFor(period)
@@ -66,7 +69,7 @@ object WidgetAtmosphereRenderer {
         // Clip entire atmospheric hero to crisp rounded rectangle
         val clipRect = RectF(0f, 0f, w.toFloat(), h.toFloat())
         val clipPath = Path().apply {
-            addRoundRect(clipRect, cornerRadiusPx, cornerRadiusPx, Path.Direction.CW)
+            addRoundRect(clipRect, effectiveRadius, effectiveRadius, Path.Direction.CW)
         }
         canvas.save()
         canvas.clipPath(clipPath)

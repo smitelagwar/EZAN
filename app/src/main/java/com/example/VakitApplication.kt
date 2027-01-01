@@ -84,10 +84,21 @@ class VakitApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        com.example.data.remote.SharedHttpClient.initialize(this)
         container = AppContainer(this)
         appScope.launch {
+            com.example.alarm.PrayerAutoSilentManager.reconcileOnBootOrResume(this@VakitApplication)
+            com.example.audio.SystemAudioVolumeGuard.reconcileIfOrphaned(this@VakitApplication)
             val prefs = container.preferencesRepository.getSnapshot()
             DiyanetWorkScheduler.syncSchedule(this@VakitApplication, prefs.backgroundAutoRefreshEnabled)
+        }
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_UI_HIDDEN) {
+            com.example.data.remote.SharedHttpClient.evictIdleConnections()
+            com.example.ui.components.LiveMapTileCache.clearMemoryCache()
         }
     }
 }

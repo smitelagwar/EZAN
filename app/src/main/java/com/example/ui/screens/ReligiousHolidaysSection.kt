@@ -197,9 +197,10 @@ private fun NextHolidaySpotlightCard(holiday: ReligiousHoliday) {
     val elderly = LocalElderlyReadingMode.current
     val animLevel = LocalAnimationLevel.current
     val context = LocalContext.current
+    val isLightweight = com.example.ui.theme.LocalLightweightMode.current
     val reduceMotion = remember(context) { isSystemReduceMotionEnabled(context) }
     val allowMotion = !reduceMotion && animLevel.allowsMotion
-    val allowRichMotion = !reduceMotion && animLevel.allowsRichMotion
+    val allowRichMotion = !reduceMotion && animLevel.allowsRichMotion && !isLightweight
 
     // Entrance reveal (smooth rise + fade)
     val entranceProgress = remember { Animatable(if (allowMotion) 0f else 1f) }
@@ -210,47 +211,60 @@ private fun NextHolidaySpotlightCard(holiday: ReligiousHoliday) {
             entranceProgress.snapTo(0f)
             entranceProgress.animateTo(
                 targetValue = 1f,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioLowBouncy,
-                    stiffness = Spring.StiffnessMediumLow
-                )
+                animationSpec = if (isLightweight) {
+                    tween(durationMillis = 160, easing = FastOutSlowInEasing)
+                } else {
+                    spring(
+                        dampingRatio = Spring.DampingRatioLowBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
+                }
             )
         }
     }
 
-    // Serene continuous ambient motion (breathing aura, pulsing live dot, subtle traveling sheen)
-    val infinite = rememberInfiniteTransition(label = "nearest_holiday_ambient")
-    val breathPhase by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 3600, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "holiday_breath"
-    )
-    val beaconPhase by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2100, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "holiday_beacon"
-    )
-    val sheenPhase by infinite.animateFloat(
-        initialValue = -0.35f,
-        targetValue = 1.65f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 4800, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "holiday_sheen"
-    )
-
-    val effectiveBreath = if (allowMotion) breathPhase else 0.55f
-    val effectiveBeacon = if (allowMotion) beaconPhase else 0f
-    val effectiveSheen = if (allowRichMotion) sheenPhase else -1f
+    // Serene continuous ambient motion (breathing aura, pulsing live dot, traveling sheen)
+    // Allocated strictly on modern devices when animations are enabled — zero idle Choreographer cost otherwise!
+    val effectiveBreath: Float
+    val effectiveBeacon: Float
+    val effectiveSheen: Float
+    if (allowRichMotion) {
+        val infinite = rememberInfiniteTransition(label = "nearest_holiday_ambient")
+        val breathPhase by infinite.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 3600, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "holiday_breath"
+        )
+        val beaconPhase by infinite.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2100, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "holiday_beacon"
+        )
+        val sheenPhase by infinite.animateFloat(
+            initialValue = -0.35f,
+            targetValue = 1.65f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 4800, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "holiday_sheen"
+        )
+        effectiveBreath = breathPhase
+        effectiveBeacon = beaconPhase
+        effectiveSheen = sheenPhase
+    } else {
+        effectiveBreath = 0.55f
+        effectiveBeacon = 0f
+        effectiveSheen = -1f
+    }
 
     // Distinct Warm Amber / Champagne Gold signature palette (intentionally separate from emerald chrome)
     val goldAccent = if (isDark) Color(0xFFF6C453) else Color(0xFFB37408)

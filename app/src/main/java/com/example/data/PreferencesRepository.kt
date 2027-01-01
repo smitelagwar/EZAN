@@ -14,6 +14,7 @@ import com.example.model.AlertMode
 import com.example.model.AnimationLevel
 import com.example.model.FastingViewMode
 import com.example.model.LiveNotificationStyle
+import com.example.model.PerformanceMode
 import com.example.model.PrayerAlertConfig
 import com.example.model.PrayerType
 import com.example.model.ThemeMode
@@ -49,6 +50,7 @@ class PreferencesRepository(private val context: Context) {
     private val keyPauseEzanDuringCall = booleanPreferencesKey("pause_ezan_during_call")
     private val keySilenceEzanOnFlip = booleanPreferencesKey("silence_ezan_on_flip")
     private val keySilenceEzanOnVolumeKey = booleanPreferencesKey("silence_ezan_on_volume_key")
+    private val keySilenceEzanOnPowerKey = booleanPreferencesKey("silence_ezan_on_power_key")
     private val keyBackgroundAutoRefresh = booleanPreferencesKey("background_auto_refresh_enabled")
     private val keyLastBackgroundSyncMillis = longPreferencesKey("last_background_sync_millis")
     private val keyTravelAutoLocationEnabled = booleanPreferencesKey("travel_auto_location_enabled")
@@ -68,6 +70,7 @@ class PreferencesRepository(private val context: Context) {
     private val keyLiveCountdownNotification = booleanPreferencesKey("live_countdown_notification_enabled")
     private val keyLiveNotificationStyle = stringPreferencesKey("live_notification_style")
     private val keyLiveNotificationPromoted = booleanPreferencesKey("live_notification_promoted_enabled")
+    private val keyLiveNotificationPinToTop = booleanPreferencesKey("live_notification_pin_to_top")
     private val keyLiveNotificationShowCity = booleanPreferencesKey("live_notification_show_city")
     private val keyLiveNotificationShowNextTime = booleanPreferencesKey("live_notification_show_next_time")
     private val keyLiveNotificationShowQuickActions = booleanPreferencesKey("live_notification_show_quick_actions")
@@ -81,8 +84,12 @@ class PreferencesRepository(private val context: Context) {
     private val keySahurAlarmMinutes = intPreferencesKey("sahur_alarm_minutes_before_imsak")
     private val keySahurAlarmSoundId = stringPreferencesKey("sahur_alarm_sound_id")
     private val keyAnimationLevel = stringPreferencesKey("animation_level")
+    private val keyPerformanceMode = stringPreferencesKey("performance_mode")
     private val keyFullScreenSilence = booleanPreferencesKey("full_screen_silence_enabled")
     private val keyShowHomeDaySwitcher = booleanPreferencesKey("show_home_day_switcher")
+    private val keySpecialDayCardsEnabled = booleanPreferencesKey("special_day_cards_enabled")
+    private val keySeenSpecialDayCardsCsv = stringPreferencesKey("seen_special_day_cards_csv")
+    private val keyCompletedOemStepsCsv = stringPreferencesKey("completed_oem_steps_csv")
 
     private fun modeKey(type: PrayerType) = stringPreferencesKey("alert_mode_${type.key}")
     private fun soundKey(type: PrayerType) = stringPreferencesKey("alert_sound_${type.key}")
@@ -142,6 +149,7 @@ class PreferencesRepository(private val context: Context) {
             pauseEzanDuringCall = prefs[keyPauseEzanDuringCall] ?: true,
             silenceEzanOnFlip = prefs[keySilenceEzanOnFlip] ?: true,
             silenceEzanOnVolumeKey = prefs[keySilenceEzanOnVolumeKey] ?: true,
+            silenceEzanOnPowerKey = prefs[keySilenceEzanOnPowerKey] ?: true,
             backgroundAutoRefreshEnabled = prefs[keyBackgroundAutoRefresh] ?: true,
             lastBackgroundSyncMillis = prefs[keyLastBackgroundSyncMillis] ?: 0L,
             travelAutoLocationEnabled = prefs[keyTravelAutoLocationEnabled] ?: false,
@@ -169,6 +177,7 @@ class PreferencesRepository(private val context: Context) {
             liveCountdownNotificationEnabled = prefs[keyLiveCountdownNotification] ?: false,
             liveNotificationStyle = LiveNotificationStyle.fromKey(prefs[keyLiveNotificationStyle]),
             liveNotificationPromotedEnabled = prefs[keyLiveNotificationPromoted] ?: true,
+            liveNotificationPinToTop = prefs[keyLiveNotificationPinToTop] ?: true,
             liveNotificationShowCity = prefs[keyLiveNotificationShowCity] ?: false,
             liveNotificationShowNextTime = prefs[keyLiveNotificationShowNextTime] ?: true,
             liveNotificationShowQuickActions = prefs[keyLiveNotificationShowQuickActions] ?: true,
@@ -188,8 +197,22 @@ class PreferencesRepository(private val context: Context) {
             },
             sahurAlarmSoundId = prefs[keySahurAlarmSoundId]?.takeIf { it.isNotBlank() } ?: "zil_uyari",
             animationLevel = AnimationLevel.fromKey(prefs[keyAnimationLevel]),
+            performanceMode = PerformanceMode.fromKey(prefs[keyPerformanceMode]),
             fullScreenSilenceEnabled = prefs[keyFullScreenSilence] ?: true,
             showHomeDaySwitcher = prefs[keyShowHomeDaySwitcher] ?: false,
+            specialDayCardsEnabled = prefs[keySpecialDayCardsEnabled] ?: true,
+            seenSpecialDayCardIds = prefs[keySeenSpecialDayCardsCsv]
+                ?.split("|")
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?.toSet()
+                ?: emptySet(),
+            completedOemSteps = prefs[keyCompletedOemStepsCsv]
+                ?.split("|")
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?.toSet()
+                ?: emptySet(),
             alertConfigs = configs
         )
     }
@@ -296,6 +319,10 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setSilenceEzanOnVolumeKey(enabled: Boolean) {
         context.vakitDataStore.edit { it[keySilenceEzanOnVolumeKey] = enabled }
+    }
+
+    suspend fun setSilenceEzanOnPowerKey(enabled: Boolean) {
+        context.vakitDataStore.edit { it[keySilenceEzanOnPowerKey] = enabled }
     }
 
     suspend fun setBackgroundAutoRefreshEnabled(enabled: Boolean) {
@@ -452,6 +479,10 @@ class PreferencesRepository(private val context: Context) {
         context.vakitDataStore.edit { it[keyLiveNotificationPromoted] = enabled }
     }
 
+    suspend fun setLiveNotificationPinToTop(enabled: Boolean) {
+        context.vakitDataStore.edit { it[keyLiveNotificationPinToTop] = enabled }
+    }
+
     suspend fun setLiveNotificationShowCity(enabled: Boolean) {
         context.vakitDataStore.edit { it[keyLiveNotificationShowCity] = enabled }
     }
@@ -605,9 +636,58 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun setPerformanceMode(mode: PerformanceMode) {
+        context.vakitDataStore.edit { prefs ->
+            prefs[keyPerformanceMode] = mode.key
+        }
+    }
+
     suspend fun setShowHomeDaySwitcher(enabled: Boolean) {
         context.vakitDataStore.edit { prefs ->
             prefs[keyShowHomeDaySwitcher] = enabled
+        }
+    }
+
+    suspend fun setSpecialDayCardsEnabled(enabled: Boolean) {
+        context.vakitDataStore.edit { prefs ->
+            prefs[keySpecialDayCardsEnabled] = enabled
+        }
+    }
+
+    suspend fun markSpecialDayCardSeen(cardId: String) {
+        val clean = cardId.trim()
+        if (clean.isEmpty()) return
+        context.vakitDataStore.edit { prefs ->
+            val current = prefs[keySeenSpecialDayCardsCsv]
+                ?.split("|")
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?.toMutableSet()
+                ?: mutableSetOf()
+            current.add(clean)
+            // Cap stored history to latest 64 cards so DataStore stays tiny
+            prefs[keySeenSpecialDayCardsCsv] = current.toList().takeLast(64).joinToString("|")
+        }
+    }
+
+    suspend fun clearSeenSpecialDayCards() {
+        context.vakitDataStore.edit { prefs ->
+            prefs[keySeenSpecialDayCardsCsv] = ""
+        }
+    }
+
+    suspend fun toggleCompletedOemStep(stepId: String, completed: Boolean) {
+        val clean = stepId.trim()
+        if (clean.isEmpty()) return
+        context.vakitDataStore.edit { prefs ->
+            val current = prefs[keyCompletedOemStepsCsv]
+                ?.split("|")
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?.toMutableSet()
+                ?: mutableSetOf()
+            if (completed) current.add(clean) else current.remove(clean)
+            prefs[keyCompletedOemStepsCsv] = current.joinToString("|")
         }
     }
 

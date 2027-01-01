@@ -58,19 +58,15 @@ interface AlAdhanApiService {
         private const val BASE_URL = "https://api.aladhan.com/"
 
         fun create(): AlAdhanApiService {
-            val client = OkHttpClient.Builder()
+            val client = SharedHttpClient.newBuilder()
                 .connectTimeout(6, TimeUnit.SECONDS)
                 .readTimeout(8, TimeUnit.SECONDS)
-                .build()
-
-            val moshi = Moshi.Builder()
-                .addLast(KotlinJsonAdapterFactory())
                 .build()
 
             return Retrofit.Builder()
                 .baseUrl(BASE_URL)
                 .client(client)
-                .addConverterFactory(MoshiConverterFactory.create(moshi))
+                .addConverterFactory(MoshiConverterFactory.create(SharedHttpClient.moshi))
                 .build()
                 .create(AlAdhanApiService::class.java)
         }

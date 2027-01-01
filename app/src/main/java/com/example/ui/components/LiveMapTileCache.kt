@@ -100,20 +100,19 @@ object LiveMapTileCache {
     )
 
     fun isLowEndDevice(context: Context): Boolean {
-        isLowRamCached?.let { return it }
-        val lowRam = runCatching {
-            val am = context.applicationContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-            val systemLowRam = am?.isLowRamDevice == true
-            val lowHeap = Runtime.getRuntime().maxMemory() <= 256L * 1024L * 1024L
-            systemLowRam || lowHeap
-        }.getOrDefault(false)
-        isLowRamCached = lowRam
-        return lowRam
+        return com.example.util.DevicePerformanceProfile.isLegacyOrLowEndDevice(context)
+    }
+
+    fun clearMemoryCache() {
+        synchronized(lock) {
+            memoryCache.evictAll()
+        }
     }
 
     private fun getMemoryCache(context: Context): LruCache<MapTileKey, ImageBitmap> {
         if (isLowRamCached == null) {
             val lowRam = isLowEndDevice(context)
+            isLowRamCached = lowRam
             if (lowRam) {
                 synchronized(lock) {
                     if (memoryCache.maxSize() != LOW_RAM_MEMORY_TILES) {
@@ -137,7 +136,7 @@ object LiveMapTileCache {
                     runCatching { legacyDir.deleteRecursively() }
                 }
             }
-            val built = OkHttpClient.Builder()
+            val built = com.example.data.remote.SharedHttpClient.newBuilder()
                 .cache(Cache(cacheDir, DISK_CACHE_BYTES))
                 .connectTimeout(6, TimeUnit.SECONDS)
                 .readTimeout(8, TimeUnit.SECONDS)

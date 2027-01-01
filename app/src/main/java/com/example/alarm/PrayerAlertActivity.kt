@@ -141,6 +141,21 @@ class PrayerAlertActivity : ComponentActivity() {
         intentFallbackPlayback.value = parseFallbackPlayback(intent)
     }
 
+    override fun onResume() {
+        super.onResume()
+        val liveNow = EzanAudioFocusPlayer.activePlayback.value
+        val recentlyCompleted = EzanAudioFocusPlayer.wasCompletedNaturallyWithin(2_500L)
+        if (liveNow == null && !recentlyCompleted) {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            finishSilently()
+        }
+    }
+
+    override fun onDestroy() {
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        super.onDestroy()
+    }
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
@@ -187,7 +202,8 @@ class PrayerAlertActivity : ComponentActivity() {
             @Suppress("DEPRECATION")
             window.addFlags(
                 WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
-                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
+                    WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
             )
         }
     }
@@ -207,6 +223,7 @@ class PrayerAlertActivity : ComponentActivity() {
         const val EXTRA_IS_TEST = "extra_alert_is_test"
         const val EXTRA_SILENCE_FLIP = "extra_alert_silence_flip"
         const val EXTRA_SILENCE_VOLUME = "extra_alert_silence_volume"
+        const val EXTRA_SILENCE_POWER = "extra_alert_silence_power"
 
         fun buildLaunchIntent(
             context: Context,
@@ -227,6 +244,7 @@ class PrayerAlertActivity : ComponentActivity() {
             putExtra(EXTRA_IS_TEST, playback.isTest)
             putExtra(EXTRA_SILENCE_FLIP, playback.silenceOnFlipEnabled)
             putExtra(EXTRA_SILENCE_VOLUME, playback.silenceOnVolumeKeyEnabled)
+            putExtra(EXTRA_SILENCE_POWER, playback.silenceOnPowerKeyEnabled)
         }
 
         internal fun parseFallbackPlayback(intent: Intent?): ActiveEzanPlayback? {
@@ -244,7 +262,8 @@ class PrayerAlertActivity : ComponentActivity() {
                 isFridaySpecial = intent.getBooleanExtra(EXTRA_IS_FRIDAY, false),
                 isTest = intent.getBooleanExtra(EXTRA_IS_TEST, false),
                 silenceOnFlipEnabled = intent.getBooleanExtra(EXTRA_SILENCE_FLIP, true),
-                silenceOnVolumeKeyEnabled = intent.getBooleanExtra(EXTRA_SILENCE_VOLUME, true)
+                silenceOnVolumeKeyEnabled = intent.getBooleanExtra(EXTRA_SILENCE_VOLUME, true),
+                silenceOnPowerKeyEnabled = intent.getBooleanExtra(EXTRA_SILENCE_POWER, true)
             )
         }
     }

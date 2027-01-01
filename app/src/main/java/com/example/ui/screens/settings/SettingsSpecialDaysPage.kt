@@ -55,6 +55,12 @@ import com.example.ui.components.VakitIosMinuteSlider
 import com.example.ui.components.vakitSuccessGreen
 import com.example.ui.theme.LocalAnimationLevel
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import com.example.model.ReligiousHoliday
+import com.example.ui.components.SpecialDayCardCatalog
+
 @Composable
 internal fun SettingsSpecialDaysPage(
     state: VakitUiState,
@@ -65,6 +71,9 @@ internal fun SettingsSpecialDaysPage(
     onToggleBuiltInPreview: (String) -> Unit,
     onToggleFridayReminder: (Boolean) -> Unit,
     onSelectFridayReminderMinutes: (Int) -> Unit,
+    onToggleSpecialDayCards: (Boolean) -> Unit = {},
+    onPreviewSpecialDayCard: (ReligiousHoliday) -> Unit = {},
+    onResetSeenSpecialDayCards: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val green = vakitSuccessGreen()
@@ -293,6 +302,134 @@ internal fun SettingsSpecialDaysPage(
                                     vertical = 12.dp
                                 )
                             )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Collectible Kandil & Special Days Cards + Live Test Area
+        item(key = "special_kandil_cards") {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                SettingsSectionHeader("Kandil & Özel Gün Kartları")
+                SettingsGroupCard {
+                    SettingsSwitchRow(
+                        iconRes = R.drawable.ic_vakit_sparkle,
+                        title = "Özel Gün Hatırlatma Kartı",
+                        subtitle = if (prefs.specialDayCardsEnabled) {
+                            "Kandil ve bayramlarda tek seferlik kart gösterilir · Her yöne kaydırarak kapatılabilir"
+                        } else {
+                            "Kandil ve özel gün kartları kapalı"
+                        },
+                        subtitleAccent = prefs.specialDayCardsEnabled,
+                        checked = prefs.specialDayCardsEnabled,
+                        onCheckedChange = onToggleSpecialDayCards,
+                        switchTag = "special_day_cards_switch"
+                    )
+
+                    SettingsDivider(insetToText = false)
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = SettingsGrid.CardHorizontal, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "Kart Görünümünü ve Kaydırmayı Test Et",
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Kartı açıp sağa, sola, yukarı, aşağı fırlatarak veya × tuşuyla kapatmayı deneyebilirsiniz.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        Button(
+                            onClick = { onPreviewSpecialDayCard(SpecialDayCardCatalog.testPresets.first()) },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = green,
+                                contentColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("test_mirac_card_btn")
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_vakit_sparkle),
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Miraç Kandili Kartını Test Et",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+                            )
+                        }
+
+                        // Horizontal preset chips for testing all other card themes too
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            SpecialDayCardCatalog.testPresets.forEach { preset ->
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    border = BorderStroke(
+                                        0.8.dp,
+                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                                    ),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .clip(CircleShape)
+                                        .clickable { onPreviewSpecialDayCard(preset) }
+                                        .testTag("test_card_${preset.gregorianIso}")
+                                ) {
+                                    Box(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = preset.name,
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (prefs.seenSpecialDayCardIds.isNotEmpty()) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.7f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable(onClick = onResetSeenSpecialDayCards)
+                                    .testTag("reset_seen_special_cards_btn")
+                            ) {
+                                Box(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "Görülen Kart Geçmişini Sıfırla (${prefs.seenSpecialDayCardIds.size})",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
                         }
                     }
                 }

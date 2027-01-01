@@ -89,6 +89,17 @@ enum class AnimationLevel(val key: String, val label: String) {
     }
 }
 
+enum class PerformanceMode(val key: String, val label: String) {
+    AUTO("auto", "Otomatik"),
+    LIGHTWEIGHT("lightweight", "Hafif Mod"),
+    FULL_QUALITY("full_quality", "Tam Kalite");
+
+    companion object {
+        fun fromKey(key: String?): PerformanceMode =
+            entries.firstOrNull { it.key == key } ?: AUTO
+    }
+}
+
 enum class LiveNotificationStyle(
     val key: String,
     val label: String,
@@ -442,6 +453,7 @@ data class UserPreferences(
     val pauseEzanDuringCall: Boolean = true,
     val silenceEzanOnFlip: Boolean = true,
     val silenceEzanOnVolumeKey: Boolean = true,
+    val silenceEzanOnPowerKey: Boolean = true,
     val backgroundAutoRefreshEnabled: Boolean = true,
     val lastBackgroundSyncMillis: Long = 0L,
     val travelAutoLocationEnabled: Boolean = false,
@@ -461,6 +473,7 @@ data class UserPreferences(
     val liveCountdownNotificationEnabled: Boolean = false,
     val liveNotificationStyle: LiveNotificationStyle = LiveNotificationStyle.PROGRESS,
     val liveNotificationPromotedEnabled: Boolean = true,
+    val liveNotificationPinToTop: Boolean = true,
     val liveNotificationShowCity: Boolean = false,
     val liveNotificationShowNextTime: Boolean = true,
     val liveNotificationShowQuickActions: Boolean = true,
@@ -474,8 +487,12 @@ data class UserPreferences(
     val sahurAlarmMinutesBeforeImsak: Int = 45,
     val sahurAlarmSoundId: String = "zil_uyari",
     val animationLevel: AnimationLevel = AnimationLevel.FULL,
+    val performanceMode: PerformanceMode = PerformanceMode.AUTO,
     val fullScreenSilenceEnabled: Boolean = true,
     val showHomeDaySwitcher: Boolean = false,
+    val specialDayCardsEnabled: Boolean = true,
+    val seenSpecialDayCardIds: Set<String> = emptySet(),
+    val completedOemSteps: Set<String> = emptySet(),
     val alertConfigs: Map<PrayerType, PrayerAlertConfig> = PrayerType.entries.associateWith {
         PrayerAlertConfig(prayerType = it)
     }
@@ -604,7 +621,10 @@ data class ReligiousHoliday(
     val gregorianDisplay: String,
     val daysRemaining: Int,
     val description: String
-)
+) {
+    val cardId: String
+        get() = "${name.trim()}_${gregorianIso.trim()}"
+}
 
 data class NextPrayerCountdown(
     val currentPeriod: PrayerType,

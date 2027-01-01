@@ -165,6 +165,15 @@ data class VakitUiState(
 
     val isFastingViewActive: Boolean
         get() = preferences.isFastingViewActive(isRamadanToday)
+
+    val pendingSpecialDayHoliday: ReligiousHoliday?
+        get() = if (!preferences.specialDayCardsEnabled) {
+            null
+        } else {
+            holidays.firstOrNull { holiday ->
+                holiday.daysRemaining == 0 && holiday.cardId !in preferences.seenSpecialDayCardIds
+            }
+        }
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -206,6 +215,7 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
     val liveTicker: StateFlow<LiveTickerState> = _liveTicker.asStateFlow()
 
     init {
+        com.example.data.TurkeyBoundaryRepository.prefetchProvinces(app)
         loadInitialHolidaysAsync()
         refreshDeviceCompatibility()
         observePreferencesAndTimetables()
@@ -574,7 +584,25 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                         prevFasting?.remainingHours != updatedFasting.remainingHours ||
                         prevFasting?.remainingMinutes != updatedFasting.remainingMinutes
 
-                    if (state.autoSilentRuntime.isActive) {
+                    val timedMuteJustExpired = state.preferences.mutedUntilEpochMillis > 0L &&
+                        now.timeInMillis >= state.preferences.mutedUntilEpochMillis
+                    if (timedMuteJustExpired) {
+                        withContext(Dispatchers.IO) {
+                            runCatching {
+                                container.preferencesRepository.setMutedUntilEpochMillis(0L)
+                                com.example.shortcuts.AppShortcutManager.syncDynamicShortcuts(
+                                    context = app,
+                                    isMutedToday = state.preferences.isMutedToday(currentIso)
+                                )
+                                com.example.widget.VakitWidgetProvider.requestUpdateAll(app)
+                            }
+                            Unit
+                        }
+                    }
+
+                    val autoSilentActiveNow = state.autoSilentRuntime.isActive ||
+                        PrayerAutoSilentManager.isSessionActiveFast(app)
+                    if (autoSilentActiveNow) {
                         val refreshedSilent = withContext(Dispatchers.IO) {
                             PrayerAutoSilentManager.reconcileOnBootOrResume(app)
                             PrayerAutoSilentManager.getRuntimeState(app)
@@ -685,6 +713,7 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                             pauseDuringCall = prefs.pauseEzanDuringCall,
                             silenceOnFlip = prefs.silenceEzanOnFlip,
                             silenceOnVolumeKey = prefs.silenceEzanOnVolumeKey,
+                            silenceOnPowerKey = prefs.silenceEzanOnPowerKey,
                             ezanVolumePercent = prefs.ezanVolumePercent,
                             fullScreenSilenceEnabled = prefs.fullScreenSilenceEnabled,
                             fadeInDurationSeconds = fadeInSec
@@ -740,6 +769,7 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                                 pauseDuringCall = prefs.pauseEzanDuringCall,
                                 silenceOnFlip = prefs.silenceEzanOnFlip,
                                 silenceOnVolumeKey = prefs.silenceEzanOnVolumeKey,
+                                silenceOnPowerKey = prefs.silenceEzanOnPowerKey,
                                 ezanVolumePercent = prefs.ezanVolumePercent,
                                 fullScreenSilenceEnabled = prefs.fullScreenSilenceEnabled,
                                 fadeInDurationSeconds = 0
@@ -927,6 +957,8 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
         loadDistrictsJob?.cancel()
         loadLocalitiesJob?.cancel()
         mapCoordResolveJob?.cancel()
+        // Start loading real ADM2 district borders at 0 ms while user reads the district list
+        com.example.data.TurkeyBoundaryRepository.prefetchDistrictBoundaries(app, province)
         // Instant 0ms canonical district seeding from bundled 973-district catalog (zero spinner flicker!)
         val instantDistricts = com.example.data.TurkeyDistrictsCatalog.normalizeDistrictsForProvince(
             province = province,
@@ -976,7 +1008,16 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
         loadLocalitiesJob?.cancel()
         mapCoordResolveJob?.cancel()
         val centerItem = com.example.data.TurkeySettlementRepository.createCenterLocality(district)
-        val cachedCoord = container.settlementRepository.peekCachedCoordinates(
+        // 0 ms lookup: check already-loaded district polygon centroid FIRST, then local settlement cache
+        val boundaryCoord = com.example.data.TurkeyBoundaryRepository.peekDistrictBoundary(
+            plateCode = district.province.plateCode,
+            districtName = district.name,
+            provinceName = district.province.province
+        )?.let { feat ->
+            com.example.ui.components.WebMercator.worldYToLat(feat.centerWy.toDouble()) to
+                com.example.ui.components.WebMercator.worldXToLon(feat.centerWx.toDouble())
+        }
+        val cachedCoord = boundaryCoord ?: container.settlementRepository.peekCachedCoordinates(
             province = district.province,
             districtName = district.name,
             localityName = null
@@ -988,7 +1029,7 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                 pickerLocalities = listOf(centerItem),
                 pickerMapLat = cachedCoord?.first ?: district.province.latitude,
                 pickerMapLon = cachedCoord?.second ?: district.province.longitude,
-                isResolvingMapCoords = cachedCoord == null,
+                isResolvingMapCoords = false,
                 placeSearchQuery = "",
                 placeSearchResults = emptyList(),
                 isSearchingPlaces = false,
@@ -1004,13 +1045,14 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                         localityName = null
                     )
                 }.getOrNull()
-                if (_uiState.value.pickerDistrict?.name == district.name &&
+                if (resolved != null &&
+                    _uiState.value.pickerDistrict?.name == district.name &&
                     _uiState.value.pickerProvince?.plateCode == district.province.plateCode
                 ) {
                     _uiState.update {
                         it.copy(
-                            pickerMapLat = resolved?.first ?: it.pickerMapLat,
-                            pickerMapLon = resolved?.second ?: it.pickerMapLon,
+                            pickerMapLat = resolved.first,
+                            pickerMapLon = resolved.second,
                             isResolvingMapCoords = false
                         )
                     }
@@ -1892,7 +1934,43 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                     isSyncing = false,
                     isSyncingAnnual = false,
                     annualSyncProgress = AnnualSyncProgress(),
-                    statusMessage = "Önbellek temizlendi · Cihaz içi yedek hesaplama aktif"
+                    statusMessage = "Tüm çevrimdışı önbellek temizlendi · Cihaz içi yedek hesaplama aktif"
+                )
+            }
+        }
+    }
+
+    fun clearOfficial30DayCache() {
+        viewModelScope.launch {
+            val deleted = runCatching { container.prayerRepository.clearOfficial30DayCache() }.getOrDefault(0)
+            lastAutoSyncedCacheKey = _uiState.value.selectedCity.cacheKey
+            _uiState.update {
+                it.copy(
+                    isSyncing = false,
+                    statusMessage = if (deleted > 0) {
+                        "30 günlük Diyanet verisi silindi ($deleted gün)"
+                    } else {
+                        "Silinecek 30 günlük Diyanet verisi bulunamadı"
+                    }
+                )
+            }
+        }
+    }
+
+    fun clearAnnualCache() {
+        annualSyncJob?.cancel()
+        viewModelScope.launch {
+            val deleted = runCatching { container.prayerRepository.clearAnnualCache() }.getOrDefault(0)
+            lastAutoSyncedCacheKey = _uiState.value.selectedCity.cacheKey
+            _uiState.update {
+                it.copy(
+                    isSyncingAnnual = false,
+                    annualSyncProgress = AnnualSyncProgress(),
+                    statusMessage = if (deleted > 0) {
+                        "Yıllık çevrimdışı veri silindi ($deleted gün)"
+                    } else {
+                        "Silinecek yıllık çevrimdışı veri bulunamadı"
+                    }
                 )
             }
         }
@@ -2163,7 +2241,7 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update {
                 it.copy(
                     statusMessage = if (enabled) {
-                        "Otomatik parlaklık açıldı (%$percent)"
+                        "Sabit ekran parlaklığı açıldı (%$percent)"
                     } else {
                         "Sistem parlaklığına dönüldü"
                     }
@@ -2307,6 +2385,21 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setSilenceEzanOnPowerKey(enabled: Boolean) {
+        viewModelScope.launch {
+            container.preferencesRepository.setSilenceEzanOnPowerKey(enabled)
+            _uiState.update {
+                it.copy(
+                    statusMessage = if (enabled) {
+                        "Güç tuşuna basınca ezan anında susturulacak"
+                    } else {
+                        "Güç tuşuyla ezanı susturma kapatıldı"
+                    }
+                )
+            }
+        }
+    }
+
     fun setBackgroundAutoRefreshEnabled(enabled: Boolean) {
         viewModelScope.launch {
             container.preferencesRepository.setBackgroundAutoRefreshEnabled(enabled)
@@ -2323,14 +2416,16 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun requestPinHomeWidget() {
-        val requested = com.example.widget.VakitWidgetProvider.requestPinWidget(app)
+    fun requestPinHomeWidget(
+        style: com.example.widget.VakitWidgetStyle = com.example.widget.VakitWidgetStyle.ADAPTIVE
+    ) {
+        val requested = com.example.widget.VakitWidgetProvider.requestPinWidget(app, style)
         _uiState.update {
             it.copy(
                 statusMessage = if (requested) {
-                    "Widget ekleme penceresi açıldı · Yüksekliğini sürükleyerek değiştirebilirsiniz"
+                    "${style.title} ekleme penceresi açıldı"
                 } else {
-                    "Ana ekranda boş bir alana basılı tutup Widget'lar menüsünden 'Vakit' aracını ekleyin"
+                    "Ana ekranda boş bir alana basılı tutup Widget'lar menüsünden '${style.title}' aracını ekleyin"
                 }
             )
         }
@@ -2346,7 +2441,15 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             container.preferencesRepository.setAutoSilentEnabled(enabled)
             if (!enabled) {
-                val restored = PrayerAutoSilentManager.restorePreviousState(app)
+                PrayerAutoSilentManager.cancelDeferredSilentAlarm(app)
+                val activeBefore = PrayerAutoSilentManager.getRuntimeState(app)
+                val shouldRestore = activeBefore.isActive &&
+                    (!activeBefore.isFridaySilent || !_uiState.value.preferences.fridayAutoSilentEnabled)
+                val restored = if (shouldRestore) {
+                    PrayerAutoSilentManager.restorePreviousState(app)
+                } else {
+                    null
+                }
                 _uiState.update {
                     it.copy(
                         autoSilentRuntime = PrayerAutoSilentManager.getRuntimeState(app),
@@ -2523,19 +2626,38 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
             container.preferencesRepository.setFridayAutoSilentEnabled(enabled)
             val dur = _uiState.value.preferences.fridayAutoSilentDurationMinutes
             val hasPolicy = PrayerAutoSilentManager.hasNotificationPolicyAccess(app)
-            _uiState.update {
-                it.copy(
-                    hasDndPolicyAccess = hasPolicy,
-                    statusMessage = if (enabled) {
-                        if (hasPolicy) {
+            if (!enabled) {
+                PrayerAutoSilentManager.cancelDeferredSilentAlarm(app)
+                val activeBefore = PrayerAutoSilentManager.getRuntimeState(app)
+                val shouldRestore = activeBefore.isActive &&
+                    (activeBefore.isFridaySilent || !_uiState.value.preferences.autoSilentEnabled)
+                val restored = if (shouldRestore) {
+                    PrayerAutoSilentManager.restorePreviousState(app)
+                } else {
+                    null
+                }
+                _uiState.update {
+                    it.copy(
+                        hasDndPolicyAccess = hasPolicy,
+                        autoSilentRuntime = PrayerAutoSilentManager.getRuntimeState(app),
+                        statusMessage = if (restored != null) {
+                            "Cuma sessiz modu kapatıldı · Telefon ${restored.previousModeTurkishLabel} moduna döndürüldü"
+                        } else {
+                            "Cuma ezanında sessize alma kapatıldı"
+                        }
+                    )
+                }
+            } else {
+                _uiState.update {
+                    it.copy(
+                        hasDndPolicyAccess = hasPolicy,
+                        statusMessage = if (hasPolicy) {
                             "Cuma ezanında telefon $dur dk sessize alınıp eski haline dönecek"
                         } else {
                             "Cuma sessiz modu için Rahatsız Etme iznini verin"
                         }
-                    } else {
-                        "Cuma ezanında sessize alma kapatıldı"
-                    }
-                )
+                    )
+                }
             }
         }
     }
@@ -2602,6 +2724,7 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
             pauseDuringCall = state.preferences.pauseEzanDuringCall,
             silenceOnFlip = state.preferences.silenceEzanOnFlip,
             silenceOnVolumeKey = state.preferences.silenceEzanOnVolumeKey,
+            silenceOnPowerKey = state.preferences.silenceEzanOnPowerKey,
             ezanVolumePercent = state.preferences.ezanVolumePercent,
             fullScreenSilenceEnabled = state.preferences.fullScreenSilenceEnabled,
             fadeInDurationSeconds = if (state.preferences.fadeInEzanEnabled) {
@@ -2647,6 +2770,7 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
             isTest = true,
             silenceOnFlipEnabled = state.preferences.silenceEzanOnFlip,
             silenceOnVolumeKeyEnabled = state.preferences.silenceEzanOnVolumeKey,
+            silenceOnPowerKeyEnabled = state.preferences.silenceEzanOnPowerKey,
             fadeInDurationSeconds = fadeSecs
         )
         val result = EzanAudioFocusPlayer.play(
@@ -2656,6 +2780,7 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
             pauseDuringCall = state.preferences.pauseEzanDuringCall,
             silenceOnFlip = state.preferences.silenceEzanOnFlip,
             silenceOnVolumeKey = state.preferences.silenceEzanOnVolumeKey,
+            silenceOnPowerKey = state.preferences.silenceEzanOnPowerKey,
             volumePercent = state.preferences.ezanVolumePercent,
             playbackInfo = playbackInfo,
             bypassRingerSilent = true,
@@ -2711,6 +2836,21 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
     fun setLiveNotificationPromotedEnabled(enabled: Boolean) {
         viewModelScope.launch {
             container.preferencesRepository.setLiveNotificationPromotedEnabled(enabled)
+        }
+    }
+
+    fun setLiveNotificationPinToTop(enabled: Boolean) {
+        viewModelScope.launch {
+            container.preferencesRepository.setLiveNotificationPinToTop(enabled)
+            _uiState.update {
+                it.copy(
+                    statusMessage = if (enabled) {
+                        "Canlı bildirim listenin en üstünde tutulacak"
+                    } else {
+                        "Canlı bildirim standart sırada gösterilecek"
+                    }
+                )
+            }
         }
     }
 
@@ -2967,6 +3107,50 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
     fun setAnimationLevel(level: AnimationLevel) {
         viewModelScope.launch {
             container.preferencesRepository.setAnimationLevel(level)
+        }
+    }
+
+    fun setPerformanceMode(mode: com.example.model.PerformanceMode) {
+        viewModelScope.launch {
+            container.preferencesRepository.setPerformanceMode(mode)
+            com.example.widget.VakitWidgetProvider.requestUpdateAll(getApplication<Application>())
+        }
+    }
+
+    fun cycleThemeMode() {
+        val current = _uiState.value.preferences.themeMode
+        val next = when (current) {
+            ThemeMode.DYNAMIC -> ThemeMode.LIGHT
+            ThemeMode.LIGHT -> ThemeMode.DARK
+            ThemeMode.DARK -> ThemeMode.DYNAMIC
+        }
+        setThemeMode(next)
+    }
+
+    fun toggleOemStepCompleted(stepId: String, completed: Boolean) {
+        viewModelScope.launch {
+            container.preferencesRepository.toggleCompletedOemStep(stepId, completed)
+        }
+    }
+
+    fun setSpecialDayCardsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            container.preferencesRepository.setSpecialDayCardsEnabled(enabled)
+        }
+    }
+
+    fun markSpecialDayCardSeen(cardId: String) {
+        viewModelScope.launch {
+            container.preferencesRepository.markSpecialDayCardSeen(cardId)
+        }
+    }
+
+    fun clearSeenSpecialDayCards() {
+        viewModelScope.launch {
+            container.preferencesRepository.clearSeenSpecialDayCards()
+            _uiState.update {
+                it.copy(statusMessage = "Görülen özel gün kartları sıfırlandı")
+            }
         }
     }
 

@@ -128,6 +128,11 @@
     <string name="notif_call_paused_suffix">Arama sırasında sessiz</string>
     <string name="widget_name">ezan vakti · saatler</string>
     <string name="widget_description">Tam genişlikli, yüksekliğe göre şekillenen canlı ezan vakti ve geri sayım ana ekran aracı.</string>
+    <string name="widget_mini_name">ezan vakti · mini (2×1)</string>
+    <string name="widget_mini_description">Sıradaki vakit ve canlı geri sayım için kompakt 2×1 ana ekran şeridi.</string>
+    <string name="widget_glass_name">ezan vakti · şeffaf cam</string>
+    <string name="widget_glass_description">Duvar kağıdıyla bütünleşen şeffaf ve sade 6 vakitli ana ekran aracı.</string>
+    <string name="qs_tile_label">Ezan Sesi</string>
     <string name="widget_add_title">Ana Ekran Widget\'ı</string>
     <string name="widget_add_desc">Uygulamayı açmadan sıradaki vakti ve tüm günün saatlerini ana ekranınızda görün. Yüksekliğini sürükleyerek 4 farklı görünüm arasında geçiş yapabilirsiniz.</string>
     <string name="widget_add_button">Ana Ekrana Widget Ekle</string>
@@ -161,6 +166,9 @@
     <string name="settings_cat_ezan">Ses &amp; Uyarılar</string>
     <string name="settings_cat_cuma_silent">Ramazan &amp; Cuma</string>
     <string name="settings_cat_location_display">Konum &amp; Görünüm</string>
+    <string name="settings_cat_location_data">Konum &amp; Veriler</string>
+    <string name="settings_cat_appearance">Görünüm</string>
+    <string name="settings_cat_advanced">Gelişmiş Ayarlar</string>
     <string name="settings_cat_battery_device">Pil, İzinler &amp; Cihaz</string>
     <string name="settings_cat_silence_options">Susturma Seçenekleri</string>
     <string name="elderly_mode_title">Büyük Yazı / Kolay Okuma</string>
@@ -197,8 +205,8 @@
     <string name="notif_channel_live_countdown_desc">Sıradaki vakte kalan süreyi yalnızca bildirim panelinde sessizce gösterir.</string>
     <string name="notif_channel_live_lockscreen_name">Bildirim Paneli (Kilit Ekranı)</string>
     <string name="notif_channel_live_lockscreen_desc">Sıradaki vakte kalan süreyi bildirim panelinde ve kilit ekranında sessizce gösterir.</string>
-    <string name="notif_channel_live_update_name">Bildirim Paneli (Canlı Çip)</string>
-    <string name="notif_channel_live_update_desc">Durum çubuğu çipi ve kilit ekranı ilerleme çubuğu ile sessiz geri sayım.</string>
+    <string name="notif_channel_live_update_name">Bildirim Paneli (En Üstte &amp; Canlı Çip)</string>
+    <string name="notif_channel_live_update_desc">Bildirim listesinin en üstünde, durum çubuğu çipinde ve kilit ekranında sessiz geri sayım.</string>
     <string name="notif_sahur_title">Sahur · İmsaka %1$d dk</string>
     <string name="notif_sahur_body">İmsak %1$s</string>
     <string name="mute_today_cd">Bugünlük sustur</string>

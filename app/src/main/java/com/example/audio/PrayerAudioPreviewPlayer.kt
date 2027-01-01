@@ -144,6 +144,10 @@ class PrayerAudioPreviewPlayer(private val context: Context) {
             remainingBuiltInRepeats = extraRepeats
 
             val player = MediaPlayer().apply {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                    @Suppress("DEPRECATION")
+                    setAudioStreamType(streamType)
+                }
                 setAudioAttributes(attrs)
                 setDataSource(context, uri)
                 setVolume(initialGain, initialGain)
@@ -205,12 +209,14 @@ class PrayerAudioPreviewPlayer(private val context: Context) {
             if (currentVol >= 0 && currentVol != targetIndex) {
                 savedVolumeStreamType = streamType
                 savedStreamVolumeIndex = currentVol
+                SystemAudioVolumeGuard.recordBeforeOverride(context, streamType, currentVol)
                 am.setStreamVolume(streamType, targetIndex, 0)
             }
             true
         }.getOrDefault(false)
 
         if (!applied) {
+            SystemAudioVolumeGuard.clearAfterRestore(context)
             return (targetIndex.toFloat() / maxVol.toFloat()).coerceIn(0.08f, 1.0f)
         }
         return 1.0f
@@ -224,6 +230,9 @@ class PrayerAudioPreviewPlayer(private val context: Context) {
         savedStreamVolumeIndex = null
         if (am != null && stream != null && prevVol != null) {
             runCatching { am.setStreamVolume(stream, prevVol, 0) }
+        }
+        if (!EzanAudioFocusPlayer.isPlaying.value) {
+            SystemAudioVolumeGuard.clearAfterRestore(context)
         }
     }
 

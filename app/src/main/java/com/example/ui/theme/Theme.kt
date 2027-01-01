@@ -23,6 +23,7 @@ import com.example.model.AnimationLevel
 val LocalElderlyReadingMode = staticCompositionLocalOf { false }
 val LocalIsDarkTheme = staticCompositionLocalOf { false }
 val LocalAnimationLevel = staticCompositionLocalOf { AnimationLevel.FULL }
+val LocalLightweightMode = staticCompositionLocalOf { false }
 
 private val LightColorScheme = lightColorScheme(
     primary = EmeraldPrimary,
@@ -122,6 +123,7 @@ fun VakitTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     elderlyReadingMode: Boolean = false,
     animationLevel: AnimationLevel = AnimationLevel.FULL,
+    lightweightMode: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val colorScheme = when {
@@ -149,7 +151,8 @@ fun VakitTheme(
     CompositionLocalProvider(
         LocalElderlyReadingMode provides elderlyReadingMode,
         LocalIsDarkTheme provides darkTheme,
-        LocalAnimationLevel provides animationLevel
+        LocalAnimationLevel provides animationLevel,
+        LocalLightweightMode provides lightweightMode
     ) {
         MaterialTheme(
             colorScheme = colorScheme,

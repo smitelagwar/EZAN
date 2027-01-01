@@ -60,8 +60,9 @@ fun LuminousStageBackdrop(
 ) {
     val context = LocalContext.current
     val animLevel = LocalAnimationLevel.current
+    val isLightweight = com.example.ui.theme.LocalLightweightMode.current
     val systemReduceMotion = remember(context) { isSystemReduceMotionEnabled(context) }
-    val animateLight = !systemReduceMotion && animLevel.allowsRichMotion
+    val animateLight = !systemReduceMotion && animLevel.allowsRichMotion && !isLightweight
 
     val breathPhase: Float
     val orbitAngle: Float
@@ -216,6 +217,18 @@ fun LuminousStageBackdrop(
             radius = innerRadius,
             center = focal
         )
+
+        if (isLightweight) {
+            // Lightweight tier for legacy/low-RAM GPUs: crisp single medallion ring without
+            // 16 per-mote radial shaders or dual rotating sweep gradients.
+            drawCircle(
+                color = warmGoldLight.copy(alpha = 0.22f * safeIntensity),
+                radius = minDim * 0.34f,
+                center = focal,
+                style = Stroke(width = 1.1.dp.toPx())
+            )
+            return@Canvas
+        }
 
         // 5. Sacred concentric medallion rings + delicate rotating 8-point Rub el Hizb filigree
         val ring1Radius = minDim * (0.335f + 0.014f * breathPhase)

@@ -176,21 +176,21 @@ class AppBrightnessRobolectricTest {
         }
         composeTestRule.waitForIdle()
 
-        // Navigate into Konum ve Görünüm
-        composeTestRule.onNodeWithTag("settings_tab_location_display").performClick()
+        // Navigate into Görünüm
+        composeTestRule.onNodeWithTag("settings_tab_appearance").performClick()
         composeTestRule.waitForIdle()
 
-        composeTestRule.onNodeWithTag("settings_location_appearance_page")
+        composeTestRule.onNodeWithTag("settings_appearance_page")
             .performScrollToNode(hasTestTag("app_brightness_switch"))
         composeTestRule.onNodeWithTag("app_brightness_switch").assertIsDisplayed()
         composeTestRule.onNodeWithTag("app_brightness_slider").assertDoesNotExist()
 
-        // Enable Otomatik Ekran Parlaklığı
+        // Enable Sabit Ekran Parlaklığı
         composeTestRule.onNodeWithTag("app_brightness_switch").performClick()
         composeTestRule.waitForIdle()
         assertTrue(prefs.appBrightnessEnabled)
 
-        composeTestRule.onNodeWithTag("settings_location_appearance_page")
+        composeTestRule.onNodeWithTag("settings_appearance_page")
             .performScrollToNode(hasTestTag("app_brightness_slider"))
         composeTestRule.onNodeWithTag("app_brightness_value_badge").assertTextEquals("%85")
         composeTestRule.onNodeWithTag("brightness_preset_60").assertIsDisplayed()

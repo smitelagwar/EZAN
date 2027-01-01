@@ -58,19 +58,15 @@ interface DiyanetEzanVaktiApi {
         private const val BASE_URL = "https://ezanvakti.emushaf.net/"
 
         fun create(): DiyanetEzanVaktiApi {
-            val client = OkHttpClient.Builder()
+            val client = SharedHttpClient.newBuilder()
                 .connectTimeout(8, TimeUnit.SECONDS)
                 .readTimeout(12, TimeUnit.SECONDS)
-                .build()
-
-            val moshi = Moshi.Builder()
-                .addLast(KotlinJsonAdapterFactory())
                 .build()
 
             return Retrofit.Builder()
                 .baseUrl(BASE_URL)
                 .client(client)
-                .addConverterFactory(MoshiConverterFactory.create(moshi))
+                .addConverterFactory(MoshiConverterFactory.create(SharedHttpClient.moshi))
                 .build()
                 .create(DiyanetEzanVaktiApi::class.java)
         }

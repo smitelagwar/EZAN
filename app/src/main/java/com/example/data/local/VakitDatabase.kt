@@ -155,6 +155,10 @@ interface PrayerTimeDao {
     @Query("DELETE FROM cached_prayer_times")
     suspend fun clearAllPrayerTimes(): Int
 
+    /** Clears cached prayer rows belonging to a specific source ('diyanet_official' or 'aladhan_diyanet'). */
+    @Query("DELETE FROM cached_prayer_times WHERE source = :source")
+    suspend fun deleteBySource(source: String): Int
+
     // Diyanet Province & District Directory Cache (offline-ready)
     @Query("SELECT * FROM diyanet_provinces ORDER BY name ASC")
     suspend fun getAllProvinces(): List<DiyanetProvinceEntity>

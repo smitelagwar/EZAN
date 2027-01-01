@@ -60,7 +60,7 @@ interface TurkeyPlaceSearchApi {
         private const val BASE_URL = "https://nominatim.openstreetmap.org/"
 
         fun create(): TurkeyPlaceSearchApi {
-            val client = OkHttpClient.Builder()
+            val client = SharedHttpClient.newBuilder()
                 .connectTimeout(7, TimeUnit.SECONDS)
                 .readTimeout(9, TimeUnit.SECONDS)
                 .addInterceptor { chain ->
@@ -72,14 +72,10 @@ interface TurkeyPlaceSearchApi {
                 }
                 .build()
 
-            val moshi = Moshi.Builder()
-                .addLast(KotlinJsonAdapterFactory())
-                .build()
-
             return Retrofit.Builder()
                 .baseUrl(BASE_URL)
                 .client(client)
-                .addConverterFactory(MoshiConverterFactory.create(moshi))
+                .addConverterFactory(MoshiConverterFactory.create(SharedHttpClient.moshi))
                 .build()
                 .create(TurkeyPlaceSearchApi::class.java)
         }

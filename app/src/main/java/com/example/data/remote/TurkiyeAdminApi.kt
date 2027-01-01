@@ -88,7 +88,7 @@ interface TurkiyeAdminApi {
         fun createFallback(): TurkiyeAdminApi = buildClient(FALLBACK_BASE_URL)
 
         private fun buildClient(baseUrl: String): TurkiyeAdminApi {
-            val client = OkHttpClient.Builder()
+            val client = SharedHttpClient.newBuilder()
                 .connectTimeout(7, TimeUnit.SECONDS)
                 .readTimeout(10, TimeUnit.SECONDS)
                 .addInterceptor { chain ->
@@ -100,14 +100,10 @@ interface TurkiyeAdminApi {
                 }
                 .build()
 
-            val moshi = Moshi.Builder()
-                .addLast(KotlinJsonAdapterFactory())
-                .build()
-
             return Retrofit.Builder()
                 .baseUrl(baseUrl)
                 .client(client)
-                .addConverterFactory(MoshiConverterFactory.create(moshi))
+                .addConverterFactory(MoshiConverterFactory.create(SharedHttpClient.moshi))
                 .build()
                 .create(TurkiyeAdminApi::class.java)
         }
@@ -160,7 +156,7 @@ interface PhotonSearchApi {
         private const val BASE_URL = "https://photon.komoot.io/"
 
         fun create(): PhotonSearchApi {
-            val client = OkHttpClient.Builder()
+            val client = SharedHttpClient.newBuilder()
                 .connectTimeout(6, TimeUnit.SECONDS)
                 .readTimeout(8, TimeUnit.SECONDS)
                 .addInterceptor { chain ->
@@ -172,14 +168,10 @@ interface PhotonSearchApi {
                 }
                 .build()
 
-            val moshi = Moshi.Builder()
-                .addLast(KotlinJsonAdapterFactory())
-                .build()
-
             return Retrofit.Builder()
                 .baseUrl(BASE_URL)
                 .client(client)
-                .addConverterFactory(MoshiConverterFactory.create(moshi))
+                .addConverterFactory(MoshiConverterFactory.create(SharedHttpClient.moshi))
                 .build()
                 .create(PhotonSearchApi::class.java)
         }
@@ -212,7 +204,7 @@ interface OverpassSettlementApi {
         private const val BASE_URL = "https://overpass-api.de/"
 
         fun create(): OverpassSettlementApi {
-            val client = OkHttpClient.Builder()
+            val client = SharedHttpClient.newBuilder()
                 .connectTimeout(7, TimeUnit.SECONDS)
                 .readTimeout(12, TimeUnit.SECONDS)
                 .addInterceptor { chain ->
@@ -224,14 +216,10 @@ interface OverpassSettlementApi {
                 }
                 .build()
 
-            val moshi = Moshi.Builder()
-                .addLast(KotlinJsonAdapterFactory())
-                .build()
-
             return Retrofit.Builder()
                 .baseUrl(BASE_URL)
                 .client(client)
-                .addConverterFactory(MoshiConverterFactory.create(moshi))
+                .addConverterFactory(MoshiConverterFactory.create(SharedHttpClient.moshi))
                 .build()
                 .create(OverpassSettlementApi::class.java)
         }

@@ -105,6 +105,7 @@ fun VakitlerScreen(
     onToggleFastingQuickView: () -> Unit,
     onCycleAlertMode: (PrayerType) -> Unit,
     onConfigurePrayer: (PrayerType) -> Unit,
+    onOpenQuickControls: () -> Unit = {},
     staggerRevealNonce: Int = 0,
     liveTickerFlow: StateFlow<LiveTickerState>? = null,
     modifier: Modifier = Modifier
@@ -199,19 +200,29 @@ fun VakitlerScreen(
             (availWidth >= 540.dp && availHeight < 500.dp)
 
         if (elderlyMode) {
-            ElderlyVakitlerView(
-                state = state,
-                entries = state.displayedHomeTimes.orderedEntries(),
-                isFridayToday = isFridayToday && state.selectedHomeDayOffset == 0,
-                onOpenCityPicker = onOpenCityPicker,
-                onToggleMuteToday = onToggleMuteToday,
-                onOpenMuteMenu = onOpenMuteMenu,
-                onSelectHomeDayOffset = onSelectHomeDayOffset,
-                onCycleAlertMode = onCycleAlertMode,
-                onConfigurePrayer = onConfigurePrayer,
-                liveTickerFlow = liveTickerFlow,
-                modifier = Modifier.fillMaxSize()
-            )
+            Column(modifier = Modifier.fillMaxSize()) {
+                ElderlyVakitlerView(
+                    state = state,
+                    entries = state.displayedHomeTimes.orderedEntries(),
+                    isFridayToday = isFridayToday && state.selectedHomeDayOffset == 0,
+                    onOpenCityPicker = onOpenCityPicker,
+                    onToggleMuteToday = onToggleMuteToday,
+                    onOpenMuteMenu = onOpenMuteMenu,
+                    onSelectHomeDayOffset = onSelectHomeDayOffset,
+                    onCycleAlertMode = onCycleAlertMode,
+                    onConfigurePrayer = onConfigurePrayer,
+                    liveTickerFlow = liveTickerFlow,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                )
+                com.example.ui.components.HomePullUpQuickTriggerBar(
+                    hasActiveMute = state.hasAnyTemporaryMute,
+                    activeMuteLabel = state.activeMuteBadgeLabel,
+                    onOpenQuickDrawer = onOpenQuickControls,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
+                )
+            }
         } else if (isTwoPaneLandscape) {
             val heroDensity = if (availHeight < 420.dp) HeroDensity.COMPACT else HeroDensity.STANDARD
             val rowCompact = availHeight < 440.dp
@@ -379,34 +390,28 @@ fun VakitlerScreen(
                         )
                     }
 
-                    val hintColor by animateColorAsState(
-                        targetValue = if (emphasizeLongPressHint) {
-                            vakitSuccessGreen()
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.62f)
-                        },
-                        animationSpec = tween(animLevel.duration(220, 100)),
-                        label = "long_press_hint_color"
-                    )
-                    Text(
-                        text = when {
-                            emphasizeLongPressHint -> "Vakit ayarları için vakte basılı tutun"
-                            showDaySwitcher -> "Vakit ayarları için basılı tutun · Dün ve yarın için kaydırın"
-                            else -> "Vakit ayarları için basılı tutun"
-                        },
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 11.5.sp,
-                            fontWeight = if (emphasizeLongPressHint) FontWeight.SemiBold else FontWeight.Normal
-                        ),
-                        color = hintColor,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 2.dp)
-                            .testTag("home_gesture_hint")
-                    )
+                    if (emphasizeLongPressHint) {
+                        Text(
+                            text = "Vakit ayarları için vakte basılı tutun",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = vakitSuccessGreen(),
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("home_gesture_hint")
+                        )
+                    } else {
+                        com.example.ui.components.HomePullUpQuickTriggerBar(
+                            hasActiveMute = state.hasAnyTemporaryMute,
+                            activeMuteLabel = state.activeMuteBadgeLabel,
+                            onOpenQuickDrawer = onOpenQuickControls
+                        )
+                    }
                 }
             }
         }
@@ -582,6 +587,7 @@ private fun IosPrayerRow(
 ) {
     val haptic = LocalHapticFeedback.current
     val animLevel = LocalAnimationLevel.current
+    val isLightweight = com.example.ui.theme.LocalLightweightMode.current
     val isDark = LocalIsDarkTheme.current
     val green = vakitSuccessGreen()
     val suppressed = isGloballyMuted || isSkippedToday
@@ -592,11 +598,11 @@ private fun IosPrayerRow(
     val activeGoldBadgeFg = if (isDark) Color(0xFF1A1305) else Color.White
     val activeGoldWashBase = if (isDark) Color(0xFFF6C453) else Color(0xFFF5A623)
 
-    // Minimalist breathing glow + subtle shimmer + live pulsing dot (allocated ONLY while active)
+    // Minimalist breathing glow + subtle shimmer + live pulsing dot (allocated ONLY while active on modern tier)
     val breathPhase: Float
     val shimmerPhase: Float
     val dotPulsePhase: Float
-    if (isJustCalled && animLevel.allowsRichMotion) {
+    if (isJustCalled && animLevel.allowsRichMotion && !isLightweight) {
         val infinite = rememberInfiniteTransition(label = "just_called_${prayerType.key}")
         val breath by infinite.animateFloat(
             initialValue = 0f,

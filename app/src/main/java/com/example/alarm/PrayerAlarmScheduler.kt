@@ -31,6 +31,7 @@ object PrayerAlarmScheduler {
 
     private const val NORMAL_FUTURE_BUFFER_MS = 500L
     private const val JUST_FIRED_SKIP_BUFFER_MS = 60_000L
+    private const val JUST_FIRED_SILENT_SKIP_BUFFER_MS = 90_000L
 
     fun buildFiredKey(
         prayerType: PrayerType,
@@ -75,7 +76,8 @@ object PrayerAlarmScheduler {
         tomorrow: DailyPrayerTimes,
         forceReschedule: Boolean = false,
         nowCalOverride: Calendar? = null,
-        justFiredKey: String? = null
+        justFiredKey: String? = null,
+        justFiredSilentKey: String? = null
     ): Boolean {
         val alarmManager = context.getSystemService(AlarmManager::class.java) ?: return false
         val canExact = canScheduleExactAlarms(context)
@@ -250,7 +252,9 @@ object PrayerAlarmScheduler {
             nowCal = nowCal,
             tomorrowCal = tomorrowCal,
             nowMillis = nowMillis,
-            canExact = canExact
+            mutedToday = mutedToday,
+            canExact = canExact,
+            justFiredSilentKey = justFiredSilentKey
         )
 
         lastScheduleFingerprint = fingerprint
@@ -413,7 +417,9 @@ object PrayerAlarmScheduler {
         nowCal: Calendar,
         tomorrowCal: Calendar,
         nowMillis: Long,
-        canExact: Boolean
+        mutedToday: Boolean,
+        canExact: Boolean,
+        justFiredSilentKey: String? = null
     ) {
         val silentPrayers = listOf(
             PrayerType.IMSAK,
@@ -431,6 +437,18 @@ object PrayerAlarmScheduler {
             // If user has ezan sound active for this prayer, delay silencing by 15s so chimes finish first
             val alertMode = prefs.alertConfigs[type]?.alertMode ?: AlertMode.SOUND
             val soundDelayMs = if (alertMode == AlertMode.SOUND) 15_000L else 0L
+            val futureBufferMs = if (justFiredSilentKey == "silent:${type.key}") {
+                JUST_FIRED_SILENT_SKIP_BUFFER_MS
+            } else {
+                NORMAL_FUTURE_BUFFER_MS
+            }
+            val todayTrigger = triggerMillisFor(nowCal, today.timeFor(type)) + soundDelayMs
+            val suppressToday = mutedToday || prefs.isPrayerSuppressedAt(
+                type = type,
+                triggerDateIso = today.dateIso,
+                triggerMillis = todayTrigger,
+                todayIso = today.dateIso
+            )
 
             val avoidFridayForDailySilent = type == PrayerType.OGLE && prefs.fridayAutoSilentEnabled
             val triggerAt = if (avoidFridayForDailySilent) {
@@ -444,11 +462,11 @@ object PrayerAlarmScheduler {
                     nowMillis = nowMillis,
                     temkinOffsetMinutes = prefs.temkinOffsetMinutes,
                     deltaMillis = soundDelayMs,
-                    skipToday = false
+                    skipToday = suppressToday,
+                    futureBufferMs = futureBufferMs
                 ).first
             } else {
-                val todayTrigger = triggerMillisFor(nowCal, today.timeFor(type)) + soundDelayMs
-                if (todayTrigger > nowMillis + NORMAL_FUTURE_BUFFER_MS) {
+                if (!suppressToday && todayTrigger > nowMillis + futureBufferMs) {
                     todayTrigger
                 } else {
                     triggerMillisFor(tomorrowCal, tomorrow.timeFor(type)) + soundDelayMs
@@ -463,7 +481,8 @@ object PrayerAlarmScheduler {
                 canExact = canExact,
                 durationMinutes = prefs.autoSilentDurationMinutes,
                 label = "${type.turkishName} vakti",
-                isFridaySilent = false
+                isFridaySilent = false,
+                prayerKey = type.key
             )
         }
 
@@ -472,6 +491,18 @@ object PrayerAlarmScheduler {
         if (prefs.fridayAutoSilentEnabled) {
             val ogleMode = prefs.alertConfigs[PrayerType.OGLE]?.alertMode ?: AlertMode.SOUND
             val soundDelayMs = if (!prefs.shouldSuppressFridayOgleAlert && ogleMode == AlertMode.SOUND) 15_000L else 0L
+            val fridayFutureBufferMs = if (justFiredSilentKey == "silent:friday") {
+                JUST_FIRED_SILENT_SKIP_BUFFER_MS
+            } else {
+                NORMAL_FUTURE_BUFFER_MS
+            }
+            val todayFridayOgleTrigger = triggerMillisFor(nowCal, today.ogle) + soundDelayMs
+            val suppressFridayToday = mutedToday || prefs.isPrayerSuppressedAt(
+                type = PrayerType.OGLE,
+                triggerDateIso = today.dateIso,
+                triggerMillis = todayFridayOgleTrigger,
+                todayIso = today.dateIso
+            )
             val (fridayTriggerAt, _) = resolveNextFridayTrigger(
                 city = city,
                 today = today,
@@ -479,7 +510,9 @@ object PrayerAlarmScheduler {
                 nowCal = nowCal,
                 nowMillis = nowMillis,
                 temkinOffsetMinutes = prefs.temkinOffsetMinutes,
-                deltaMillisFromOgle = soundDelayMs
+                deltaMillisFromOgle = soundDelayMs,
+                skipToday = suppressFridayToday,
+                futureBufferMs = fridayFutureBufferMs
             )
 
             scheduleAutoSilentSingle(
@@ -490,7 +523,8 @@ object PrayerAlarmScheduler {
                 canExact = canExact,
                 durationMinutes = prefs.fridayAutoSilentDurationMinutes,
                 label = "Cuma vakti",
-                isFridaySilent = true
+                isFridaySilent = true,
+                prayerKey = PrayerType.OGLE.key
             )
         }
     }
@@ -589,13 +623,15 @@ object PrayerAlarmScheduler {
         canExact: Boolean,
         durationMinutes: Int,
         label: String,
-        isFridaySilent: Boolean
+        isFridaySilent: Boolean,
+        prayerKey: String
     ) {
         val intent = Intent(context, PrayerAutoSilentReceiver::class.java).apply {
             action = PrayerAutoSilentManager.ACTION_START_SILENT
             putExtra(PrayerAutoSilentManager.EXTRA_SILENT_DURATION_MINUTES, durationMinutes)
             putExtra(PrayerAutoSilentManager.EXTRA_SILENT_LABEL, label)
             putExtra(PrayerAutoSilentManager.EXTRA_IS_FRIDAY_SILENT, isFridaySilent)
+            putExtra(PrayerAutoSilentManager.EXTRA_SILENT_PRAYER_KEY, prayerKey)
         }
         val pi = PendingIntent.getBroadcast(
             context,

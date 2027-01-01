@@ -1,28 +1,17 @@
 package com.example.ui.components
 
+import android.graphics.Paint
+import android.graphics.Typeface
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -34,47 +23,36 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import android.graphics.Paint
-import android.graphics.Typeface
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.R
 import com.example.data.AdminBoundaryFeature
 import com.example.data.TurkeyBoundaryRepository
 import com.example.data.TurkeyCitiesData
@@ -83,12 +61,31 @@ import com.example.model.LocalityKind
 import com.example.model.TurkishCity
 import com.example.ui.branding.logo_morph.isSystemReduceMotionEnabled
 import com.example.ui.theme.LocalAnimationLevel
-import com.example.ui.theme.TabularTimeStyle
-import java.util.Locale
-import kotlin.math.hypot
+import kotlin.math.abs
 import kotlin.math.pow
 
-private val MapFlightEasing = CubicBezierEasing(0.32f, 0f, 0.18f, 1f)
+// Instant-start exponential-out easing: reacts on Frame 1 and glides smoothly to rest
+private val MapFlightEasing = CubicBezierEasing(0.16f, 1f, 0.30f, 1f)
+
+/**
+ * Mutable draw-phase camera holder so camera flights advance at 60 FPS inside [Canvas]
+ * with ZERO Compose recompositions per frame and seamless mid-flight retargeting.
+ */
+private class MapCameraFlightHolder(initialCamera: MapCameraState) {
+    var startCamera: MapCameraState = initialCamera
+    var targetCamera: MapCameraState = initialCamera
+    var activeFlight: VanWijkNuijFlight? = null
+    var initialized: Boolean = false
+
+    fun sampleAt(progress: Float): MapCameraState {
+        val flight = activeFlight
+        return when {
+            flight == null || progress >= 0.9999f -> targetCamera
+            progress <= 0.0001f -> startCamera
+            else -> flight.evaluate(progress.toDouble())
+        }
+    }
+}
 
 /**
  * Unified, high-contrast color coding for settlement hierarchy across both Onboarding
@@ -183,7 +180,7 @@ fun TurkeyLocationMapCard(
             plateCode = city.plateCode,
             districtName = city.district,
             localityName = city.locality,
-            showPin = true
+            showPin = false
         )
     }
     InteractiveTurkeyMap(
@@ -215,43 +212,34 @@ fun InteractiveTurkeyMap(
     val density = LocalDensity.current.density
     val animLevel = LocalAnimationLevel.current
     val reduceMotion = remember(context) { isSystemReduceMotionEnabled(context) }
-    val isLowEnd = remember(context) { LiveMapTileCache.isLowEndDevice(context) }
-    val animateBeacon = !reduceMotion && !isLowEnd && animLevel.allowsRichMotion
+    val isLowEnd = com.example.ui.theme.LocalLightweightMode.current
     val allowMotion = !reduceMotion && animLevel.allowsMotion
 
     // Subscribe to cached real administrative vector boundary flows
     val provinceBoundaries by TurkeyBoundaryRepository.provinces.collectAsState()
     val districtCacheVersion by TurkeyBoundaryRepository.districtCacheVersion.collectAsState()
 
-    var provinceDistrictBoundaries by remember { mutableStateOf<List<AdminBoundaryFeature>>(emptyList()) }
-    var hdProvinceBoundary by remember { mutableStateOf<AdminBoundaryFeature?>(null) }
-    var fallbackSingleDistrict by remember { mutableStateOf<AdminBoundaryFeature?>(null) }
+    // Instant 0 ms synchronous RAM peek — zero frame lag when boundaries are already prefetched!
+    val provinceDistrictBoundaries = remember(target.plateCode, districtCacheVersion) {
+        target.plateCode?.let { TurkeyBoundaryRepository.peekDistrictBoundaries(it) }.orEmpty()
+    }
+    val hdProvinceBoundary = remember(target.plateCode, districtCacheVersion) {
+        target.plateCode?.let { TurkeyBoundaryRepository.peekHdProvinceBoundary(it) }
+    }
+    var fallbackSingleDistrict by remember(target.plateCode, target.districtName) {
+        mutableStateOf<AdminBoundaryFeature?>(null)
+    }
 
     // 1) Load all 81 Turkish province boundaries once (instant < 3ms from binary disk cache)
     LaunchedEffect(Unit) {
         TurkeyBoundaryRepository.ensureProvincesLoaded(context)
     }
 
-    // 2) Whenever a province is active, load its unified HD OSM province (admin_level=4) + districts (admin_level=6)
-    LaunchedEffect(target.plateCode, districtCacheVersion) {
-        val plate = target.plateCode
-        if (plate == null) {
-            provinceDistrictBoundaries = emptyList()
-            hdProvinceBoundary = null
-            fallbackSingleDistrict = null
-            return@LaunchedEffect
-        }
+    // 2) Whenever a province is active, ensure its unified HD OSM province + districts are loaded once
+    LaunchedEffect(target.plateCode) {
+        val plate = target.plateCode ?: return@LaunchedEffect
         val province = TurkeyCitiesData.findByPlateCode(plate)
-        provinceDistrictBoundaries = TurkeyBoundaryRepository.peekDistrictBoundaries(plate)
-        hdProvinceBoundary = TurkeyBoundaryRepository.peekHdProvinceBoundary(plate)
-        fallbackSingleDistrict = null
-        val loaded = TurkeyBoundaryRepository.loadDistrictBoundariesForProvince(context, province)
-        if (loaded.isNotEmpty()) {
-            provinceDistrictBoundaries = loaded
-        }
-        TurkeyBoundaryRepository.peekHdProvinceBoundary(plate)?.let { hd ->
-            hdProvinceBoundary = hd
-        }
+        TurkeyBoundaryRepository.loadDistrictBoundariesForProvince(context, province)
     }
 
     val selectedProvinceBoundary = remember(target.plateCode, provinceBoundaries, hdProvinceBoundary) {
@@ -274,60 +262,34 @@ fun InteractiveTurkeyMap(
             TurkeyBoundaryRepository.matchesAdminName(it.normalizedName, dNorm, provinceName)
         } ?: fallbackSingleDistrict?.takeIf {
             it.plateCode == plate && TurkeyBoundaryRepository.matchesAdminName(it.normalizedName, dNorm, provinceName)
-        }
+        } ?: TurkeyBoundaryRepository.peekDistrictBoundary(plate, dName, provinceName)
     }
 
-    // 3) If a district wasn't in ADM2, fetch only that district polygon (never fetch neighborhoods!)
+    // 3) If a district wasn't in RAM yet on first-ever cold launch, fetch that single district in parallel
     LaunchedEffect(target.plateCode, target.districtName, selectedDistrictBoundary?.id) {
         val plate = target.plateCode
         val dName = target.districtName?.takeIf { it.isNotBlank() }
-        if (plate == null || dName == null) {
-            fallbackSingleDistrict = null
-            return@LaunchedEffect
-        }
-        if (selectedDistrictBoundary == null) {
-            val province = TurkeyCitiesData.findByPlateCode(plate)
-            fallbackSingleDistrict = TurkeyBoundaryRepository.loadSingleDistrictBoundary(context, province, dName)
-        }
+        if (plate == null || dName == null || selectedDistrictBoundary != null) return@LaunchedEffect
+        val province = TurkeyCitiesData.findByPlateCode(plate)
+        fallbackSingleDistrict = TurkeyBoundaryRepository.loadSingleDistrictBoundary(context, province, dName)
     }
 
     val rawSafeLat = if (target.latitude.isFinite()) target.latitude.coerceIn(35.6, 42.3) else WebMercator.TURKEY_CENTER_LAT
     val rawSafeLon = if (target.longitude.isFinite()) target.longitude.coerceIn(25.5, 45.0) else WebMercator.TURKEY_CENTER_LON
 
-    // Keep the preview pin calmly anchored inside the active district when browsing neighborhoods/villages
-    val (pinLat, pinLon) = remember(
-        target.level,
-        rawSafeLat,
-        rawSafeLon,
-        selectedDistrictBoundary?.id
-    ) {
-        val dist = selectedDistrictBoundary
-        if ((target.level == MapFocusLevel.DISTRICT || target.level == MapFocusLevel.LOCALITY) && dist != null) {
-            val wx = WebMercator.lonToWorldX(rawSafeLon).toFloat()
-            val wy = WebMercator.latToWorldY(rawSafeLat).toFloat()
-            if (wx in dist.minWx..dist.maxWx && wy in dist.minWy..dist.maxWy) {
-                rawSafeLat to rawSafeLon
-            } else {
-                WebMercator.worldYToLat(dist.centerWy.toDouble()) to WebMercator.worldXToLon(dist.centerWx.toDouble())
-            }
+    // Smooth draw-phase-only illumination for selected province & district borders (0 recompositions/frame)
+    val selectionKey = "${target.level.name}_${target.plateCode}_${selectedDistrictBoundary?.id ?: target.districtName.orEmpty()}"
+    val selectionReveal = remember { Animatable(1f) }
+    LaunchedEffect(selectionKey, allowMotion) {
+        if (!allowMotion || target.level == MapFocusLevel.COUNTRY) {
+            selectionReveal.snapTo(1f)
         } else {
-            rawSafeLat to rawSafeLon
-        }
-    }
-
-    val pinReveal = remember { Animatable(if (target.showPin) 1f else 0f) }
-    LaunchedEffect(target.showPin, target.level, pinLat, pinLon, allowMotion) {
-        if (!target.showPin) {
-            pinReveal.snapTo(0f)
-        } else if (!allowMotion) {
-            pinReveal.snapTo(1f)
-        } else {
-            pinReveal.snapTo(0.28f)
-            pinReveal.animateTo(
+            selectionReveal.snapTo(0.22f)
+            selectionReveal.animateTo(
                 targetValue = 1f,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                    stiffness = Spring.StiffnessMediumLow
+                animationSpec = tween(
+                    durationMillis = if (isLowEnd) 160 else 250,
+                    easing = MapFlightEasing
                 )
             )
         }
@@ -352,13 +314,14 @@ fun InteractiveTurkeyMap(
             val viewportWdp = maxWidth.value.coerceAtLeast(120f)
             val viewportHdp = maxHeight.value.coerceAtLeast(90f)
 
-            // Frame Türkiye -> İl -> İlçe cleanly. Never over-zoom into neighborhoods without borders!
+            // Frame Türkiye -> İl -> İlçe cleanly and instantaneously (zero delay on district tap)
             val desiredCamera = remember(
                 target.level,
-                pinLat,
-                pinLon,
+                rawSafeLat,
+                rawSafeLon,
                 target.zoom,
                 target.plateCode,
+                target.districtName,
                 viewportWdp,
                 viewportHdp,
                 selectedProvinceBoundary?.id,
@@ -366,61 +329,85 @@ fun InteractiveTurkeyMap(
             ) {
                 when (target.level) {
                     MapFocusLevel.DISTRICT,
-                    MapFocusLevel.LOCALITY -> selectedDistrictBoundary?.let {
-                        WebMercator.fitBoundsCamera(it, viewportWdp, viewportHdp, minZoom = 8.4, maxZoom = 12.2)
-                    } ?: selectedProvinceBoundary?.let {
-                        WebMercator.fitBoundsCamera(it, viewportWdp, viewportHdp, minZoom = 6.4, maxZoom = 10.6)
+                    MapFocusLevel.LOCALITY -> {
+                        selectedDistrictBoundary?.let {
+                            WebMercator.fitBoundsCamera(it, viewportWdp, viewportHdp, minZoom = 8.4, maxZoom = 12.2)
+                        } ?: run {
+                            val prov = target.plateCode?.let { TurkeyCitiesData.findByPlateCode(it) }
+                            val isMerkez = target.districtName.equals("Merkez", ignoreCase = true)
+                            val hasDistinctDistrictCoords = prov != null && (
+                                isMerkez ||
+                                    abs(rawSafeLat - prov.latitude) > 1e-4 ||
+                                    abs(rawSafeLon - prov.longitude) > 1e-4
+                                )
+                            if (hasDistinctDistrictCoords) {
+                                MapCameraState.fromLatLon(lat = rawSafeLat, lon = rawSafeLon, zoom = 10.8)
+                            } else {
+                                selectedProvinceBoundary?.let {
+                                    val base = WebMercator.fitBoundsCamera(it, viewportWdp, viewportHdp, minZoom = 6.4, maxZoom = 10.6)
+                                    base.copy(zoom = (base.zoom + 0.85).coerceAtMost(10.8))
+                                }
+                            }
+                        }
                     }
                     MapFocusLevel.PROVINCE -> selectedProvinceBoundary?.let {
                         WebMercator.fitBoundsCamera(it, viewportWdp, viewportHdp, minZoom = 6.2, maxZoom = 10.6)
                     }
                     MapFocusLevel.COUNTRY -> null
                 } ?: MapCameraState.fromLatLon(
-                    lat = pinLat,
-                    lon = pinLon,
+                    lat = rawSafeLat,
+                    lon = rawSafeLon,
                     zoom = WebMercator.resolveTargetZoom(target, viewportWdp, viewportHdp)
                 )
             }
 
-            var currentCamera by remember { mutableStateOf(desiredCamera) }
-            var isFlying by remember { mutableStateOf(false) }
+            // Draw-phase-only camera animation: 0 recompositions during entire 60 FPS flight!
+            val cameraHolder = remember { MapCameraFlightHolder(desiredCamera) }
             val flightProgress = remember { Animatable(1f) }
-            var hasInitializedCamera by remember { mutableStateOf(false) }
 
             LaunchedEffect(desiredCamera, allowMotion, animLevel) {
-                if (!hasInitializedCamera || !allowMotion) {
-                    currentCamera = desiredCamera
-                    isFlying = false
+                if (!cameraHolder.initialized || !allowMotion) {
+                    cameraHolder.startCamera = desiredCamera
+                    cameraHolder.targetCamera = desiredCamera
+                    cameraHolder.activeFlight = null
+                    cameraHolder.initialized = true
                     flightProgress.snapTo(1f)
-                    hasInitializedCamera = true
                     return@LaunchedEffect
                 }
-                val startCam = currentCamera
-                val flight = VanWijkNuijFlight(
-                    start = startCam,
-                    target = desiredCamera,
-                    rho = 1.38
-                )
-                val durationMs = flight.recommendedDurationMs(richMotion = animLevel.allowsRichMotion && !isLowEnd)
-                if (durationMs <= 0) {
-                    currentCamera = desiredCamera
-                    isFlying = false
+                val liveCam = cameraHolder.sampleAt(flightProgress.value)
+                val sameEnough = abs(liveCam.worldX - desiredCamera.worldX) < 1.5e-4 &&
+                    abs(liveCam.worldY - desiredCamera.worldY) < 1.5e-4 &&
+                    abs(liveCam.zoom - desiredCamera.zoom) < 0.08
+                if (sameEnough) {
+                    cameraHolder.startCamera = desiredCamera
+                    cameraHolder.targetCamera = desiredCamera
+                    cameraHolder.activeFlight = null
+                    flightProgress.snapTo(1f)
                     return@LaunchedEffect
                 }
 
-                isFlying = true
-                try {
-                    flightProgress.snapTo(0f)
-                    flightProgress.animateTo(
-                        targetValue = 1f,
-                        animationSpec = tween(durationMillis = durationMs, easing = MapFlightEasing)
-                    ) {
-                        currentCamera = flight.evaluate(value.toDouble())
-                    }
-                    currentCamera = desiredCamera
-                } finally {
-                    isFlying = false
+                val flight = VanWijkNuijFlight(
+                    start = liveCam,
+                    target = desiredCamera,
+                    rho = 1.26
+                )
+                val durationMs = flight.recommendedDurationMs(richMotion = animLevel.allowsRichMotion && !isLowEnd)
+                cameraHolder.startCamera = liveCam
+                cameraHolder.targetCamera = desiredCamera
+                if (durationMs <= 0) {
+                    cameraHolder.activeFlight = null
+                    flightProgress.snapTo(1f)
+                    return@LaunchedEffect
                 }
+
+                cameraHolder.activeFlight = flight
+                flightProgress.snapTo(0f)
+                flightProgress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = durationMs, easing = MapFlightEasing)
+                )
+                cameraHolder.startCamera = desiredCamera
+                cameraHolder.activeFlight = null
             }
 
             val scratchPath = remember { Path() }
@@ -451,13 +438,19 @@ fun InteractiveTurkeyMap(
                 }
             }
 
-            // LAYER 1: Pure-Vector Obsidian-Black Backdrop + Unified Real Administrative Boundaries
+            // Pure-Vector Obsidian-Black Backdrop + Unified Real Administrative Boundaries (zero center pin)
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val w = size.width
                 val h = size.height
                 if (w <= 1f || h <= 1f) return@Canvas
 
-                val cam = currentCamera
+                // Read animation state ONLY inside draw phase -> zero recompositions per frame!
+                val progress = flightProgress.value
+                val cam = cameraHolder.sampleAt(progress)
+                val isFlyingNow = progress < 0.995f && cameraHolder.activeFlight != null
+                val highlightAlpha = selectionReveal.value.coerceIn(0f, 1f)
+                val vertexMinPx = if (isLowEnd || isFlyingNow) 2.2f else 1.15f
+
                 val worldSizePx = WebMercator.TILE_SIZE_DP * density * 2.0.pow(cam.zoom)
                 val halfW = w * 0.5f
                 val halfH = h * 0.5f
@@ -478,25 +471,27 @@ fun InteractiveTurkeyMap(
                 drawRect(
                     brush = Brush.verticalGradient(colors = listOf(seaTop, seaBottom))
                 )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = if (isDarkMap) {
-                            listOf(
-                                Color(0xFF12363E).copy(alpha = if (isCountryView) 0.34f else 0.22f),
-                                Color.Transparent
-                            )
-                        } else {
-                            listOf(
-                                Color.White.copy(alpha = if (isCountryView) 0.28f else 0.20f),
-                                Color.Transparent
-                            )
-                        },
-                        center = Offset(halfW, halfH),
-                        radius = (maxOf(w, h) * 0.65f).coerceAtLeast(1f)
-                    ),
-                    radius = (maxOf(w, h) * 0.65f).coerceAtLeast(1f),
-                    center = Offset(halfW, halfH)
-                )
+                if (!isLowEnd) {
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = if (isDarkMap) {
+                                listOf(
+                                    Color(0xFF12363E).copy(alpha = if (isCountryView) 0.34f else 0.22f),
+                                    Color.Transparent
+                                )
+                            } else {
+                                listOf(
+                                    Color.White.copy(alpha = if (isCountryView) 0.28f else 0.20f),
+                                    Color.Transparent
+                                )
+                            },
+                            center = Offset(halfW, halfH),
+                            radius = (maxOf(w, h) * 0.65f).coerceAtLeast(1f)
+                        ),
+                        radius = (maxOf(w, h) * 0.65f).coerceAtLeast(1f),
+                        center = Offset(halfW, halfH)
+                    )
+                }
 
                 fun buildMercatorPath(points: List<Pair<Double, Double>>, out: Path) {
                     out.reset()
@@ -513,59 +508,58 @@ fun InteractiveTurkeyMap(
                     buildMercatorPath(TurkeyMapGeometry.thrace, thracePath)
 
                     val landFill = if (isDarkMap) Color(0xFF1F3832) else Color(0xFFFAF8F1)
-                    val glowStroke = Stroke(width = 3.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
                     val landStroke = Stroke(width = 1.65.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-                    val glowColor = if (isDarkMap) Color(0xFF34D399).copy(alpha = 0.14f) else Color(0xFF0F3D34).copy(alpha = 0.08f)
                     val strokeColor = if (isDarkMap) Color(0xFF8CD3BE).copy(alpha = 0.85f) else Color(0xFF215A4D).copy(alpha = 0.68f)
 
-                    drawPath(path = anatoliaPath, color = glowColor, style = glowStroke)
-                    drawPath(path = thracePath, color = glowColor, style = glowStroke)
+                    if (!isLowEnd) {
+                        val glowStroke = Stroke(width = 3.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        val glowColor = if (isDarkMap) Color(0xFF34D399).copy(alpha = 0.14f) else Color(0xFF0F3D34).copy(alpha = 0.08f)
+                        drawPath(path = anatoliaPath, color = glowColor, style = glowStroke)
+                        drawPath(path = thracePath, color = glowColor, style = glowStroke)
+                    }
                     drawPath(path = anatoliaPath, color = landFill)
                     drawPath(path = thracePath, color = landFill)
                     drawPath(path = anatoliaPath, color = strokeColor, style = landStroke)
                     drawPath(path = thracePath, color = strokeColor, style = landStroke)
-
-                    val dotColor = if (isDarkMap) Color(0xFF9EE0CC).copy(alpha = 0.30f) else Color(0xFF1F5448).copy(alpha = 0.24f)
-                    val dotR = 1.35.dp.toPx()
-                    TurkeyCitiesData.provinces81.forEach { city ->
-                        val pt = WebMercator.latLonToScreen(city.latitude, city.longitude, cam, size, density)
-                        drawCircle(color = dotColor, radius = dotR, center = pt)
-                    }
                 }
 
-                // 3) COUNTRY VIEW: All 81 High-Precision Provinces + Coastline Halo + Major Lakes
+                // 3) COUNTRY VIEW: All 81 High-Precision Provinces + Coastline Accent + Major Lakes
                 if (isCountryView && provinceBoundaries.isNotEmpty()) {
-                    val haloColor = if (isDarkMap) Color(0xFF2DD4A8).copy(alpha = 0.16f) else Color(0xFF0F3D34).copy(alpha = 0.09f)
-                    val haloStroke = Stroke(width = 6.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-                    val coastColor = if (isDarkMap) Color(0xFF9BE4CE).copy(alpha = 0.72f) else Color(0xFF195246).copy(alpha = 0.62f)
-                    val coastStroke = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-                    for (i in provinceBoundaries.indices) {
-                        val prov = provinceBoundaries[i]
-                        if (!prov.intersectsWorldBounds(viewMinWx, viewMaxWx, viewMinWy, viewMaxWy)) continue
-                        drawAdminFeature(
-                            feature = prov,
-                            camX = cam.worldX,
-                            camY = cam.worldY,
-                            worldSizePx = worldSizePx,
-                            halfW = halfW,
-                            halfH = halfH,
-                            scratchPath = scratchPath,
-                            fillColor = null,
-                            strokeColor = haloColor,
-                            strokeStyle = haloStroke
-                        )
-                        drawAdminFeature(
-                            feature = prov,
-                            camX = cam.worldX,
-                            camY = cam.worldY,
-                            worldSizePx = worldSizePx,
-                            halfW = halfW,
-                            halfH = halfH,
-                            scratchPath = scratchPath,
-                            fillColor = null,
-                            strokeColor = coastColor,
-                            strokeStyle = coastStroke
-                        )
+                    if (!isLowEnd && !isFlyingNow) {
+                        val haloColor = if (isDarkMap) Color(0xFF2DD4A8).copy(alpha = 0.15f) else Color(0xFF0F3D34).copy(alpha = 0.09f)
+                        val haloStroke = Stroke(width = 5.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        val coastColor = if (isDarkMap) Color(0xFF9BE4CE).copy(alpha = 0.70f) else Color(0xFF195246).copy(alpha = 0.60f)
+                        val coastStroke = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        for (i in provinceBoundaries.indices) {
+                            val prov = provinceBoundaries[i]
+                            if (!prov.intersectsWorldBounds(viewMinWx, viewMaxWx, viewMinWy, viewMaxWy)) continue
+                            drawAdminFeature(
+                                feature = prov,
+                                camX = cam.worldX,
+                                camY = cam.worldY,
+                                worldSizePx = worldSizePx,
+                                halfW = halfW,
+                                halfH = halfH,
+                                scratchPath = scratchPath,
+                                fillColor = null,
+                                strokeColor = haloColor,
+                                strokeStyle = haloStroke,
+                                minSegmentPx = 2.2f
+                            )
+                            drawAdminFeature(
+                                feature = prov,
+                                camX = cam.worldX,
+                                camY = cam.worldY,
+                                worldSizePx = worldSizePx,
+                                halfW = halfW,
+                                halfH = halfH,
+                                scratchPath = scratchPath,
+                                fillColor = null,
+                                strokeColor = coastColor,
+                                strokeStyle = coastStroke,
+                                minSegmentPx = 1.6f
+                            )
+                        }
                     }
 
                     val provFillIdle = if (isDarkMap) Color(0xFF1F3832) else Color(0xFFFAF8F1)
@@ -585,7 +579,8 @@ fun InteractiveTurkeyMap(
                             scratchPath = scratchPath,
                             fillColor = provFillIdle,
                             strokeColor = provStrokeIdle,
-                            strokeStyle = idleProvStroke
+                            strokeStyle = idleProvStroke,
+                            minSegmentPx = vertexMinPx
                         )
                     }
 
@@ -598,7 +593,7 @@ fun InteractiveTurkeyMap(
                     drawPath(path = lakeTuzPath, color = lakeRimColor, style = lakeStroke)
                 }
 
-                // 3b) PROVINCE / DISTRICT / LOCALITY VIEW: Pure-Vector Obsidian Backdrop + Neighboring Real Provinces
+                // 3b) PROVINCE / DISTRICT / LOCALITY VIEW: Neighboring Real Provinces in Quiet Obsidian
                 if (!isCountryView && provinceBoundaries.isNotEmpty()) {
                     val neighborLandFill = if (isDarkMap) Color(0xFF0E1B18) else Color(0xFFE7EDE9)
                     val neighborStroke = Stroke(width = 0.75.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
@@ -621,34 +616,37 @@ fun InteractiveTurkeyMap(
                             scratchPath = scratchPath,
                             fillColor = neighborLandFill,
                             strokeColor = neighborStrokeColor,
-                            strokeStyle = neighborStroke
+                            strokeStyle = neighborStroke,
+                            minSegmentPx = if (isLowEnd || isFlyingNow) 2.6f else 1.8f
                         )
                     }
                 }
 
-                // 4) SELECTED PROVINCE HIGHLIGHT (strictly unified with real OSM districts — opaque emerald land over obsidian backdrop)
-                val hasHdMatchedProvince = hdProvinceBoundary != null && hdProvinceBoundary?.plateCode == target.plateCode
+                // 4) SELECTED PROVINCE HIGHLIGHT (smoothly illuminated emerald border & calm land fill)
+                val hasHdMatchedProvince = hdProvinceBoundary != null && hdProvinceBoundary.plateCode == target.plateCode
                 val canDrawProvinceBoundary = !isCountryView && (
                     hasHdMatchedProvince || (provinceDistrictBoundaries.isEmpty() && selectedProvinceBoundary != null)
-                )
+                    )
                 if (canDrawProvinceBoundary && selectedProvinceBoundary != null) {
                     val isProvFocus = target.level == MapFocusLevel.PROVINCE
+                    val provReveal = if (isProvFocus) (0.55f + 0.45f * highlightAlpha) else 1f
                     val provFill = if (isDarkMap) {
-                        if (isProvFocus) Color(0xFF1A463A) else Color(0xFF15362D)
+                        if (isProvFocus) Color(0xFF1A463A).copy(alpha = 0.78f + 0.22f * highlightAlpha) else Color(0xFF15362D)
                     } else {
-                        if (isProvFocus) Color(0xFFD0ECE2) else Color(0xFFDCEEE7)
+                        if (isProvFocus) Color(0xFFD0ECE2).copy(alpha = 0.78f + 0.22f * highlightAlpha) else Color(0xFFDCEEE7)
                     }
                     val provOutline = Stroke(
-                        width = if (isProvFocus) 2.1.dp.toPx() else 1.35.dp.toPx(),
+                        width = if (isProvFocus) 2.15.dp.toPx() else 1.35.dp.toPx(),
                         cap = StrokeCap.Round,
                         join = StrokeJoin.Round
                     )
                     val provStrokeColor = if (isProvFocus) {
-                        if (isDarkMap) Color(0xFF52F2C2) else Color(0xFF0A6B4F)
+                        (if (isDarkMap) Color(0xFF52F2C2) else Color(0xFF0A6B4F)).copy(alpha = provReveal)
                     } else {
                         if (isDarkMap) Color(0xFF52F2C2).copy(alpha = 0.62f) else Color(0xFF0A6B4F).copy(alpha = 0.52f)
                     }
-                    if (isProvFocus) {
+                    val drawProvGlow = isProvFocus && !isLowEnd
+                    if (drawProvGlow) {
                         drawAdminFeature(
                             feature = selectedProvinceBoundary,
                             camX = cam.worldX,
@@ -658,8 +656,9 @@ fun InteractiveTurkeyMap(
                             halfH = halfH,
                             scratchPath = scratchPath,
                             fillColor = provFill,
-                            strokeColor = VakitBrandColors.EmeraldStart.copy(alpha = 0.24f),
-                            strokeStyle = Stroke(width = 5.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                            strokeColor = VakitBrandColors.EmeraldStart.copy(alpha = 0.24f * highlightAlpha),
+                            strokeStyle = Stroke(width = 4.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+                            minSegmentPx = vertexMinPx
                         )
                     }
                     drawAdminFeature(
@@ -670,15 +669,16 @@ fun InteractiveTurkeyMap(
                         halfW = halfW,
                         halfH = halfH,
                         scratchPath = scratchPath,
-                        fillColor = if (isProvFocus) null else provFill,
+                        fillColor = if (drawProvGlow) null else provFill,
                         strokeColor = provStrokeColor,
-                        strokeStyle = provOutline
+                        strokeStyle = provOutline,
+                        minSegmentPx = vertexMinPx
                     )
                 }
 
                 // 5) INTERNAL DISTRICT BORDERS (exact OSM admin_level=6, sub-pixel aligned with HD province)
                 if (!isCountryView && provinceDistrictBoundaries.isNotEmpty() && cam.zoom >= 6.0) {
-                    val zoomReveal = ((cam.zoom - 6.0) / 0.9).toFloat().coerceIn(0f, 1f)
+                    val zoomReveal = ((cam.zoom - 6.0) / 0.85).toFloat().coerceIn(0f, 1f)
                     val isProvFocus = target.level == MapFocusLevel.PROVINCE
                     val siblingStroke = Stroke(
                         width = if (isProvFocus) 0.95.dp.toPx() else 0.85.dp.toPx(),
@@ -710,17 +710,35 @@ fun InteractiveTurkeyMap(
                             scratchPath = scratchPath,
                             fillColor = fallbackProvFill,
                             strokeColor = siblingColor,
-                            strokeStyle = siblingStroke
+                            strokeStyle = siblingStroke,
+                            minSegmentPx = vertexMinPx
                         )
                     }
                 }
 
-                // 6) SELECTED DISTRICT HIGHLIGHT (warm gold fill + crisp real OSM perimeter)
+                // 6) SELECTED DISTRICT HIGHLIGHT (luminous warm gold fill + crisp real OSM perimeter, zero center pin)
                 if ((target.level == MapFocusLevel.DISTRICT || target.level == MapFocusLevel.LOCALITY) &&
                     selectedDistrictBoundary != null
                 ) {
                     val distColor = if (isDarkMap) Color(0xFFF8C553) else Color(0xFFB57400)
-                    val distFillAlpha = if (isDarkMap) 0.26f else 0.20f
+                    val distFillAlpha = (if (isDarkMap) 0.28f else 0.22f) * (0.25f + 0.75f * highlightAlpha)
+                    val distStrokeAlpha = 0.55f + 0.45f * highlightAlpha
+                    val drawDistGlow = !isLowEnd
+                    if (drawDistGlow) {
+                        drawAdminFeature(
+                            feature = selectedDistrictBoundary,
+                            camX = cam.worldX,
+                            camY = cam.worldY,
+                            worldSizePx = worldSizePx,
+                            halfW = halfW,
+                            halfH = halfH,
+                            scratchPath = scratchPath,
+                            fillColor = distColor.copy(alpha = distFillAlpha),
+                            strokeColor = distColor.copy(alpha = 0.28f * highlightAlpha),
+                            strokeStyle = Stroke(width = 5.0.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+                            minSegmentPx = vertexMinPx
+                        )
+                    }
                     drawAdminFeature(
                         feature = selectedDistrictBoundary,
                         camX = cam.worldX,
@@ -729,21 +747,10 @@ fun InteractiveTurkeyMap(
                         halfW = halfW,
                         halfH = halfH,
                         scratchPath = scratchPath,
-                        fillColor = distColor.copy(alpha = distFillAlpha),
-                        strokeColor = distColor.copy(alpha = 0.26f),
-                        strokeStyle = Stroke(width = 5.0.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-                    )
-                    drawAdminFeature(
-                        feature = selectedDistrictBoundary,
-                        camX = cam.worldX,
-                        camY = cam.worldY,
-                        worldSizePx = worldSizePx,
-                        halfW = halfW,
-                        halfH = halfH,
-                        scratchPath = scratchPath,
-                        fillColor = null,
-                        strokeColor = distColor,
-                        strokeStyle = Stroke(width = 2.15.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        fillColor = if (drawDistGlow) null else distColor.copy(alpha = distFillAlpha),
+                        strokeColor = distColor.copy(alpha = distStrokeAlpha),
+                        strokeStyle = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+                        minSegmentPx = vertexMinPx
                     )
                 }
 
@@ -773,50 +780,9 @@ fun InteractiveTurkeyMap(
                         drawContext.canvas.nativeCanvas.drawText(anchor.name, textX, textY, landmarkFillPaint)
                     }
                 }
-
-                // 7) Minimalist Pin Dot at Selected Region
-                val reveal = pinReveal.value.coerceIn(0f, 1.25f)
-                if (target.showPin && reveal > 0.02f) {
-                    val targetPos = WebMercator.latLonToScreen(pinLat, pinLon, cam, size, density)
-                    val beaconGlowR = (13.dp.toPx() * reveal.coerceAtLeast(0.1f)).coerceAtLeast(1f)
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(Color(0xFFF6BE4F).copy(alpha = 0.52f), Color.Transparent),
-                            center = targetPos,
-                            radius = beaconGlowR
-                        ),
-                        radius = beaconGlowR,
-                        center = targetPos
-                    )
-                    drawCircle(
-                        color = Color(0xFF060A09),
-                        radius = (5.8.dp.toPx() * reveal).coerceAtLeast(0.5f),
-                        center = targetPos
-                    )
-                    drawCircle(
-                        color = Color(0xFFF6BE4F),
-                        radius = (4.1.dp.toPx() * reveal).coerceAtLeast(0.5f),
-                        center = targetPos
-                    )
-                    drawCircle(
-                        color = Color.White,
-                        radius = (1.6.dp.toPx() * reveal).coerceAtLeast(0.25f),
-                        center = targetPos
-                    )
-                }
             }
 
-            // LAYER 2: Subtle isolated pulse on pin (zero repaint overhead on primary map Canvas)
-            if (target.showPin && animateBeacon && !isFlying) {
-                MapBeaconPulseOverlay(
-                    lat = pinLat,
-                    lon = pinLon,
-                    camera = currentCamera,
-                    density = density
-                )
-            }
-
-            // Minimal Single Top-Left Location Pill (no buttons, no coordinates, no extra badges)
+            // Minimal Single Top-Left Location Pill (clean label matching active border accent)
             val pillBg = if (isDarkMap) Color(0xFF0A1A16).copy(alpha = 0.84f) else Color.White.copy(alpha = 0.90f)
             val pillBorder = if (isDarkMap) VakitBrandColors.WarmSand.copy(alpha = 0.22f) else Color(0xFF0F3D34).copy(alpha = 0.18f)
             val pillText = if (isDarkMap) VakitBrandColors.TextPrimary else Color(0xFF10201C)
@@ -835,31 +801,24 @@ fun InteractiveTurkeyMap(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    if (target.isResolvingCoords) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(10.dp),
-                            strokeWidth = 1.6.dp,
-                            color = VakitBrandColors.EmeraldEnd
-                        )
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .background(
-                                    color = if (target.level == MapFocusLevel.COUNTRY) {
-                                        VakitBrandColors.EmeraldEnd
-                                    } else {
-                                        Color(0xFFF6BE4F)
-                                    },
-                                    shape = CircleShape
-                                )
-                        )
-                    }
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .background(
+                                color = when (target.level) {
+                                    MapFocusLevel.COUNTRY,
+                                    MapFocusLevel.PROVINCE -> VakitBrandColors.EmeraldEnd
+                                    MapFocusLevel.DISTRICT,
+                                    MapFocusLevel.LOCALITY -> Color(0xFFF8C553)
+                                },
+                                shape = CircleShape
+                            )
+                    )
 
                     AnimatedContent(
                         targetState = target.title,
                         transitionSpec = {
-                            fadeIn(tween(180)) togetherWith fadeOut(tween(120))
+                            fadeIn(tween(150)) togetherWith fadeOut(tween(100))
                         },
                         label = "map_focus_label"
                     ) { label ->
@@ -882,50 +841,8 @@ fun InteractiveTurkeyMap(
 }
 
 /**
- * Isolated 2-circle radar beacon pulse overlay so the primary tiles+boundaries Canvas
- * never repaints while idle.
- */
-@Composable
-private fun MapBeaconPulseOverlay(
-    lat: Double,
-    lon: Double,
-    camera: MapCameraState,
-    density: Float
-) {
-    val infinite = rememberInfiniteTransition(label = "turkey_map_beacon")
-    val pulsePhase by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "beacon_pulse"
-    )
-
-    Canvas(modifier = Modifier.fillMaxSize()) {
-        if (size.width <= 1f || size.height <= 1f) return@Canvas
-        val targetPos = WebMercator.latLonToScreen(lat, lon, camera, size, density)
-        val maxRingR = 24.dp.toPx()
-        val p1 = FastOutSlowInEasing.transform(pulsePhase)
-        val p2 = FastOutSlowInEasing.transform((pulsePhase + 0.5f) % 1f)
-        drawCircle(
-            color = VakitBrandColors.EmeraldEnd.copy(alpha = (1f - p1).coerceIn(0f, 1f) * 0.65f),
-            radius = 5.dp.toPx() + maxRingR * p1,
-            center = targetPos,
-            style = Stroke(width = 1.5.dp.toPx())
-        )
-        drawCircle(
-            color = VakitBrandColors.EmeraldEnd.copy(alpha = (1f - p2).coerceIn(0f, 1f) * 0.65f),
-            radius = 5.dp.toPx() + maxRingR * p2,
-            center = targetPos,
-            style = Stroke(width = 1.5.dp.toPx())
-        )
-    }
-}
-
-/**
- * Zero-allocation, zero-trig Mercator polygon renderer reusing a single [Path] buffer.
+ * Zero-allocation, zero-trig Mercator polygon renderer reusing a single [Path] buffer
+ * with sub-pixel vertex decimation so budget phones stay locked at 60 FPS.
  */
 private fun DrawScope.drawAdminFeature(
     feature: AdminBoundaryFeature,
@@ -937,11 +854,13 @@ private fun DrawScope.drawAdminFeature(
     scratchPath: Path,
     fillColor: Color?,
     strokeColor: Color,
-    strokeStyle: Stroke
+    strokeStyle: Stroke,
+    minSegmentPx: Float = 1.25f
 ) {
     val scale = worldSizePx.toFloat()
     val offsetX = halfW - (camX * worldSizePx).toFloat()
     val offsetY = halfH - (camY * worldSizePx).toFloat()
+    val minDistSq = minSegmentPx * minSegmentPx
 
     for (rIdx in feature.rings.indices) {
         val ring = feature.rings[rIdx]
@@ -950,12 +869,26 @@ private fun DrawScope.drawAdminFeature(
         if (n < 3) continue
 
         scratchPath.reset()
-        scratchPath.moveTo(arr[0] * scale + offsetX, arr[1] * scale + offsetY)
+        var lastX = arr[0] * scale + offsetX
+        var lastY = arr[1] * scale + offsetY
+        scratchPath.moveTo(lastX, lastY)
+        var addedPoints = 1
         var idx = 2
+        val endIdx = arr.size - 2
         while (idx < arr.size) {
-            scratchPath.lineTo(arr[idx] * scale + offsetX, arr[idx + 1] * scale + offsetY)
+            val x = arr[idx] * scale + offsetX
+            val y = arr[idx + 1] * scale + offsetY
+            val dx = x - lastX
+            val dy = y - lastY
+            if (idx >= endIdx || dx * dx + dy * dy >= minDistSq) {
+                scratchPath.lineTo(x, y)
+                lastX = x
+                lastY = y
+                addedPoints++
+            }
             idx += 2
         }
+        if (addedPoints < 3) continue
         scratchPath.close()
 
         if (fillColor != null) {

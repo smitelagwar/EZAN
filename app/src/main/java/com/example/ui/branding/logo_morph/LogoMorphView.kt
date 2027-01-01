@@ -457,9 +457,16 @@ fun WelcomeLogoMorphLoop(
         }
     }
 
+    val isLightweight = com.example.ui.theme.LocalLightweightMode.current
+    LaunchedEffect(isLightweight) {
+        if (isLightweight) {
+            activeSampleCount = PathMorphEngine.LOW_END_SAMPLE_COUNT
+        }
+    }
+
     val floatOffsetDp: Float
     val shimmerPhase: Float
-    if (useLustrousGradient && !reducedCrossfadeOnly) {
+    if (useLustrousGradient && !reducedCrossfadeOnly && !isLightweight) {
         val ambient = rememberInfiniteTransition(label = "welcome_logo_luxury")
         val levitation by ambient.animateFloat(
             initialValue = -3.2f,

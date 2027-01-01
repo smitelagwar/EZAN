@@ -38,6 +38,7 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
 
         CoroutineScope(Dispatchers.IO).launch {
             try {
+                PrayerAutoSilentManager.reconcileOnBootOrResume(context)
                 if (app != null) {
                     val container = app.container
                     val prefs = container.preferencesRepository.getSnapshot()
@@ -117,6 +118,7 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
                             pauseDuringCall = prefs.pauseEzanDuringCall,
                             silenceOnFlip = prefs.silenceEzanOnFlip,
                             silenceOnVolumeKey = prefs.silenceEzanOnVolumeKey,
+                            silenceOnPowerKey = prefs.silenceEzanOnPowerKey,
                             ezanVolumePercent = prefs.ezanVolumePercent,
                             fullScreenSilenceEnabled = prefs.fullScreenSilenceEnabled,
                             fadeInDurationSeconds = fadeInSeconds
@@ -166,10 +168,13 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
                 if (prev != null && (nowMillis - prev) in 0L..DISPATCH_DEDUP_WINDOW_MS) {
                     return false
                 }
-                // Prune stale entries from prior days
+                // Prune stale entries from prior days (API 23 safe — avoids Java 8 removeIf)
                 if (dispatchedTimestamps.size > 32) {
-                    dispatchedTimestamps.entries.removeIf { (_, ts) ->
-                        (nowMillis - ts) > DISPATCH_DEDUP_WINDOW_MS
+                    val iterator = dispatchedTimestamps.entries.iterator()
+                    while (iterator.hasNext()) {
+                        if ((nowMillis - iterator.next().value) > DISPATCH_DEDUP_WINDOW_MS) {
+                            iterator.remove()
+                        }
                     }
                 }
                 dispatchedTimestamps[compoundKey] = nowMillis

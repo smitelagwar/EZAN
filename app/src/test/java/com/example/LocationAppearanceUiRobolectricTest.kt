@@ -15,6 +15,7 @@ import androidx.compose.ui.test.performScrollToNode
 import com.example.model.AnimationLevel
 import com.example.model.AnnualSyncProgress
 import com.example.model.CacheDiagnostics
+import com.example.model.PerformanceMode
 import com.example.model.ThemeMode
 import com.example.model.UserPreferences
 import com.example.ui.VakitUiState
@@ -54,7 +55,7 @@ class LocationAppearanceUiRobolectricTest {
     }
 
     @Test
-    fun `Location and Appearance places theme options at top and every button works`() {
+    fun `Split Appearance, Location Data, and Advanced settings work end to end`() {
         var prefs by mutableStateOf(
             UserPreferences(
                 themeMode = ThemeMode.DYNAMIC,
@@ -79,6 +80,8 @@ class LocationAppearanceUiRobolectricTest {
         var sync30Clicked = false
         var syncAnnualClicked = false
         var cancelAnnualClicked = false
+        var clear30DayClicked = false
+        var clearAnnualClicked = false
         var clearCacheClicked = false
         var pinWidgetClicked = false
 
@@ -111,6 +114,20 @@ class LocationAppearanceUiRobolectricTest {
                     onCancelAnnualCache = {
                         cancelAnnualClicked = true
                         annualProgress = AnnualSyncProgress()
+                    },
+                    onClearOfficial30DayCache = {
+                        clear30DayClicked = true
+                        cacheDiag = cacheDiag.copy(
+                            officialDiyanetDays = 0,
+                            totalUpcomingDays = cacheDiag.annualEstimateDays
+                        )
+                    },
+                    onClearAnnualCache = {
+                        clearAnnualClicked = true
+                        cacheDiag = cacheDiag.copy(
+                            annualEstimateDays = 0,
+                            totalUpcomingDays = cacheDiag.officialDiyanetDays
+                        )
                     },
                     onClearPrayerCache = {
                         clearCacheClicked = true
@@ -154,6 +171,7 @@ class LocationAppearanceUiRobolectricTest {
                     onToggleSilenceEzanOnVolumeKey = {},
                     onSelectThemeMode = { prefs = prefs.copy(themeMode = it) },
                     onSelectAnimationLevel = { prefs = prefs.copy(animationLevel = it) },
+                    onSelectPerformanceMode = { prefs = prefs.copy(performanceMode = it) },
                     onToggleLiveCountdownNotification = {},
                     onToggleMuteToday = {},
                     onSelectFastingViewMode = {},
@@ -168,16 +186,16 @@ class LocationAppearanceUiRobolectricTest {
         }
         composeTestRule.waitForIdle()
 
-        // Hub shows "Otomatik" (never "Dinamik")
+        // Hub shows "Otomatik" (never "Dinamik") and separates Görünüm, Konum & Veriler, Gelişmiş Ayarlar
         composeTestRule.onNodeWithText("Dinamik").assertDoesNotExist()
-        composeTestRule.onNodeWithTag("settings_tab_location_display").performClick()
+        composeTestRule.onNodeWithTag("settings_tab_appearance").performClick()
         composeTestRule.waitForIdle()
 
-        // 1. Theme options appear immediately at the top without scrolling
+        // 1. Appearance: Theme options appear immediately at the top without scrolling
         composeTestRule.onNodeWithTag("theme_mode_dynamic").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("theme_mode_dynamic").assertTextContains("Otomatik")
         composeTestRule.onNodeWithTag("theme_mode_light").assertIsDisplayed()
         composeTestRule.onNodeWithTag("theme_mode_dark").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Otomatik").assertIsDisplayed()
         composeTestRule.onNodeWithText("Dinamik").assertDoesNotExist()
 
         // 2. Test Theme mode buttons (Light -> Dark -> Otomatik)
@@ -204,66 +222,130 @@ class LocationAppearanceUiRobolectricTest {
         composeTestRule.waitForIdle()
         assertFalse(prefs.elderlyReadingMode)
 
-        // 4. Test Animation level buttons
-        composeTestRule.onNodeWithTag("settings_location_appearance_page")
-            .performScrollToNode(hasTestTag("anim_level_reduced"))
-        composeTestRule.onNodeWithTag("anim_level_reduced").performClick()
-        composeTestRule.waitForIdle()
-        assertEquals(AnimationLevel.REDUCED, prefs.animationLevel)
-
-        composeTestRule.onNodeWithTag("anim_level_full").performClick()
+        // 4. Test binary Animasyonlar switch (OFF -> FULL -> OFF; no 3-way reduced button)
+        composeTestRule.onNodeWithTag("settings_appearance_page")
+            .performScrollToNode(hasTestTag("anim_enabled_switch"))
+        composeTestRule.onNodeWithTag("anim_level_reduced").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("anim_enabled_switch").performClick()
         composeTestRule.waitForIdle()
         assertEquals(AnimationLevel.FULL, prefs.animationLevel)
 
-        composeTestRule.onNodeWithTag("anim_level_off").performClick()
+        composeTestRule.onNodeWithTag("anim_enabled_switch").performClick()
         composeTestRule.waitForIdle()
         assertEquals(AnimationLevel.OFF, prefs.animationLevel)
 
+        // 4b. Test Performans Modu chips (AUTO -> LIGHTWEIGHT -> FULL_QUALITY -> AUTO)
+        composeTestRule.onNodeWithTag("settings_appearance_page")
+            .performScrollToNode(hasTestTag("performance_mode_lightweight"))
+        composeTestRule.onNodeWithTag("performance_mode_auto").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("performance_mode_lightweight").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(PerformanceMode.LIGHTWEIGHT, prefs.performanceMode)
+        composeTestRule.onNodeWithTag("performance_mode_active_badge").assertTextEquals("Hafif Mod")
+
+        composeTestRule.onNodeWithTag("performance_mode_full_quality").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(PerformanceMode.FULL_QUALITY, prefs.performanceMode)
+        composeTestRule.onNodeWithTag("performance_mode_active_badge").assertTextEquals("Tam Kalite")
+
+        composeTestRule.onNodeWithTag("performance_mode_auto").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(PerformanceMode.AUTO, prefs.performanceMode)
+
+        // 4b. Test Performans Modu chips (AUTO -> LIGHTWEIGHT -> FULL_QUALITY -> AUTO)
+        composeTestRule.onNodeWithTag("settings_appearance_page")
+            .performScrollToNode(hasTestTag("performance_mode_lightweight"))
+        composeTestRule.onNodeWithTag("performance_mode_auto").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("performance_mode_lightweight").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(PerformanceMode.LIGHTWEIGHT, prefs.performanceMode)
+        composeTestRule.onNodeWithTag("performance_mode_active_badge").assertTextEquals("Hafif Mod")
+
+        composeTestRule.onNodeWithTag("performance_mode_full_quality").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(PerformanceMode.FULL_QUALITY, prefs.performanceMode)
+        composeTestRule.onNodeWithTag("performance_mode_active_badge").assertTextEquals("Tam Kalite")
+
+        composeTestRule.onNodeWithTag("performance_mode_auto").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(PerformanceMode.AUTO, prefs.performanceMode)
+
+        // Return to Hub -> open Konum & Veriler
+        composeTestRule.onNodeWithTag("settings_subpage_back").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("settings_tab_location_data").performClick()
+        composeTestRule.waitForIdle()
+
         // 5. Test Location, Sync 30, Annual Sync Progress + Cancel, Background Auto Refresh
-        composeTestRule.onNodeWithTag("settings_location_appearance_page")
+        composeTestRule.onNodeWithTag("settings_location_data_page")
             .performScrollToNode(hasTestTag("change_location_button"))
         composeTestRule.onNodeWithTag("change_location_button").performClick()
         assertTrue(cityPickerOpened)
 
-        composeTestRule.onNodeWithTag("settings_location_appearance_page")
+        composeTestRule.onNodeWithTag("settings_location_data_page")
             .performScrollToNode(hasTestTag("sync_30_days_button"))
         composeTestRule.onNodeWithTag("sync_30_days_button").performClick()
         assertTrue(sync30Clicked)
 
-        composeTestRule.onNodeWithTag("settings_location_appearance_page")
+        composeTestRule.onNodeWithTag("settings_location_data_page")
             .performScrollToNode(hasTestTag("sync_annual_cache_button"))
         composeTestRule.onNodeWithTag("sync_annual_cache_button").performClick()
         composeTestRule.waitForIdle()
         assertTrue(syncAnnualClicked)
         composeTestRule.onNodeWithTag("annual_sync_progress_label").assertTextContains("4 / 12 ay", substring = true)
-        composeTestRule.onNodeWithTag("settings_location_appearance_page")
+        composeTestRule.onNodeWithTag("settings_location_data_page")
             .performScrollToNode(hasTestTag("cancel_annual_sync_button"))
         composeTestRule.onNodeWithTag("cancel_annual_sync_button").performClick()
         composeTestRule.waitForIdle()
         assertTrue(cancelAnnualClicked)
         composeTestRule.onNodeWithTag("annual_sync_progress_strip").assertDoesNotExist()
 
-        composeTestRule.onNodeWithTag("settings_location_appearance_page")
+        composeTestRule.onNodeWithTag("settings_location_data_page")
             .performScrollToNode(hasTestTag("bg_auto_refresh_switch"))
         composeTestRule.onNodeWithTag("bg_auto_refresh_switch").performClick()
         composeTestRule.waitForIdle()
         assertFalse(prefs.backgroundAutoRefreshEnabled)
 
-        // 6. Test Offline Cache Management Card + Clear confirmation dialog
-        composeTestRule.onNodeWithTag("settings_location_appearance_page")
+        // 6. Test Offline Cache Management Card: independent 30-day & annual deletion
+        composeTestRule.onNodeWithTag("settings_location_data_page")
             .performScrollToNode(hasTestTag("cache_management_card"))
         composeTestRule.onNodeWithTag("cache_total_days_badge").assertTextEquals("365 gün hazır")
         composeTestRule.onNodeWithTag("cache_official_days_pill").assertIsDisplayed()
         composeTestRule.onNodeWithTag("cache_annual_days_pill").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("clear_cache_button").performClick()
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("confirm_clear_cache_button").performClick()
-        composeTestRule.waitForIdle()
-        assertTrue(clearCacheClicked)
-        composeTestRule.onNodeWithTag("cache_total_days_badge").assertTextEquals("Yedek hesaplama")
 
-        // 7. Test Temkin plus / minus / reset buttons
-        composeTestRule.onNodeWithTag("settings_location_appearance_page")
+        // Delete 30-day data independently -> annual remains
+        composeTestRule.onNodeWithTag("clear_30day_cache_button").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("confirm_clear_30day_cache_button").performClick()
+        composeTestRule.waitForIdle()
+        assertTrue(clear30DayClicked)
+        composeTestRule.onNodeWithTag("cache_total_days_badge").assertTextEquals("335 gün hazır")
+
+        // Delete annual data independently -> falls back to backup calculation
+        composeTestRule.onNodeWithTag("clear_annual_cache_button").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("confirm_clear_annual_cache_button").performClick()
+        composeTestRule.waitForIdle()
+        assertTrue(clearAnnualClicked)
+        assertFalse(clearCacheClicked)
+        composeTestRule.onNodeWithTag("cache_total_days_badge").assertTextEquals("Yedek hesap")
+
+        // Return to Hub -> open Gelişmiş Ayarlar
+        composeTestRule.onNodeWithTag("settings_subpage_back").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("settings_list")
+            .performScrollToNode(hasTestTag("settings_tab_advanced"))
+        composeTestRule.onNodeWithTag("settings_tab_advanced").performClick()
+        composeTestRule.waitForIdle()
+
+        // 7. Test Home Widget pin button in Gelişmiş Ayarlar
+        composeTestRule.onNodeWithTag("settings_advanced_page")
+            .performScrollToNode(hasTestTag("pin_home_widget_button"))
+        composeTestRule.onNodeWithTag("pin_home_widget_button").performClick()
+        assertTrue(pinWidgetClicked)
+
+        // 8. Test Temkin plus / minus / reset buttons in Gelişmiş Ayarlar
+        composeTestRule.onNodeWithTag("settings_advanced_page")
             .performScrollToNode(hasTestTag("temkin_plus_button"))
         composeTestRule.onNodeWithTag("temkin_value_text").assertTextEquals("0")
         composeTestRule.onNodeWithTag("temkin_reset_button").assertDoesNotExist()
@@ -286,11 +368,5 @@ class LocationAppearanceUiRobolectricTest {
         composeTestRule.waitForIdle()
         assertEquals(0, prefs.temkinOffsetMinutes)
         composeTestRule.onNodeWithTag("temkin_value_text").assertTextEquals("0")
-
-        // 8. Test Home Widget pin button
-        composeTestRule.onNodeWithTag("settings_location_appearance_page")
-            .performScrollToNode(hasTestTag("pin_home_widget_button"))
-        composeTestRule.onNodeWithTag("pin_home_widget_button").performClick()
-        assertTrue(pinWidgetClicked)
     }
 }

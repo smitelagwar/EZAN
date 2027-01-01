@@ -68,6 +68,7 @@ internal fun SettingsSilenceOptionsPage(
     onToggleAlarmAudioStream: (Boolean) -> Unit = {},
     onToggleSilenceEzanOnFlip: (Boolean) -> Unit,
     onToggleSilenceEzanOnVolumeKey: (Boolean) -> Unit,
+    onToggleSilenceEzanOnPowerKey: (Boolean) -> Unit = {},
     onTogglePauseEzanDuringCall: (Boolean) -> Unit,
     onToggleAutoSilent: (Boolean) -> Unit,
     onSelectAutoSilentDuration: (Int) -> Unit,
@@ -242,7 +243,13 @@ internal fun SettingsSilenceOptionsPage(
                     SettingsDivider(insetToText = true)
                     SettingsSwitchRow(
                         iconRes = R.drawable.ic_vakit_bell_off,
-                        title = "Tam Ekran Sustur",
+                        title = "Ezan Okunurken Tam Ekran Aç",
+                        subtitle = if (prefs.fullScreenSilenceEnabled) {
+                            "Ezan başladığında büyük susturma ekranı açılır"
+                        } else {
+                            "Ezan yalnızca üst bildirim olarak görünür"
+                        },
+                        subtitleAccent = prefs.fullScreenSilenceEnabled,
                         checked = prefs.fullScreenSilenceEnabled,
                         onCheckedChange = onToggleFullScreenSilence,
                         switchTag = "fullscreen_silence_switch"
@@ -273,6 +280,15 @@ internal fun SettingsSilenceOptionsPage(
                         checked = prefs.silenceEzanOnVolumeKey,
                         onCheckedChange = onToggleSilenceEzanOnVolumeKey,
                         switchTag = "silence_on_volume_key_switch"
+                    )
+                    SettingsDivider(insetToText = true)
+                    SettingsSwitchRow(
+                        iconRes = R.drawable.ic_vakit_phone,
+                        title = "Güç Tuşuyla Sustur",
+                        subtitle = "Güç tuşuna basınca ezanı anında susturur",
+                        checked = prefs.silenceEzanOnPowerKey,
+                        onCheckedChange = onToggleSilenceEzanOnPowerKey,
+                        switchTag = "silence_on_power_key_switch"
                     )
                     SettingsDivider(insetToText = true)
                     SettingsSwitchRow(

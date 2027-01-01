@@ -1,0 +1,148 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_bg_glass_minimal"
+    android:orientation="vertical"
+    android:paddingStart="14dp"
+    android:paddingTop="10dp"
+    android:paddingEnd="14dp"
+    android:paddingBottom="10dp">
+
+    <!-- Top Row: City & Next Prayer on left, Live Countdown on right -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/widget_city_text"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="İstanbul"
+                android:textColor="#D9FDFBF7"
+                android:textSize="11.5sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/widget_next_prayer_pill"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="1dp"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="Sıradaki: İkindi · 15:30"
+                android:textColor="#FFF4DC"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <Chronometer
+            android:id="@+id/widget_countdown_chrono"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="monospace"
+            android:textColor="#FFFFFF"
+            android:textSize="22sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <!-- Subtle Frosted Hairline -->
+    <ImageView
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:layout_marginTop="8dp"
+        android:layout_marginBottom="8dp"
+        android:background="#2EFDFBF7"
+        android:contentDescription="@null" />
+
+    <!-- Bottom Row: Translucent 6-Prayer Compact Bar -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:baselineAligned="false"
+        android:orientation="horizontal">
+
+        <LinearLayout
+            android:id="@+id/cell_imsak"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:paddingVertical="3dp">
+            <TextView android:id="@+id/label_imsak" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="İmsak" android:textColor="#B8D0CC" android:textSize="9.5sp" />
+            <TextView android:id="@+id/time_imsak" android:layout_width="wrap_content" android:layout_height="wrap_content" android:fontFamily="monospace" android:text="05:40" android:textColor="#FFFFFF" android:textSize="11.5sp" android:textStyle="bold" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/cell_gunes"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:paddingVertical="3dp">
+            <TextView android:id="@+id/label_gunes" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Güneş" android:textColor="#B8D0CC" android:textSize="9.5sp" />
+            <TextView android:id="@+id/time_gunes" android:layout_width="wrap_content" android:layout_height="wrap_content" android:fontFamily="monospace" android:text="07:05" android:textColor="#FFFFFF" android:textSize="11.5sp" android:textStyle="bold" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/cell_ogle"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:paddingVertical="3dp">
+            <TextView android:id="@+id/label_ogle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Öğle" android:textColor="#B8D0CC" android:textSize="9.5sp" />
+            <TextView android:id="@+id/time_ogle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:fontFamily="monospace" android:text="13:15" android:textColor="#FFFFFF" android:textSize="11.5sp" android:textStyle="bold" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/cell_ikindi"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:paddingVertical="3dp">
+            <TextView android:id="@+id/label_ikindi" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="İkindi" android:textColor="#B8D0CC" android:textSize="9.5sp" />
+            <TextView android:id="@+id/time_ikindi" android:layout_width="wrap_content" android:layout_height="wrap_content" android:fontFamily="monospace" android:text="15:30" android:textColor="#FFFFFF" android:textSize="11.5sp" android:textStyle="bold" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/cell_aksam"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:paddingVertical="3dp">
+            <TextView android:id="@+id/label_aksam" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Akşam" android:textColor="#B8D0CC" android:textSize="9.5sp" />
+            <TextView android:id="@+id/time_aksam" android:layout_width="wrap_content" android:layout_height="wrap_content" android:fontFamily="monospace" android:text="18:10" android:textColor="#FFFFFF" android:textSize="11.5sp" android:textStyle="bold" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/cell_yatsi"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:paddingVertical="3dp">
+            <TextView android:id="@+id/label_yatsi" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Yatsı" android:textColor="#B8D0CC" android:textSize="9.5sp" />
+            <TextView android:id="@+id/time_yatsi" android:layout_width="wrap_content" android:layout_height="wrap_content" android:fontFamily="monospace" android:text="19:35" android:textColor="#FFFFFF" android:textSize="11.5sp" android:textStyle="bold" />
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

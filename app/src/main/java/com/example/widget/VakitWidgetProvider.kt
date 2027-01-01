@@ -84,21 +84,27 @@ class VakitWidgetProvider : AppWidgetProvider() {
         super.onReceive(context, intent)
         when (intent.action) {
             ACTION_WIDGET_REFRESH -> {
+                com.example.alarm.PrayerAutoSilentManager.reconcileOnBootOrResume(context)
                 val manager = AppWidgetManager.getInstance(context)
                 val ids = manager.getAppWidgetIds(ComponentName(context, VakitWidgetProvider::class.java))
                 if (ids.isNotEmpty()) {
                     updateWidgetsAsync(context, manager, ids, triggerNetworkSync = true)
                 }
+                VakitMiniWidgetProvider.requestUpdateAll(context)
+                VakitGlassWidgetProvider.requestUpdateAll(context)
             }
             ACTION_WIDGET_PRAYER_TRANSITION,
             Intent.ACTION_TIME_CHANGED,
             Intent.ACTION_TIMEZONE_CHANGED,
             Intent.ACTION_DATE_CHANGED -> {
+                com.example.alarm.PrayerAutoSilentManager.reconcileOnBootOrResume(context)
                 val manager = AppWidgetManager.getInstance(context)
                 val ids = manager.getAppWidgetIds(ComponentName(context, VakitWidgetProvider::class.java))
                 if (ids.isNotEmpty()) {
                     updateWidgetsAsync(context, manager, ids, triggerNetworkSync = false)
                 }
+                VakitMiniWidgetProvider.requestUpdateAll(context)
+                VakitGlassWidgetProvider.requestUpdateAll(context)
             }
         }
     }
@@ -115,6 +121,7 @@ class VakitWidgetProvider : AppWidgetProvider() {
 
         CoroutineScope(Dispatchers.IO).launch {
             try {
+                com.example.alarm.PrayerAutoSilentManager.reconcileOnBootOrResume(context)
                 val snapshot = loadWidgetSnapshot(context, app, triggerNetworkSync)
                 for (widgetId in appWidgetIds) {
                     val options = appWidgetManager.getAppWidgetOptions(widgetId)
@@ -297,12 +304,25 @@ class VakitWidgetProvider : AppWidgetProvider() {
         }
         views.setTextViewText(R.id.widget_next_prayer_pill, pillText)
 
-        // Native live second-by-second countdown Chronometer (zero CPU drain!)
-        val chronoBase = SystemClock.elapsedRealtime() + snapshot.remainingMillis
-        views.setChronometer(R.id.widget_countdown_chrono, chronoBase, null, true)
-        views.setChronometerCountDown(R.id.widget_countdown_chrono, true)
+        // Native live second-by-second countdown Chronometer on API 24+ (zero CPU drain!).
+        // On Android 6.0 (API 23), RemoteViews.setChronometerCountDown does not exist (NoSuchMethodError);
+        // bind a clean static formatted countdown text instead so it never crashes or counts upward.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            val chronoBase = SystemClock.elapsedRealtime() + snapshot.remainingMillis
+            views.setChronometer(R.id.widget_countdown_chrono, chronoBase, null, true)
+            views.setChronometerCountDown(R.id.widget_countdown_chrono, true)
+        } else {
+            val legacyCountdown = formatLegacyCountdown(snapshot.remainingMillis)
+            views.setChronometer(R.id.widget_countdown_chrono, SystemClock.elapsedRealtime(), legacyCountdown, false)
+            views.setTextViewText(R.id.widget_countdown_chrono, legacyCountdown)
+        }
 
         // Procedural Anatolian Twilight Atmospheric Canvas tailored to each tier
+        // Modern devices keep 100% full crisp resolution; lightweight/low-RAM devices use compact scale
+        val useLightweightBitmap = com.example.util.DevicePerformanceProfile.resolveLightweightMode(
+            context = context,
+            mode = snapshot.prefs.performanceMode
+        )
         val (heroW, heroH, radius, drawArc, arcY) = when (tier) {
             WidgetHeightTier.RIBBON -> HeroSpec(260, 64, 18f, false, 0.75f)
             WidgetHeightTier.COMPACT -> HeroSpec(260, 76, 15f, false, 0.75f)
@@ -317,7 +337,8 @@ class VakitWidgetProvider : AppWidgetProvider() {
             heightPx = heroH,
             cornerRadiusPx = radius,
             drawCelestialArc = drawArc,
-            arcVerticalFraction = arcY
+            arcVerticalFraction = arcY,
+            lightweightMode = useLightweightBitmap
         )
         views.setImageViewBitmap(R.id.widget_hero_bg, heroBitmap)
 
@@ -560,13 +581,16 @@ class VakitWidgetProvider : AppWidgetProvider() {
             val manager = AppWidgetManager.getInstance(appContext)
             val component = ComponentName(appContext, VakitWidgetProvider::class.java)
             val ids = manager.getAppWidgetIds(component)
-            if (ids.isEmpty()) return
-
-            val intent = Intent(appContext, VakitWidgetProvider::class.java).apply {
-                action = AppWidgetManager.ACTION_APPWIDGET_UPDATE
-                putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids)
+            if (ids.isNotEmpty()) {
+                val intent = Intent(appContext, VakitWidgetProvider::class.java).apply {
+                    action = AppWidgetManager.ACTION_APPWIDGET_UPDATE
+                    putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids)
+                }
+                appContext.sendBroadcast(intent)
             }
-            appContext.sendBroadcast(intent)
+            VakitMiniWidgetProvider.requestUpdateAll(appContext)
+            VakitGlassWidgetProvider.requestUpdateAll(appContext)
+            com.example.shortcuts.VakitQuickSettingsTileService.requestListeningState(appContext)
         }
 
         fun isPinSupported(context: Context): Boolean {
@@ -579,14 +603,33 @@ class VakitWidgetProvider : AppWidgetProvider() {
             }
         }
 
-        fun requestPinWidget(context: Context): Boolean {
+        fun requestPinWidget(
+            context: Context,
+            style: VakitWidgetStyle = VakitWidgetStyle.ADAPTIVE
+        ): Boolean {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
             val manager = AppWidgetManager.getInstance(context)
             if (!manager.isRequestPinAppWidgetSupported) return false
-            val provider = ComponentName(context, VakitWidgetProvider::class.java)
+            val providerClass = when (style) {
+                VakitWidgetStyle.ADAPTIVE -> VakitWidgetProvider::class.java
+                VakitWidgetStyle.MINI_2X1 -> VakitMiniWidgetProvider::class.java
+                VakitWidgetStyle.GLASS_MINIMAL -> VakitGlassWidgetProvider::class.java
+            }
+            val provider = ComponentName(context, providerClass)
             return runCatching {
                 manager.requestPinAppWidget(provider, null, null)
             }.getOrDefault(false)
+        }
+
+        internal fun formatLegacyCountdown(remainingMillis: Long): String {
+            val totalMinutes = ((remainingMillis.coerceAtLeast(0L) + 59_999L) / 60_000L).toInt()
+            val hours = totalMinutes / 60
+            val minutes = totalMinutes % 60
+            return when {
+                hours > 0 -> String.format(java.util.Locale.US, "%d sa %02d dk", hours, minutes)
+                minutes > 0 -> String.format(java.util.Locale.US, "%d dk", minutes)
+                else -> "< 1 dk"
+            }
         }
 
         /**
@@ -596,7 +639,14 @@ class VakitWidgetProvider : AppWidgetProvider() {
          */
         internal fun scheduleNextTransitionAlarm(context: Context, remainingMillis: Long) {
             val alarmManager = context.getSystemService(AlarmManager::class.java) ?: return
-            val triggerAt = System.currentTimeMillis() + remainingMillis.coerceAtLeast(10_000L) + 2_000L
+            val targetDelayMs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                remainingMillis.coerceAtLeast(10_000L) + 2_000L
+            } else {
+                // On Android 6.0 (API 23), static minute-granularity countdown text refreshes
+                // lazily on a non-wakeup 1-minute RTC schedule while the screen is active.
+                minOf(remainingMillis.coerceAtLeast(10_000L) + 2_000L, 60_000L)
+            }
+            val triggerAt = System.currentTimeMillis() + targetDelayMs
             val intent = Intent(context, VakitWidgetProvider::class.java).apply {
                 action = ACTION_WIDGET_PRAYER_TRANSITION
             }

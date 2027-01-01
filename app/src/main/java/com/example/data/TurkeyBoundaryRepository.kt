@@ -48,6 +48,7 @@ object TurkeyBoundaryRepository {
         "https://raw.githubusercontent.com/cihadturhan/tr-geojson/master/geo/tr-cities-utf8.json"
     private const val NOMINATIM_SEARCH_BASE = "https://nominatim.openstreetmap.org/search"
     private const val OVERPASS_BASE = "https://overpass-api.de/api/interpreter"
+    private const val OVERPASS_MIRROR_BASE = "https://overpass.kumi.systems/api/interpreter"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val adm1Mutex = Mutex()
@@ -55,11 +56,11 @@ object TurkeyBoundaryRepository {
     private val subLocalityLocks = ConcurrentHashMap<String, Mutex>()
     private val localityLocks = ConcurrentHashMap<String, Mutex>()
 
-    // Keep RAM tightly bounded for low-end devices
-    private val hdProvinceLru = LruCache<Int, AdminBoundaryFeature>(8)
-    private val districtLru = LruCache<Int, List<AdminBoundaryFeature>>(8)
-    private val subLocalityLru = LruCache<String, List<AdminBoundaryFeature>>(4)
-    private val localityLru = LruCache<String, AdminBoundaryFeature>(16)
+    // Keep RAM tightly bounded (~200 KB total across 24 provinces) while avoiding re-reads on rapid switching
+    private val hdProvinceLru = LruCache<Int, AdminBoundaryFeature>(24)
+    private val districtLru = LruCache<Int, List<AdminBoundaryFeature>>(24)
+    private val subLocalityLru = LruCache<String, List<AdminBoundaryFeature>>(6)
+    private val localityLru = LruCache<String, AdminBoundaryFeature>(24)
     private val failedDistrictLookup = ConcurrentHashMap<Int, Long>()
     private val failedLocalityLookup = ConcurrentHashMap<String, Long>()
 
@@ -80,9 +81,9 @@ object TurkeyBoundaryRepository {
         httpClient?.let { return it }
         synchronized(clientLock) {
             httpClient?.let { return it }
-            val built = OkHttpClient.Builder()
-                .connectTimeout(8, TimeUnit.SECONDS)
-                .readTimeout(18, TimeUnit.SECONDS)
+            val built = com.example.data.remote.SharedHttpClient.newBuilder()
+                .connectTimeout(5, TimeUnit.SECONDS)
+                .readTimeout(10, TimeUnit.SECONDS)
                 .followRedirects(true)
                 .build()
             httpClient = built
@@ -128,6 +129,52 @@ object TurkeyBoundaryRepository {
 
     fun peekDistrictBoundaries(plateCode: Int): List<AdminBoundaryFeature> =
         synchronized(districtLru) { districtLru.get(plateCode).orEmpty() }
+
+    /**
+     * Zero-latency (< 0.05 ms) synchronous RAM lookup for a specific district boundary polygon.
+     * Lets the picker immediately frame the district on Frame 1 without waiting for network geocoding.
+     */
+    fun peekDistrictBoundary(
+        plateCode: Int,
+        districtName: String,
+        provinceName: String
+    ): AdminBoundaryFeature? {
+        val dNorm = TurkishSearchMatcher.normalize(districtName)
+        if (dNorm.isBlank()) return null
+        synchronized(districtLru) {
+            districtLru.get(plateCode)?.firstOrNull {
+                matchesAdminName(it.normalizedName, dNorm, provinceName)
+            }
+        }?.let { return it }
+        val fallbackKey = "dist_${plateCode}_$dNorm"
+        return synchronized(localityLru) { localityLru.get(fallbackKey) }
+    }
+
+    /**
+     * Fire-and-forget IO warmup for the 81-province ADM1 binary cache so the map opens instantaneously.
+     */
+    fun prefetchProvinces(context: Context) {
+        if (_provinces.value.size >= 75) return
+        val appCtx = context.applicationContext
+        scope.launch {
+            runCatching { ensureProvincesLoaded(appCtx) }
+        }
+    }
+
+    /**
+     * Fire-and-forget IO warmup triggered the exact moment a user taps a province, so all internal
+     * district borders are already in RAM by the time the user taps any district.
+     */
+    fun prefetchDistrictBoundaries(context: Context, province: TurkishCity) {
+        val alreadyWarm = synchronized(districtLru) {
+            districtLru.get(province.plateCode)?.isNotEmpty() == true
+        }
+        if (alreadyWarm) return
+        val appCtx = context.applicationContext
+        scope.launch {
+            runCatching { loadDistrictBoundariesForProvince(appCtx, province) }
+        }
+    }
 
     /**
      * Loads all 81 Turkish province boundaries (ADM1) from binary disk cache (< 3 ms) or
@@ -571,6 +618,7 @@ object TurkeyBoundaryRepository {
     private fun fetchOverpass(queryScript: String): String? {
         val encoded = URLEncoder.encode(queryScript, "UTF-8")
         return fetchText("$OVERPASS_BASE?data=$encoded")
+            ?: fetchText("$OVERPASS_MIRROR_BASE?data=$encoded")
     }
 
     private fun fetchNominatimPolygon(

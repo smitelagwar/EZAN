@@ -158,6 +158,20 @@ class PrayerRepository(
     }
 
     /**
+     * Deletes only the 30-day official Diyanet rows while preserving any annual cache rows.
+     */
+    suspend fun clearOfficial30DayCache(): Int = withContext(Dispatchers.IO) {
+        dao.deleteBySource(PrayerDataSource.DIYANET_OFFICIAL.key)
+    }
+
+    /**
+     * Deletes only the annual (12-month) offline cache rows while preserving official 30-day Diyanet rows.
+     */
+    suspend fun clearAnnualCache(): Int = withContext(Dispatchers.IO) {
+        dao.deleteBySource(PrayerDataSource.ALADHAN_DIYANET.key)
+    }
+
+    /**
      * Loads ALL official districts for any of the 81 Turkish provinces.
      * Merges Diyanet API districts (cached in Room) with the complete bundled 973-district catalog
      * so every single district (including Akdağmadeni, Istanbul's 39 districts, etc.) is always available.

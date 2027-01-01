@@ -459,6 +459,7 @@ private fun ElderlyPrayerRowCard(
     onQuickToggleAlert: () -> Unit
 ) {
     val animLevel = LocalAnimationLevel.current
+    val isLightweight = com.example.ui.theme.LocalLightweightMode.current
     val isDark = LocalIsDarkTheme.current
     val haptic = LocalHapticFeedback.current
     val suppressed = isMutedToday || isSkippedToday
@@ -470,7 +471,7 @@ private fun ElderlyPrayerRowCard(
 
     val breathPhase: Float
     val dotPulsePhase: Float
-    if (isJustCalled && animLevel.allowsRichMotion) {
+    if (isJustCalled && animLevel.allowsRichMotion && !isLightweight) {
         val infinite = rememberInfiniteTransition(label = "elderly_just_called_${prayerType.key}")
         val breath by infinite.animateFloat(
             initialValue = 0f,

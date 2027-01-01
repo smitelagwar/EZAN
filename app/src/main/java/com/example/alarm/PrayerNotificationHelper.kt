@@ -86,6 +86,7 @@ object PrayerNotificationHelper {
         pauseDuringCall: Boolean = true,
         silenceOnFlip: Boolean = true,
         silenceOnVolumeKey: Boolean = true,
+        silenceOnPowerKey: Boolean = true,
         ezanVolumePercent: Int = 85,
         fullScreenSilenceEnabled: Boolean = true,
         fadeInDurationSeconds: Int = 0
@@ -128,6 +129,7 @@ object PrayerNotificationHelper {
             isTest = isTest,
             silenceOnFlipEnabled = silenceOnFlip,
             silenceOnVolumeKeyEnabled = silenceOnVolumeKey,
+            silenceOnPowerKeyEnabled = silenceOnPowerKey,
             fadeInDurationSeconds = fadeInDurationSeconds
         )
 
@@ -156,6 +158,7 @@ object PrayerNotificationHelper {
                     pauseDuringCall = pauseDuringCall,
                     silenceOnFlip = silenceOnFlip,
                     silenceOnVolumeKey = silenceOnVolumeKey,
+                    silenceOnPowerKey = silenceOnPowerKey,
                     volumePercent = ezanVolumePercent,
                     playbackInfo = playbackInfo,
                     fadeInDurationSeconds = fadeInDurationSeconds,
@@ -173,6 +176,7 @@ object PrayerNotificationHelper {
                         pauseDuringCall = pauseDuringCall,
                         silenceOnFlip = silenceOnFlip,
                         silenceOnVolumeKey = silenceOnVolumeKey,
+                        silenceOnPowerKey = silenceOnPowerKey,
                         volumePercent = ezanVolumePercent,
                         playbackInfo = playbackInfo.copy(soundLabel = builtInFallback.title),
                         fadeInDurationSeconds = fadeInDurationSeconds,
@@ -276,14 +280,21 @@ object PrayerNotificationHelper {
         // Sustur screen so elderly users never struggle to hit a tiny notification action label.
         val contentIntent = if (playbackStarted) alertScreenPendingIntent else mainPendingIntent
 
+        val legacyFullScreenAlert = Build.VERSION.SDK_INT < Build.VERSION_CODES.O &&
+            presentationMode == AlertPresentationMode.LOCK_SCREEN_FULL_SCREEN &&
+            !suppressedForCall
+
         val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.drawable.ic_notification_gun)
             .setContentTitle(title)
             .setContentText(body)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setPriority(
-                if (suppressedForCall) NotificationCompat.PRIORITY_DEFAULT
-                else NotificationCompat.PRIORITY_HIGH
+                when {
+                    suppressedForCall -> NotificationCompat.PRIORITY_DEFAULT
+                    legacyFullScreenAlert -> NotificationCompat.PRIORITY_MAX
+                    else -> NotificationCompat.PRIORITY_HIGH
+                }
             )
             .setCategory(
                 if ((useAlarmStream || presentationMode == AlertPresentationMode.LOCK_SCREEN_FULL_SCREEN) && !suppressedForCall) {
@@ -316,11 +327,13 @@ object PrayerNotificationHelper {
             builder.setFullScreenIntent(alertScreenPendingIntent, true)
         }
 
-        // Legacy API 24–25 vibration fallback (sound itself is handled by EzanAudioFocusPlayer)
+        // Legacy API 23–25 vibration fallback (sound itself is handled by EzanAudioFocusPlayer)
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
             builder.setSound(null)
             if (!suppressedForCall && (effectiveMode == AlertMode.SOUND || effectiveMode == AlertMode.VIBRATE)) {
                 builder.setVibrate(longArrayOf(0, 280, 150, 280))
+            } else {
+                builder.setVibrate(longArrayOf(0L))
             }
         }
 

@@ -354,7 +354,7 @@ class MapBoundariesAndKeylessTilesTest {
     }
 
     @Test
-    fun `InteractiveTurkeyMap renders cleanly across Country, Province, District, and Locality targets`() {
+    fun `InteractiveTurkeyMap renders cleanly across rapid Country, Province, District, and Locality switches`() {
         val agri = TurkeyCitiesData.findByPlateCode(4)
         val targets = listOf(
             TurkeyMapCameraTarget(
@@ -370,7 +370,7 @@ class MapBoundariesAndKeylessTilesTest {
                 longitude = agri.longitude,
                 title = "Ağrı",
                 plateCode = 4,
-                showPin = true
+                showPin = false
             ),
             TurkeyMapCameraTarget(
                 level = MapFocusLevel.DISTRICT,
@@ -379,7 +379,16 @@ class MapBoundariesAndKeylessTilesTest {
                 title = "Doğubayazıt",
                 plateCode = 4,
                 districtName = "Doğubayazıt",
-                showPin = true
+                showPin = false
+            ),
+            TurkeyMapCameraTarget(
+                level = MapFocusLevel.DISTRICT,
+                latitude = 39.2339,
+                longitude = 42.8603,
+                title = "Patnos",
+                plateCode = 4,
+                districtName = "Patnos",
+                showPin = false
             ),
             TurkeyMapCameraTarget(
                 level = MapFocusLevel.LOCALITY,
@@ -389,14 +398,14 @@ class MapBoundariesAndKeylessTilesTest {
                 plateCode = 4,
                 districtName = "Doğubayazıt",
                 localityName = "Ahmedihani",
-                showPin = true
+                showPin = false
             )
         )
 
         var activeTarget by androidx.compose.runtime.mutableStateOf(targets[0])
         composeTestRule.setContent {
             VakitTheme(darkTheme = true) {
-                CompositionLocalProvider(LocalAnimationLevel provides AnimationLevel.REDUCED) {
+                CompositionLocalProvider(LocalAnimationLevel provides AnimationLevel.FULL) {
                     InteractiveTurkeyMap(
                         target = activeTarget,
                         isDarkMap = true,
@@ -412,6 +421,7 @@ class MapBoundariesAndKeylessTilesTest {
             activeTarget = t
             composeTestRule.waitForIdle()
             composeTestRule.onNodeWithTag("turkey_location_map").assertIsDisplayed()
+            composeTestRule.onNodeWithTag("turkey_map_focus_badge").assertIsDisplayed()
         }
     }
 

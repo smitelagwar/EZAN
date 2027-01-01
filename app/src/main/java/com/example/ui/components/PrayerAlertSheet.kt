@@ -6,6 +6,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -16,18 +17,18 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -60,6 +61,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -94,10 +96,9 @@ private enum class PopupViewMode {
 private val QuickReminderMinutes = listOf(5, 10, 15, 30)
 
 /**
- * Centered floating Prayer Alert Pop-up with 3 strictly bounded categories:
- * 1. VAKİTTE UYARI (Sesli / Titreşim / Sessiz + inline sound selector)
- * 2. ÖN HATIRLATMA (Toggle + progressive disclosure for minutes, mode & sound)
- * 3. SADECE BUGÜN (One-day skip override, clearly separated from permanent rules)
+ * Centered floating Prayer Alert Pop-up scoped cleanly to the requested mode:
+ * - ON_TIME: VAKİTTE UYARI (Sesli / Titreşim / Sessiz + inline sound selector)
+ * - PRE_REMINDER: VAKİT ÖNCESİ UYARI (Toggle + minutes, mode & sound selector)
  */
 @Composable
 fun PrayerAlertSheet(
@@ -110,7 +111,8 @@ fun PrayerAlertSheet(
     initialTab: PrayerAlertSheetTab = PrayerAlertSheetTab.ON_TIME,
     isFridayOgleSuppressed: Boolean = false,
     isSkippedToday: Boolean = false,
-    onToggleSkipToday: (() -> Unit)? = null
+    onToggleSkipToday: (() -> Unit)? = null,
+    onStopPreview: () -> Unit = {}
 ) {
     val green = vakitSuccessGreen()
     val isDark = LocalIsDarkTheme.current
@@ -149,7 +151,7 @@ fun PrayerAlertSheet(
         mutableStateOf(BuiltInSounds.findById(initialConfig.preReminderSoundId).category)
     }
 
-    val anyActive = (onTimeEnabled || preReminderOn) && !isSkippedToday
+    val anyActive = (if (initialTab == PrayerAlertSheetTab.ON_TIME) onTimeEnabled else preReminderOn) && !isSkippedToday
 
     // Crisp spring pop-in animation
     val popProgress = remember { Animatable(if (animLevel.allowsMotion) 0f else 1f) }
@@ -183,16 +185,22 @@ fun PrayerAlertSheet(
         )
     ) {
         SyncDialogWindowBrightness()
-        // Inside sound sub-view, hardware Back smoothly steps back to the main 3-category pop-up
+        // Inside sound sub-view, hardware Back steps cleanly back without resizing the Dialog window
         BackHandler(enabled = viewMode != PopupViewMode.MAIN) {
+            onStopPreview()
             viewMode = PopupViewMode.MAIN
         }
 
+        // Fixed full-size backdrop ensures WindowManager never resizes the native Dialog window
+        // during sub-view transitions (eliminating frame-by-frame jank when tapping "Tamam").
+        // Uses pointerInput (not clickable) so descendant semantics inside the card stay intact.
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp)
-                .widthIn(max = 420.dp),
+                .fillMaxSize()
+                .pointerInput(Unit) {
+                    detectTapGestures(onTap = { onDismiss() })
+                }
+                .padding(horizontal = 16.dp, vertical = 24.dp),
             contentAlignment = Alignment.Center
         ) {
             Surface(
@@ -202,7 +210,11 @@ fun PrayerAlertSheet(
                 shadowElevation = 20.dp,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .widthIn(max = 420.dp)
                     .heightIn(max = 640.dp)
+                    .pointerInput(Unit) {
+                        detectTapGestures { /* consume backdrop tap without merging child semantics */ }
+                    }
                     .graphicsLayer {
                         val p = popProgress.value
                         alpha = p.coerceIn(0f, 1f)
@@ -219,28 +231,29 @@ fun PrayerAlertSheet(
                         prayerType = initialConfig.prayerType,
                         prayerTimeDisplay = prayerTimeDisplay,
                         anyActive = anyActive,
-                        onBackToMain = { viewMode = PopupViewMode.MAIN },
+                        onBackToMain = {
+                            onStopPreview()
+                            viewMode = PopupViewMode.MAIN
+                        },
                         onDismiss = onDismiss
                     )
 
                     HorizontalDivider(thickness = 0.8.dp, color = dividerColor)
 
-                    // 2. BOUNDED BODY (Switches smoothly between 3-Category Main & Inline Sound Picker)
+                    // 2. BOUNDED BODY (Smooth lightweight crossfade + internal SizeTransform)
                     AnimatedContent(
                         targetState = viewMode,
                         transitionSpec = {
                             if (!animLevel.allowsMotion) {
-                                EnterTransition.None togetherWith ExitTransition.None
+                                EnterTransition.None togetherWith ExitTransition.None using SizeTransform(clip = true) { _, _ ->
+                                    tween(0)
+                                }
                             } else {
-                                val enteringSub = targetState != PopupViewMode.MAIN
-                                val enterSlide = slideInHorizontally(
-                                    tween(animLevel.duration(210, 110), easing = VakitMotionEase)
-                                ) { w -> if (enteringSub) (w * 0.24f).toInt() else -(w * 0.24f).toInt() }
-                                val exitSlide = slideOutHorizontally(
-                                    tween(animLevel.duration(150, 80), easing = FastOutSlowInEasing)
-                                ) { w -> if (enteringSub) -(w * 0.16f).toInt() else (w * 0.16f).toInt() }
-                                (enterSlide + fadeIn(tween(animLevel.duration(170, 90)))) togetherWith
-                                    (exitSlide + fadeOut(tween(animLevel.duration(110, 70))))
+                                (fadeIn(tween(animLevel.duration(150, 90), easing = FastOutSlowInEasing))) togetherWith
+                                    (fadeOut(tween(animLevel.duration(100, 60), easing = FastOutSlowInEasing))) using
+                                    SizeTransform(clip = true) { _, _ ->
+                                        tween(animLevel.duration(180, 100), easing = FastOutSlowInEasing)
+                                    }
                             }
                         },
                         modifier = Modifier
@@ -258,214 +271,207 @@ fun PrayerAlertSheet(
                         ) {
                             when (mode) {
                                 PopupViewMode.MAIN -> {
-                                    if (initialConfig.prayerType == PrayerType.OGLE && isFridayOgleSuppressed) {
-                                        Surface(
-                                            shape = RoundedCornerShape(14.dp),
-                                            color = green.copy(alpha = 0.11f),
-                                            border = BorderStroke(0.9.dp, green.copy(alpha = 0.36f)),
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Text(
-                                                text = "Cuma Cami Modu açık olduğu için Cuma günleri Öğle ezanı susturulur; diğer günler bu ayar çalışır.",
-                                                style = MaterialTheme.typography.bodySmall.copy(
-                                                    fontSize = 12.sp,
-                                                    lineHeight = 16.5.sp
-                                                ),
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
-                                            )
+                                    if (initialTab == PrayerAlertSheetTab.ON_TIME) {
+                                        if (initialConfig.prayerType == PrayerType.OGLE && isFridayOgleSuppressed) {
+                                            Surface(
+                                                shape = RoundedCornerShape(14.dp),
+                                                color = green.copy(alpha = 0.11f),
+                                                border = BorderStroke(0.9.dp, green.copy(alpha = 0.36f)),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Text(
+                                                    text = "Cuma Cami Modu açık olduğu için Cuma günleri Öğle ezanı susturulur; diğer günler bu ayar çalışır.",
+                                                    style = MaterialTheme.typography.bodySmall.copy(
+                                                        fontSize = 12.sp,
+                                                        lineHeight = 16.5.sp
+                                                    ),
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                                                )
+                                            }
                                         }
-                                    }
 
-                                    // CATEGORY 1: VAKİTTE UYARI
-                                    val onTimeStatusText = when {
-                                        !onTimeEnabled -> "Sessiz"
-                                        onTimeVibrateOnly -> "Titreşim"
-                                        else -> "Sesli"
-                                    }
-                                    val onTimeStatusColor = when {
-                                        !onTimeEnabled -> MaterialTheme.colorScheme.onSurfaceVariant
-                                        onTimeVibrateOnly -> if (isDark) VakitBrandColors.GoldStart else Color(0xFFA86B0A)
-                                        else -> green
-                                    }
-                                    PopupCategoryBox(
-                                        iconRes = R.drawable.ic_vakit_bell,
-                                        title = "VAKİTTE UYARI",
-                                        accentColor = if (onTimeEnabled) onTimeStatusColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        cardBg = cardBg,
-                                        borderColor = if (initialTab == PrayerAlertSheetTab.ON_TIME && onTimeEnabled) {
-                                            green.copy(alpha = 0.34f)
-                                        } else {
-                                            cardBorder
-                                        },
-                                        dividerColor = dividerColor,
-                                        testTag = "popup_category_on_time",
-                                        headerTrailing = {
-                                            PopupStatusPill(
-                                                label = onTimeStatusText,
-                                                accentColor = onTimeStatusColor
-                                            )
+                                        // VAKİTTE UYARI (Only shown when configuring on-time prayer alerts)
+                                        val onTimeStatusText = when {
+                                            !onTimeEnabled -> "Sessiz"
+                                            onTimeVibrateOnly -> "Titreşim"
+                                            else -> "Sesli"
                                         }
-                                    ) {
-                                        PopupSegmentedChoice(
-                                            items = listOf(
-                                                PopupChoiceItem("Sesli", R.drawable.ic_vakit_volume, "sheet_quick_sound"),
-                                                PopupChoiceItem("Titreşim", R.drawable.ic_vakit_vibrate, "sheet_quick_vibrate"),
-                                                PopupChoiceItem("Sessiz", R.drawable.ic_vakit_silent, "sheet_quick_silent")
-                                            ),
-                                            selectedIndex = when {
-                                                !onTimeEnabled -> 2
-                                                onTimeVibrateOnly -> 1
-                                                else -> 0
-                                            },
-                                            wellBg = wellBg,
-                                            onSelect = { idx ->
-                                                when (idx) {
-                                                    0 -> {
-                                                        onTimeEnabled = true
-                                                        onTimeVibrateOnly = false
-                                                    }
-                                                    1 -> {
-                                                        onTimeEnabled = true
-                                                        onTimeVibrateOnly = true
-                                                    }
-                                                    else -> {
-                                                        onTimeEnabled = false
+                                        val onTimeStatusColor = when {
+                                            !onTimeEnabled -> MaterialTheme.colorScheme.onSurfaceVariant
+                                            onTimeVibrateOnly -> if (isDark) VakitBrandColors.GoldStart else Color(0xFFA86B0A)
+                                            else -> green
+                                        }
+                                        PopupCategoryBox(
+                                            iconRes = R.drawable.ic_vakit_bell,
+                                            title = "VAKİTTE UYARI",
+                                            accentColor = if (onTimeEnabled) onTimeStatusColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            cardBg = cardBg,
+                                            borderColor = if (onTimeEnabled) green.copy(alpha = 0.34f) else cardBorder,
+                                            dividerColor = dividerColor,
+                                            testTag = "popup_category_on_time",
+                                            headerTrailing = {
+                                                PopupStatusPill(
+                                                    label = onTimeStatusText,
+                                                    accentColor = onTimeStatusColor
+                                                )
+                                            }
+                                        ) {
+                                            PopupSegmentedChoice(
+                                                items = listOf(
+                                                    PopupChoiceItem("Sesli", R.drawable.ic_vakit_volume, "sheet_quick_sound"),
+                                                    PopupChoiceItem("Titreşim", R.drawable.ic_vakit_vibrate, "sheet_quick_vibrate"),
+                                                    PopupChoiceItem("Sessiz", R.drawable.ic_vakit_silent, "sheet_quick_silent")
+                                                ),
+                                                selectedIndex = when {
+                                                    !onTimeEnabled -> 2
+                                                    onTimeVibrateOnly -> 1
+                                                    else -> 0
+                                                },
+                                                wellBg = wellBg,
+                                                onSelect = { idx ->
+                                                    when (idx) {
+                                                        0 -> {
+                                                            onTimeEnabled = true
+                                                            onTimeVibrateOnly = false
+                                                        }
+                                                        1 -> {
+                                                            onTimeEnabled = true
+                                                            onTimeVibrateOnly = true
+                                                        }
+                                                        else -> {
+                                                            onTimeEnabled = false
+                                                        }
                                                     }
                                                 }
-                                            }
-                                        )
+                                            )
 
-                                        AnimatedVisibility(
-                                            visible = onTimeEnabled && !onTimeVibrateOnly,
-                                            enter = if (animLevel.allowsMotion) {
-                                                expandVertically(tween(animLevel.duration(200, 100))) +
-                                                    fadeIn(tween(animLevel.duration(160, 80)))
-                                            } else EnterTransition.None,
-                                            exit = if (animLevel.allowsMotion) {
-                                                shrinkVertically(tween(animLevel.duration(160, 80))) +
-                                                    fadeOut(tween(animLevel.duration(120, 70)))
-                                            } else ExitTransition.None
-                                        ) {
-                                            val currentSound = BuiltInSounds.findById(onTimeSoundId)
-                                            Column {
-                                                HorizontalDivider(
-                                                    modifier = Modifier.padding(vertical = 6.dp),
-                                                    thickness = 0.6.dp,
-                                                    color = dividerColor
-                                                )
-                                                PopupSoundSummaryRow(
-                                                    soundTitle = currentSound.title,
-                                                    categoryLabel = if (currentSound.category == SoundCategory.EZAN) "Ezan" else "Zil",
-                                                    isPlaying = playingSoundId == currentSound.id,
-                                                    onTogglePreview = { onToggleBuiltInPreview(currentSound.id) },
-                                                    onOpenPicker = { viewMode = PopupViewMode.ON_TIME_SOUND },
-                                                    rowTag = "popup_on_time_sound_row",
-                                                    previewTag = "popup_on_time_preview_btn"
-                                                )
-                                            }
-                                        }
-                                    }
-
-                                    // CATEGORY 2: ÖN HATIRLATMA
-                                    PopupCategoryBox(
-                                        iconRes = R.drawable.ic_vakit_clock,
-                                        title = "ÖN HATIRLATMA",
-                                        subtitle = if (preReminderOn) null else "Kapalı",
-                                        accentColor = if (preReminderOn) green else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        cardBg = cardBg,
-                                        borderColor = if (preReminderOn || initialTab == PrayerAlertSheetTab.PRE_REMINDER) {
-                                            green.copy(alpha = if (preReminderOn) 0.40f else 0.30f)
-                                        } else {
-                                            cardBorder
-                                        },
-                                        dividerColor = dividerColor,
-                                        showHeaderDivider = preReminderOn,
-                                        testTag = "popup_category_pre_reminder",
-                                        headerTrailing = {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            AnimatedVisibility(
+                                                visible = onTimeEnabled && !onTimeVibrateOnly,
+                                                enter = if (animLevel.allowsMotion) {
+                                                    expandVertically(tween(animLevel.duration(200, 100))) +
+                                                        fadeIn(tween(animLevel.duration(160, 80)))
+                                                } else EnterTransition.None,
+                                                exit = if (animLevel.allowsMotion) {
+                                                    shrinkVertically(tween(animLevel.duration(160, 80))) +
+                                                        fadeOut(tween(animLevel.duration(120, 70)))
+                                                } else ExitTransition.None
                                             ) {
-                                                if (preReminderOn) {
-                                                    PopupStatusPill(
-                                                        label = "$reminderMinutes dk",
-                                                        accentColor = green
+                                                val currentSound = BuiltInSounds.findById(onTimeSoundId)
+                                                Column {
+                                                    HorizontalDivider(
+                                                        modifier = Modifier.padding(vertical = 6.dp),
+                                                        thickness = 0.6.dp,
+                                                        color = dividerColor
+                                                    )
+                                                    PopupSoundSummaryRow(
+                                                        soundTitle = currentSound.title,
+                                                        categoryLabel = if (currentSound.category == SoundCategory.EZAN) "Ezan" else "Zil",
+                                                        isPlaying = playingSoundId == currentSound.id,
+                                                        onTogglePreview = { onToggleBuiltInPreview(currentSound.id) },
+                                                        onOpenPicker = { viewMode = PopupViewMode.ON_TIME_SOUND },
+                                                        rowTag = "popup_on_time_sound_row",
+                                                        previewTag = "popup_on_time_preview_btn"
                                                     )
                                                 }
-                                                VakitSwitch(
-                                                    checked = preReminderOn,
-                                                    onCheckedChange = { preReminderOn = it },
-                                                    modifier = Modifier.testTag("sheet_pre_reminder_switch")
-                                                )
                                             }
                                         }
-                                    ) {
-                                        AnimatedVisibility(
-                                            visible = preReminderOn,
-                                            enter = if (animLevel.allowsMotion) {
-                                                expandVertically(tween(animLevel.duration(220, 110))) +
-                                                    fadeIn(tween(animLevel.duration(170, 90)))
-                                            } else EnterTransition.None,
-                                            exit = if (animLevel.allowsMotion) {
-                                                shrinkVertically(tween(animLevel.duration(170, 90))) +
-                                                    fadeOut(tween(animLevel.duration(120, 70)))
-                                            } else ExitTransition.None
-                                        ) {
-                                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                                VakitIosMinuteSlider(
-                                                    options = QuickReminderMinutes,
-                                                    selectedMinutes = reminderMinutes,
-                                                    onSelectMinutes = { reminderMinutes = it },
-                                                    title = "Süre",
-                                                    valueFormatter = { "$it dk önce" },
-                                                    trackTestTag = "sheet_pre_minute_slider",
-                                                    optionTestTags = QuickReminderMinutes.map { "reminder_chip_$it" }
-                                                )
-
-                                                PopupSegmentedChoice(
-                                                    items = listOf(
-                                                        PopupChoiceItem("Sesli", R.drawable.ic_vakit_volume, "sheet_pre_mode_sound"),
-                                                        PopupChoiceItem("Titreşim", R.drawable.ic_vakit_vibrate, "sheet_pre_mode_vibrate")
-                                                    ),
-                                                    selectedIndex = if (preReminderVibrateOnly) 1 else 0,
-                                                    wellBg = wellBg,
-                                                    onSelect = { idx -> preReminderVibrateOnly = idx == 1 }
-                                                )
-
-                                                AnimatedVisibility(
-                                                    visible = !preReminderVibrateOnly,
-                                                    enter = if (animLevel.allowsMotion) {
-                                                        expandVertically(tween(animLevel.duration(190, 90))) +
-                                                            fadeIn(tween(animLevel.duration(150, 80)))
-                                                    } else EnterTransition.None,
-                                                    exit = if (animLevel.allowsMotion) {
-                                                        shrinkVertically(tween(animLevel.duration(150, 80))) +
-                                                            fadeOut(tween(animLevel.duration(110, 70)))
-                                                    } else ExitTransition.None
+                                    } else {
+                                        // VAKİT ÖNCESİ UYARI (Only shown when opened from "Vakit Öncesi Uyarılar")
+                                        PopupCategoryBox(
+                                            iconRes = R.drawable.ic_vakit_clock,
+                                            title = "VAKİT ÖNCESİ UYARI",
+                                            subtitle = if (preReminderOn) null else "Kapalı",
+                                            accentColor = if (preReminderOn) green else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            cardBg = cardBg,
+                                            borderColor = if (preReminderOn) green.copy(alpha = 0.40f) else cardBorder,
+                                            dividerColor = dividerColor,
+                                            showHeaderDivider = preReminderOn,
+                                            testTag = "popup_category_pre_reminder",
+                                            headerTrailing = {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                                 ) {
-                                                    val preSound = BuiltInSounds.findById(preReminderSoundId)
-                                                    Column {
-                                                        HorizontalDivider(
-                                                            modifier = Modifier.padding(bottom = 10.dp),
-                                                            thickness = 0.6.dp,
-                                                            color = dividerColor
+                                                    if (preReminderOn) {
+                                                        PopupStatusPill(
+                                                            label = "$reminderMinutes dk",
+                                                            accentColor = green
                                                         )
-                                                        PopupSoundSummaryRow(
-                                                            soundTitle = preSound.title,
-                                                            categoryLabel = if (preSound.category == SoundCategory.EZAN) "Ezan" else "Zil",
-                                                            isPlaying = playingSoundId == preSound.id,
-                                                            onTogglePreview = { onToggleBuiltInPreview(preSound.id) },
-                                                            onOpenPicker = { viewMode = PopupViewMode.PRE_REMINDER_SOUND },
-                                                            rowTag = "popup_pre_sound_row",
-                                                            previewTag = "popup_pre_preview_btn"
-                                                        )
+                                                    }
+                                                    VakitSwitch(
+                                                        checked = preReminderOn,
+                                                        onCheckedChange = { preReminderOn = it },
+                                                        modifier = Modifier.testTag("sheet_pre_reminder_switch")
+                                                    )
+                                                }
+                                            }
+                                        ) {
+                                            AnimatedVisibility(
+                                                visible = preReminderOn,
+                                                enter = if (animLevel.allowsMotion) {
+                                                    expandVertically(tween(animLevel.duration(220, 110))) +
+                                                        fadeIn(tween(animLevel.duration(170, 90)))
+                                                } else EnterTransition.None,
+                                                exit = if (animLevel.allowsMotion) {
+                                                    shrinkVertically(tween(animLevel.duration(170, 90))) +
+                                                        fadeOut(tween(animLevel.duration(120, 70)))
+                                                } else ExitTransition.None
+                                            ) {
+                                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                    VakitIosMinuteSlider(
+                                                        options = QuickReminderMinutes,
+                                                        selectedMinutes = reminderMinutes,
+                                                        onSelectMinutes = { reminderMinutes = it },
+                                                        title = "Süre",
+                                                        valueFormatter = { "$it dk önce" },
+                                                        trackTestTag = "sheet_pre_minute_slider",
+                                                        optionTestTags = QuickReminderMinutes.map { "reminder_chip_$it" }
+                                                    )
+
+                                                    PopupSegmentedChoice(
+                                                        items = listOf(
+                                                            PopupChoiceItem("Sesli", R.drawable.ic_vakit_volume, "sheet_pre_mode_sound"),
+                                                            PopupChoiceItem("Titreşim", R.drawable.ic_vakit_vibrate, "sheet_pre_mode_vibrate")
+                                                        ),
+                                                        selectedIndex = if (preReminderVibrateOnly) 1 else 0,
+                                                        wellBg = wellBg,
+                                                        onSelect = { idx -> preReminderVibrateOnly = idx == 1 }
+                                                    )
+
+                                                    AnimatedVisibility(
+                                                        visible = !preReminderVibrateOnly,
+                                                        enter = if (animLevel.allowsMotion) {
+                                                            expandVertically(tween(animLevel.duration(190, 90))) +
+                                                                fadeIn(tween(animLevel.duration(150, 80)))
+                                                        } else EnterTransition.None,
+                                                        exit = if (animLevel.allowsMotion) {
+                                                            shrinkVertically(tween(animLevel.duration(150, 80))) +
+                                                                fadeOut(tween(animLevel.duration(110, 70)))
+                                                        } else ExitTransition.None
+                                                    ) {
+                                                        val preSound = BuiltInSounds.findById(preReminderSoundId)
+                                                        Column {
+                                                            HorizontalDivider(
+                                                                modifier = Modifier.padding(bottom = 10.dp),
+                                                                thickness = 0.6.dp,
+                                                                color = dividerColor
+                                                            )
+                                                            PopupSoundSummaryRow(
+                                                                soundTitle = preSound.title,
+                                                                categoryLabel = if (preSound.category == SoundCategory.EZAN) "Ezan" else "Zil",
+                                                                isPlaying = playingSoundId == preSound.id,
+                                                                onTogglePreview = { onToggleBuiltInPreview(preSound.id) },
+                                                                onOpenPicker = { viewMode = PopupViewMode.PRE_REMINDER_SOUND },
+                                                                rowTag = "popup_pre_sound_row",
+                                                                previewTag = "popup_pre_preview_btn"
+                                                            )
+                                                        }
                                                     }
                                                 }
                                             }
                                         }
                                     }
-
                                 }
 
                                 PopupViewMode.ON_TIME_SOUND -> {
@@ -539,23 +545,27 @@ fun PrayerAlertSheet(
 
                             Button(
                                 onClick = {
-                                    val resolvedMode = when {
-                                        !onTimeEnabled -> AlertMode.SILENT
-                                        onTimeVibrateOnly -> AlertMode.VIBRATE
-                                        else -> AlertMode.SOUND
-                                    }
-                                    val resolvedPreMode = if (preReminderVibrateOnly) AlertMode.VIBRATE else AlertMode.SOUND
-                                    onSave(
+                                    val updated = if (initialTab == PrayerAlertSheetTab.ON_TIME) {
+                                        val resolvedMode = when {
+                                            !onTimeEnabled -> AlertMode.SILENT
+                                            onTimeVibrateOnly -> AlertMode.VIBRATE
+                                            else -> AlertMode.SOUND
+                                        }
                                         initialConfig.copy(
                                             alertMode = resolvedMode,
                                             soundId = onTimeSoundId,
                                             customRingtoneUri = null,
-                                            customRingtoneName = null,
+                                            customRingtoneName = null
+                                        )
+                                    } else {
+                                        val resolvedPreMode = if (preReminderVibrateOnly) AlertMode.VIBRATE else AlertMode.SOUND
+                                        initialConfig.copy(
                                             preReminderMinutes = if (preReminderOn) reminderMinutes else 0,
                                             preReminderMode = resolvedPreMode,
                                             preReminderSoundId = preReminderSoundId
                                         )
-                                    )
+                                    }
+                                    onSave(updated)
                                     onDismiss()
                                 },
                                 shape = RoundedCornerShape(14.dp),
@@ -576,7 +586,10 @@ fun PrayerAlertSheet(
                             }
                         } else {
                             Button(
-                                onClick = { viewMode = PopupViewMode.MAIN },
+                                onClick = {
+                                    onStopPreview()
+                                    viewMode = PopupViewMode.MAIN
+                                },
                                 shape = RoundedCornerShape(14.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = if (isDark) VakitBrandColors.GunPaper else MaterialTheme.colorScheme.onSurface,
@@ -667,7 +680,7 @@ private fun PopupHeaderBar(
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = if (viewMode == PopupViewMode.ON_TIME_SOUND) "Vakit Sesi" else "Ön Hatırlatma Sesi",
+                    text = if (viewMode == PopupViewMode.ON_TIME_SOUND) "Vakit Sesi" else "Vakit Öncesi Sesi",
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,

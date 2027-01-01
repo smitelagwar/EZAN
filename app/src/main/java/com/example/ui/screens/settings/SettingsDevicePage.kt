@@ -72,11 +72,11 @@ internal fun SettingsDevicePage(
     onSync30Days: () -> Unit = {},
     onOpenSoundSettings: () -> Unit = {},
     onSendTestNotification: () -> Unit = {},
+    onToggleOemStepCompleted: (String, Boolean) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val green = vakitSuccessGreen()
     val animLevel = LocalAnimationLevel.current
-    var showOemGuide by rememberSaveable { mutableStateOf(false) }
     var showResetDialog by rememberSaveable { mutableStateOf(false) }
     val healthReport = EzanHealthChecker.evaluate(state)
 
@@ -118,6 +118,19 @@ internal fun SettingsDevicePage(
                         }
                     },
                     onRunLiveTest = onSendTestNotification
+                )
+            }
+        }
+
+        // 0b. Brand-specific interactive background guide (Xiaomi / Samsung / Huawei / Oppo / Vivo)
+        item(key = "device_oem_guide") {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                SettingsSectionHeader("Markaya Özel Arka Plan Rehberi")
+                OemBackgroundGuideCard(
+                    detectedProfile = state.oemBatteryProfile,
+                    completedStepIds = state.preferences.completedOemSteps,
+                    onToggleStepCompleted = onToggleOemStepCompleted,
+                    onOpenAppBatteryDetails = onOpenAppBatteryDetails
                 )
             }
         }
@@ -204,98 +217,6 @@ internal fun SettingsDevicePage(
                         onAction = {},
                         testTag = "compat_boot_status"
                     )
-
-                    // Collapsible OEM Battery Guide inside the same clean Permissions group
-                    val oem = state.oemBatteryProfile
-                    SettingsDivider(insetToText = true)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = SettingsGrid.MinRowHeight)
-                            .clickable { showOemGuide = !showOemGuide }
-                            .padding(horizontal = SettingsGrid.CardHorizontal, vertical = 10.dp)
-                            .testTag("battery_oem_guide_toggle"),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        SettingsLeadingIcon(iconRes = R.drawable.ic_vakit_info)
-                        Spacer(modifier = Modifier.width(SettingsGrid.IconGap))
-                        Text(
-                            text = "${oem.displayName} Pil Rehberi",
-                            style = MaterialTheme.typography.titleSmall.copy(
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Medium
-                            ),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Icon(
-                            painter = painterResource(
-                                if (showOemGuide) R.drawable.ic_vakit_chevron_down else R.drawable.ic_vakit_chevron_right
-                            ),
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-
-                    AnimatedVisibility(
-                        visible = showOemGuide,
-                        enter = if (animLevel.allowsMotion) {
-                            expandVertically(tween(animLevel.duration(210, 110))) + fadeIn(tween(animLevel.duration(170, 90)))
-                        } else EnterTransition.None,
-                        exit = if (animLevel.allowsMotion) {
-                            shrinkVertically(tween(animLevel.duration(170, 90))) + fadeOut(tween(animLevel.duration(130, 80)))
-                        } else ExitTransition.None
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(
-                                    start = SettingsGrid.CardHorizontal,
-                                    end = SettingsGrid.CardHorizontal,
-                                    bottom = 14.dp
-                                ),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            oem.steps.forEachIndexed { idx, step ->
-                                Row(verticalAlignment = Alignment.Top) {
-                                    Text(
-                                        text = "${idx + 1}.",
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                        color = green,
-                                        modifier = Modifier.width(20.dp)
-                                    )
-                                    Text(
-                                        text = step,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable(onClick = onOpenAppBatteryDetails)
-                                    .testTag("battery_open_app_info_btn")
-                            ) {
-                                Box(
-                                    modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.battery_open_app_info),
-                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                            }
-                        }
-                    }
                 }
             }
         }

@@ -227,29 +227,46 @@ class ShortcutsAndLiveUpdatesTest {
         assertNull(postedPrivate.publicVersion)
         assertEquals(0, postedPrivate.actions?.size ?: 0)
 
-        // 3. COMPACT style with lockscreen ON uses silent IMPORTANCE_DEFAULT lockscreen channel
+        // 3. COMPACT style with lockscreen ON and default pin-to-top ON uses promoted top channel
         val compactPrefs = progressPrefs.copy(
             mutedUntilDateIso = today.dateIso,
             liveNotificationStyle = LiveNotificationStyle.COMPACT,
             liveNotificationShowQuickActions = true,
-            liveNotificationShowOnLockScreen = true
+            liveNotificationShowOnLockScreen = true,
+            liveNotificationPinToTop = true
         )
         assertTrue(LiveCountdownNotificationHelper.syncNotification(context, compactPrefs, today, tomorrow, now))
         val postedCompact = shadowNm.getNotification(LiveCountdownNotificationHelper.NOTIFICATION_ID_LIVE_COUNTDOWN)!!
-        assertEquals(LiveCountdownNotificationHelper.CHANNEL_LIVE_LOCKSCREEN, postedCompact.channelId)
+        assertEquals(LiveCountdownNotificationHelper.CHANNEL_LIVE_UPDATE_PROMOTED, postedCompact.channelId)
+        assertEquals("0000", postedCompact.sortKey)
         assertEquals(NotificationCompat.VISIBILITY_PUBLIC, postedCompact.visibility)
         assertNotNull(postedCompact.publicVersion)
+        assertEquals("Sesleri Aç", postedCompact.actions[0].title.toString())
+
+        // 3b. COMPACT style with lockscreen ON and pin-to-top OFF falls back to silent IMPORTANCE_DEFAULT lockscreen channel
+        assertTrue(
+            LiveCountdownNotificationHelper.syncNotification(
+                context,
+                compactPrefs.copy(liveNotificationPinToTop = false),
+                today,
+                tomorrow,
+                now
+            )
+        )
+        val postedCompactStandard = shadowNm.getNotification(LiveCountdownNotificationHelper.NOTIFICATION_ID_LIVE_COUNTDOWN)!!
+        assertEquals(LiveCountdownNotificationHelper.CHANNEL_LIVE_LOCKSCREEN, postedCompactStandard.channelId)
+        assertNull(postedCompactStandard.sortKey)
         val lockscreenChannel = nm.getNotificationChannel(LiveCountdownNotificationHelper.CHANNEL_LIVE_LOCKSCREEN)
         assertNotNull(lockscreenChannel)
         assertEquals(NotificationManager.IMPORTANCE_DEFAULT, lockscreenChannel!!.importance)
         assertNull("Lockscreen channel must remain silent", lockscreenChannel.sound)
-        assertEquals("Sesleri Aç", postedCompact.actions[0].title.toString())
 
-        // 4. DAILY_SCHEDULE style with lockscreen ON also uses lockscreen-visible channel
+        // 4. DAILY_SCHEDULE style with lockscreen ON and pin-to-top OFF uses lockscreen-visible channel with large schedule view
         val schedulePrefs = progressPrefs.copy(
             liveNotificationStyle = LiveNotificationStyle.DAILY_SCHEDULE,
             liveNotificationShowCity = false,
-            liveNotificationShowOnLockScreen = true
+            liveNotificationShowOnLockScreen = true,
+            liveNotificationPinToTop = false
         )
         assertTrue(LiveCountdownNotificationHelper.syncNotification(context, schedulePrefs, today, tomorrow, now))
         val postedSchedule = shadowNm.getNotification(LiveCountdownNotificationHelper.NOTIFICATION_ID_LIVE_COUNTDOWN)!!
