@@ -92,14 +92,18 @@ fun HomePullUpQuickTriggerBar(
     val scope = rememberCoroutineScope()
 
     val thresholdPx = with(density) { 68.dp.toPx() }
+    val maxLiftPx = with(density) { 40.dp.toPx() }
     val pullAnim = remember { Animatable(0f) }
     var rawPullPx by remember { mutableFloatStateOf(0f) }
     var isDragging by remember { mutableStateOf(false) }
     var thresholdCrossed by remember { mutableStateOf(false) }
 
-    val progress = (pullAnim.value / thresholdPx).coerceIn(0f, 1.35f)
-    val clampedProgress = progress.coerceIn(0f, 1f)
-    val isArmed = progress >= 1f
+    // Derived boolean flips ONLY ONCE when crossing the threshold — zero recompositions per drag pixel!
+    val isArmed by remember(thresholdPx) {
+        androidx.compose.runtime.derivedStateOf {
+            pullAnim.value >= thresholdPx
+        }
+    }
 
     LaunchedEffect(isArmed, isDragging) {
         if (isDragging && isArmed && !thresholdCrossed) {
@@ -116,7 +120,7 @@ fun HomePullUpQuickTriggerBar(
             hasActiveMute -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.14f)
             else -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f)
         },
-        animationSpec = if (animLevel.allowsMotion) tween(160) else snap(),
+        animationSpec = if (animLevel.allowsMotion) tween(140) else snap(),
         label = "quick_pull_pill_bg"
     )
     val accentTint by animateColorAsState(
@@ -125,14 +129,15 @@ fun HomePullUpQuickTriggerBar(
             hasActiveMute -> MaterialTheme.colorScheme.tertiary
             else -> MaterialTheme.colorScheme.onSurfaceVariant
         },
-        animationSpec = if (animLevel.allowsMotion) tween(160) else snap(),
+        animationSpec = if (animLevel.allowsMotion) tween(140) else snap(),
         label = "quick_pull_accent"
     )
-    val pillScale by animateFloatAsState(
-        targetValue = if (isArmed && animLevel.allowsRichMotion && !isLightweight) 1.045f else 1f,
-        animationSpec = spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMedium),
+    val pillScaleState = animateFloatAsState(
+        targetValue = if (isArmed && animLevel.allowsRichMotion && !isLightweight) 1.05f else 1f,
+        animationSpec = spring(dampingRatio = 0.64f, stiffness = 520f),
         label = "quick_pull_scale"
     )
+    val triggerInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
 
     Box(
         modifier = modifier
@@ -167,7 +172,7 @@ fun HomePullUpQuickTriggerBar(
                             if (animLevel.allowsMotion && !isLightweight) {
                                 pullAnim.animateTo(
                                     0f,
-                                    spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium)
+                                    spring(dampingRatio = 0.70f, stiffness = 480f)
                                 )
                             } else {
                                 pullAnim.snapTo(0f)
@@ -185,11 +190,14 @@ fun HomePullUpQuickTriggerBar(
                     }
                 )
             }
-            .clickable(onClick = onOpenQuickDrawer)
+            .clickable(
+                interactionSource = triggerInteraction,
+                indication = null,
+                onClick = onOpenQuickDrawer
+            )
             .testTag("home_quick_pull_handle"),
         contentAlignment = Alignment.Center
     ) {
-        val liftPx = (pullAnim.value * 0.42f).coerceAtMost(with(density) { 40.dp.toPx() })
         Surface(
             shape = CircleShape,
             color = pillColor,
@@ -197,24 +205,29 @@ fun HomePullUpQuickTriggerBar(
                 width = if (isArmed || hasActiveMute) 1.dp else 0.7.dp,
                 color = accentTint.copy(alpha = if (isArmed) 0.55f else 0.25f)
             ),
-            modifier = Modifier.graphicsLayer {
-                translationY = -liftPx
-                scaleX = pillScale
-                scaleY = pillScale
-            }
+            modifier = Modifier
+                .vakitPressScale(triggerInteraction, pressedScale = 0.96f)
+                .graphicsLayer {
+                    val liftPx = (pullAnim.value * 0.42f).coerceAtMost(maxLiftPx)
+                    translationY = -liftPx
+                    val s = pillScaleState.value
+                    scaleX = s
+                    scaleY = s
+                }
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Live Telegram-style elastic progress ring around an upward indicator
+                // Live Telegram-style elastic progress ring rendered strictly in DrawScope
                 Box(
                     modifier = Modifier.size(18.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Canvas(modifier = Modifier.size(18.dp)) {
                         val stroke = 2.dp.toPx()
+                        val clampedProgress = (pullAnim.value / thresholdPx).coerceIn(0f, 1f)
                         drawArc(
                             color = accentTint.copy(alpha = 0.20f),
                             startAngle = -90f,
@@ -241,7 +254,8 @@ fun HomePullUpQuickTriggerBar(
                         modifier = Modifier
                             .size(10.dp)
                             .graphicsLayer {
-                                rotationZ = if (isArmed) 0f else 180f * (1f - clampedProgress * 0.25f)
+                                val clamped = (pullAnim.value / thresholdPx).coerceIn(0f, 1f)
+                                rotationZ = if (isArmed) 0f else 180f * (1f - clamped * 0.25f)
                             }
                     )
                 }
@@ -511,15 +525,21 @@ private fun QuickControlTile(
     modifier: Modifier = Modifier
 ) {
     val animLevel = LocalAnimationLevel.current
+    val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val bg by animateColorAsState(
         targetValue = if (active) activeTint.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainerHigh,
-        animationSpec = if (animLevel.allowsMotion) tween(160) else snap(),
+        animationSpec = if (animLevel.allowsMotion) tween(140) else snap(),
         label = "quick_tile_bg_$testTag"
     )
     val border by animateColorAsState(
         targetValue = if (active) activeTint.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
-        animationSpec = if (animLevel.allowsMotion) tween(160) else snap(),
+        animationSpec = if (animLevel.allowsMotion) tween(140) else snap(),
         label = "quick_tile_border_$testTag"
+    )
+    val iconTint by animateColorAsState(
+        targetValue = if (active) activeTint else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = if (animLevel.allowsMotion) tween(140) else snap(),
+        label = "quick_tile_tint_$testTag"
     )
 
     Surface(
@@ -528,8 +548,13 @@ private fun QuickControlTile(
         border = BorderStroke(if (active) 1.2.dp else 0.75.dp, border),
         modifier = modifier
             .heightIn(min = 80.dp)
+            .vakitPressScale(interaction, pressedScale = 0.95f)
             .clip(RoundedCornerShape(18.dp))
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = interaction,
+                indication = androidx.compose.material3.ripple(),
+                onClick = onClick
+            )
             .testTag(testTag)
     ) {
         Column(
@@ -542,7 +567,7 @@ private fun QuickControlTile(
             Icon(
                 painter = painterResource(iconRes),
                 contentDescription = null,
-                tint = if (active) activeTint else MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = iconTint,
                 modifier = Modifier.size(20.dp)
             )
             Text(
@@ -559,7 +584,7 @@ private fun QuickControlTile(
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                color = if (active) activeTint else MaterialTheme.colorScheme.onSurfaceVariant,
+                color = iconTint,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -579,10 +604,16 @@ private fun QuickCompactToggleCard(
 ) {
     val green = vakitSuccessGreen()
     val animLevel = LocalAnimationLevel.current
+    val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val bg by animateColorAsState(
         targetValue = if (active) green.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceContainerHigh,
-        animationSpec = if (animLevel.allowsMotion) tween(160) else snap(),
+        animationSpec = if (animLevel.allowsMotion) tween(140) else snap(),
         label = "quick_compact_bg_$testTag"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (active) green.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
+        animationSpec = if (animLevel.allowsMotion) tween(140) else snap(),
+        label = "quick_compact_border_$testTag"
     )
 
     Surface(
@@ -590,12 +621,17 @@ private fun QuickCompactToggleCard(
         color = bg,
         border = BorderStroke(
             width = if (active) 1.dp else 0.75.dp,
-            color = if (active) green.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
+            color = borderColor
         ),
         modifier = modifier
             .heightIn(min = 58.dp)
+            .vakitPressScale(interaction, pressedScale = 0.96f)
             .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = interaction,
+                indication = androidx.compose.material3.ripple(),
+                onClick = onClick
+            )
             .testTag(testTag)
     ) {
         Row(

@@ -10,13 +10,9 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.scaleIn
@@ -24,7 +20,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -49,7 +44,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -364,11 +359,9 @@ private fun SilencePulseEmblem(
     allowsRichMotion: Boolean,
     allowsMotion: Boolean
 ) {
-    val ring1Progress: Float
-    val ring2Progress: Float
-    if (isPlaying && allowsRichMotion) {
+    val p1State: State<Float>? = if (isPlaying && allowsRichMotion) {
         val infinite = rememberInfiniteTransition(label = "silence_pulse")
-        val p1 by infinite.animateFloat(
+        infinite.animateFloat(
             initialValue = 0f,
             targetValue = 1f,
             animationSpec = infiniteRepeatable(
@@ -377,11 +370,8 @@ private fun SilencePulseEmblem(
             ),
             label = "silence_ring_1"
         )
-        ring1Progress = p1
-        ring2Progress = (p1 + 0.5f) % 1f
     } else {
-        ring1Progress = 0.42f
-        ring2Progress = -1f
+        null
     }
 
     Box(
@@ -393,7 +383,9 @@ private fun SilencePulseEmblem(
             val maxRadius = size.minDimension * 0.49f
             val baseRadius = size.minDimension * 0.28f
 
-            if (isPlaying && allowsRichMotion) {
+            if (p1State != null) {
+                val ring1Progress = p1State.value
+                val ring2Progress = (ring1Progress + 0.5f) % 1f
                 val r1 = baseRadius + (maxRadius - baseRadius) * ring1Progress
                 val a1 = (1f - ring1Progress).coerceIn(0f, 1f) * 0.34f
                 drawCircle(
@@ -501,18 +493,7 @@ private fun GiantSilenceActionButton(
     isElderly: Boolean,
     onSilence: () -> Unit
 ) {
-    val animLevel = LocalAnimationLevel.current
     val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed && animLevel.allowsRichMotion) 0.965f else 1f,
-        animationSpec = if (animLevel.allowsRichMotion) {
-            spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium)
-        } else {
-            snap()
-        },
-        label = "giant_silence_btn_scale"
-    )
 
     val labelText = if (isCompletedNaturally) {
         stringResource(R.string.silence_screen_completed)
@@ -528,10 +509,7 @@ private fun GiantSilenceActionButton(
             .fillMaxWidth()
             .widthIn(max = 420.dp)
             .height(if (isElderly) 104.dp else 94.dp)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
+            .vakitPressScale(interactionSource, pressedScale = 0.965f)
             .clip(RoundedCornerShape(30.dp))
             .semantics { contentDescription = cdText }
             .clickable(

@@ -1,7 +1,15 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -53,6 +61,8 @@ import com.example.R
 import com.example.domain.DiyanetPrayerCalculator
 import com.example.model.DailyPrayerTimes
 import com.example.ui.VakitUiState
+import com.example.ui.components.VakitMotionEase
+import com.example.ui.theme.LocalAnimationLevel
 import com.example.ui.theme.LocalElderlyReadingMode
 import com.example.ui.theme.TabularCompactTimeStyle
 import java.util.Calendar
@@ -149,16 +159,38 @@ fun ImsakiyeScreen(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        if (selectedTab == 0) {
-            MonthlyTimetableView(
-                year = state.imsakiyeYear,
-                month = state.imsakiyeMonth,
-                todayIso = state.todayIso,
-                days = state.monthlyTimes,
-                onShiftMonth = onShiftMonth
-            )
-        } else {
-            ReligiousHolidaysView(holidays = state.holidays)
+        val animLevel = LocalAnimationLevel.current
+        AnimatedContent(
+            targetState = selectedTab,
+            transitionSpec = {
+                if (!animLevel.allowsMotion) {
+                    EnterTransition.None togetherWith ExitTransition.None
+                } else if (!animLevel.allowsRichMotion) {
+                    fadeIn(tween(110)) togetherWith fadeOut(tween(80))
+                } else {
+                    val dir = if (targetState > initialState) 1 else -1
+                    (slideInHorizontally(tween(190, easing = VakitMotionEase)) { (it * 0.12f * dir).toInt() } +
+                        fadeIn(tween(170))) togetherWith
+                        (slideOutHorizontally(tween(140, easing = VakitMotionEase)) { (-it * 0.10f * dir).toInt() } +
+                            fadeOut(tween(120)))
+                }
+            },
+            label = "imsakiye_tab_content",
+            modifier = Modifier.weight(1f)
+        ) { tab ->
+            Column(modifier = Modifier.fillMaxSize()) {
+                if (tab == 0) {
+                    MonthlyTimetableView(
+                        year = state.imsakiyeYear,
+                        month = state.imsakiyeMonth,
+                        todayIso = state.todayIso,
+                        days = state.monthlyTimes,
+                        onShiftMonth = onShiftMonth
+                    )
+                } else {
+                    ReligiousHolidaysView(holidays = state.holidays)
+                }
+            }
         }
     }
 }
@@ -289,14 +321,35 @@ private fun MonthlyTimetableView(
                 modifier = Modifier.size(20.dp)
             )
         }
-        Text(
-            text = DiyanetPrayerCalculator.monthYearLabel(year, month),
-            style = MaterialTheme.typography.titleMedium.copy(
-                fontSize = if (elderlyMode) 20.sp else 16.sp,
-                fontWeight = FontWeight.Bold
-            ),
-            color = MaterialTheme.colorScheme.onBackground
-        )
+        val animLevel = LocalAnimationLevel.current
+        AnimatedContent(
+            targetState = year * 12 + month,
+            transitionSpec = {
+                if (!animLevel.allowsMotion) {
+                    EnterTransition.None togetherWith ExitTransition.None
+                } else if (!animLevel.allowsRichMotion) {
+                    fadeIn(tween(100)) togetherWith fadeOut(tween(80))
+                } else {
+                    val dir = if (targetState > initialState) 1 else -1
+                    (slideInHorizontally(tween(160, easing = VakitMotionEase)) { (it * 0.24f * dir).toInt() } +
+                        fadeIn(tween(150))) togetherWith
+                        (slideOutHorizontally(tween(110, easing = VakitMotionEase)) { (-it * 0.20f * dir).toInt() } +
+                            fadeOut(tween(100)))
+                }
+            },
+            label = "imsakiye_month_label"
+        ) { monthKey ->
+            val displayMonth = ((monthKey - 1) % 12) + 1
+            val displayYear = (monthKey - displayMonth) / 12
+            Text(
+                text = DiyanetPrayerCalculator.monthYearLabel(displayYear, displayMonth),
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontSize = if (elderlyMode) 20.sp else 16.sp,
+                    fontWeight = FontWeight.Bold
+                ),
+                color = MaterialTheme.colorScheme.onBackground
+            )
+        }
         IconButton(
             onClick = { onShiftMonth(1) },
             modifier = Modifier.testTag("imsakiye_next_month")
@@ -360,7 +413,11 @@ private fun MonthlyTimetableView(
                     .testTag("imsakiye_days_list"),
                 contentPadding = PaddingValues(vertical = 4.dp)
             ) {
-                itemsIndexed(days, key = { index, d -> "day_${index}_${d.dateIso}" }) { index, day ->
+                itemsIndexed(
+                    items = days,
+                    key = { index, d -> "day_${index}_${d.dateIso}" },
+                    contentType = { _, d -> if (d.dateIso == todayIso) "today" else "day" }
+                ) { index, day ->
                     val isToday = day.dateIso == todayIso
                     val (dayNumber, weekdayShort, isFriday) = remember(day.dateIso) {
                         parseIsoDayMeta(day.dateIso)
@@ -477,7 +534,11 @@ private fun ElderlyMonthlyCardsList(
         contentPadding = PaddingValues(top = 4.dp, bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        itemsIndexed(days, key = { index, d -> "elderly_day_${index}_${d.dateIso}" }) { _, day ->
+        itemsIndexed(
+            items = days,
+            key = { index, d -> "elderly_day_${index}_${d.dateIso}" },
+            contentType = { _, d -> if (d.dateIso == todayIso) "today" else "day" }
+        ) { _, day ->
             val isToday = day.dateIso == todayIso
             val (_, _, isFriday) = remember(day.dateIso) { parseIsoDayMeta(day.dateIso) }
 

@@ -939,7 +939,7 @@ object EzanAudioFocusPlayer {
         // (Sustur button, Volume key, Power key, or Flip face-down) so no stale action remains in the shade.
         // When COMPLETED_NATURALLY or PHONE_CALL_OR_FOCUS_LOSS, preserve the silent notification
         // so the user still sees that the prayer entered when they pick up their phone.
-        if (ctx != null && previousPlayback != null && previousPlayback.notificationId > 0) {
+        if (ctx != null && previousPlayback != null && previousPlayback.notificationId >= 0) {
             val shouldCancelNotification = reason == EzanStopReason.USER_BUTTON ||
                 reason == EzanStopReason.VOLUME_KEY ||
                 reason == EzanStopReason.POWER_KEY ||

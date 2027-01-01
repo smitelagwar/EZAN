@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -14,6 +17,9 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -45,6 +51,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -176,8 +183,8 @@ fun VakitlerScreen(
         }
     }
 
-    fun Modifier.staggeredLift(progress: Float): Modifier = graphicsLayer {
-        val p = progress.coerceIn(0f, 1f)
+    fun Modifier.staggeredLift(progressProvider: () -> Float): Modifier = graphicsLayer {
+        val p = progressProvider().coerceIn(0f, 1f)
         alpha = p
         translationY = 18.dp.toPx() * (1f - p)
     }
@@ -247,7 +254,7 @@ fun VakitlerScreen(
                     modifier = Modifier
                         .weight(0.47f)
                         .fillMaxHeight()
-                        .staggeredLift(heroReveal.value)
+                        .staggeredLift { heroReveal.value }
                 )
 
                 if (showDaySwitcher) {
@@ -257,7 +264,7 @@ fun VakitlerScreen(
                         modifier = Modifier
                             .weight(0.53f)
                             .fillMaxHeight()
-                            .staggeredLift(listReveal.value)
+                            .staggeredLift { listReveal.value }
                             .testTag("home_day_pager")
                     ) { page ->
                         val isTodayPage = page == 1
@@ -286,7 +293,7 @@ fun VakitlerScreen(
                         modifier = Modifier
                             .weight(0.53f)
                             .fillMaxHeight()
-                            .staggeredLift(listReveal.value)
+                            .staggeredLift { listReveal.value }
                     )
                 }
             }
@@ -347,7 +354,7 @@ fun VakitlerScreen(
                         onSelectDayOffset = onSelectHomeDayOffset,
                         onToggleFastingQuickView = onToggleFastingQuickView,
                         density = heroDensity,
-                        modifier = Modifier.staggeredLift(heroReveal.value)
+                        modifier = Modifier.staggeredLift { heroReveal.value }
                     )
 
                     if (showDaySwitcher) {
@@ -357,7 +364,7 @@ fun VakitlerScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .weight(1f)
-                                .staggeredLift(listReveal.value)
+                                .staggeredLift { listReveal.value }
                                 .testTag("home_day_pager")
                         ) { page ->
                             val isTodayPage = page == 1
@@ -386,31 +393,43 @@ fun VakitlerScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .weight(1f)
-                                .staggeredLift(listReveal.value)
+                                .staggeredLift { listReveal.value }
                         )
                     }
 
-                    if (emphasizeLongPressHint) {
-                        Text(
-                            text = "Vakit ayarları için vakte basılı tutun",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold
-                            ),
-                            color = vakitSuccessGreen(),
-                            textAlign = TextAlign.Center,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("home_gesture_hint")
-                        )
-                    } else {
-                        com.example.ui.components.HomePullUpQuickTriggerBar(
-                            hasActiveMute = state.hasAnyTemporaryMute,
-                            activeMuteLabel = state.activeMuteBadgeLabel,
-                            onOpenQuickDrawer = onOpenQuickControls
-                        )
+                    AnimatedContent(
+                        targetState = emphasizeLongPressHint,
+                        transitionSpec = {
+                            if (!animLevel.allowsMotion) {
+                                EnterTransition.None togetherWith ExitTransition.None
+                            } else {
+                                fadeIn(tween(150)) togetherWith fadeOut(tween(110))
+                            }
+                        },
+                        label = "home_footer_hint_swap"
+                    ) { showHint ->
+                        if (showHint) {
+                            Text(
+                                text = "Vakit ayarları için vakte basılı tutun",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = vakitSuccessGreen(),
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("home_gesture_hint")
+                            )
+                        } else {
+                            com.example.ui.components.HomePullUpQuickTriggerBar(
+                                hasActiveMute = state.hasAnyTemporaryMute,
+                                activeMuteLabel = state.activeMuteBadgeLabel,
+                                onOpenQuickDrawer = onOpenQuickControls
+                            )
+                        }
                     }
                 }
             }
@@ -598,13 +617,13 @@ private fun IosPrayerRow(
     val activeGoldBadgeFg = if (isDark) Color(0xFF1A1305) else Color.White
     val activeGoldWashBase = if (isDark) Color(0xFFF6C453) else Color(0xFFF5A623)
 
-    // Minimalist breathing glow + subtle shimmer + live pulsing dot (allocated ONLY while active on modern tier)
-    val breathPhase: Float
-    val shimmerPhase: Float
-    val dotPulsePhase: Float
+    // Minimalist breathing glow + subtle shimmer + live pulsing dot (read ONLY in drawBehind — zero recompositions)
+    val breathPhaseState: State<Float>?
+    val shimmerPhaseState: State<Float>?
+    val dotPulsePhaseState: State<Float>?
     if (isJustCalled && animLevel.allowsRichMotion && !isLightweight) {
         val infinite = rememberInfiniteTransition(label = "just_called_${prayerType.key}")
-        val breath by infinite.animateFloat(
+        breathPhaseState = infinite.animateFloat(
             initialValue = 0f,
             targetValue = 1f,
             animationSpec = infiniteRepeatable(
@@ -613,7 +632,7 @@ private fun IosPrayerRow(
             ),
             label = "just_called_breath"
         )
-        val shimmer by infinite.animateFloat(
+        shimmerPhaseState = infinite.animateFloat(
             initialValue = -0.35f,
             targetValue = 1.35f,
             animationSpec = infiniteRepeatable(
@@ -622,7 +641,7 @@ private fun IosPrayerRow(
             ),
             label = "just_called_shimmer"
         )
-        val pulse by infinite.animateFloat(
+        dotPulsePhaseState = infinite.animateFloat(
             initialValue = 0f,
             targetValue = 1f,
             animationSpec = infiniteRepeatable(
@@ -631,13 +650,10 @@ private fun IosPrayerRow(
             ),
             label = "just_called_dot_pulse"
         )
-        breathPhase = breath
-        shimmerPhase = shimmer
-        dotPulsePhase = pulse
     } else {
-        breathPhase = 0.5f
-        shimmerPhase = -1f
-        dotPulsePhase = 0f
+        breathPhaseState = null
+        shimmerPhaseState = null
+        dotPulsePhaseState = null
     }
 
     val minRowHeight by animateDpAsState(
@@ -707,8 +723,11 @@ private fun IosPrayerRow(
                 val h = size.height
                 if (w <= 1f || h <= 1f) return@drawBehind
 
+                val breathVal = breathPhaseState?.value ?: 0.5f
+                val shimmerVal = shimmerPhaseState?.value ?: -1f
+
                 // Subtle breathing warm-gold ambient glow
-                val extraGlowAlpha = (if (isDark) 0.08f else 0.07f) * breathPhase
+                val extraGlowAlpha = (if (isDark) 0.08f else 0.07f) * breathVal
                 drawRect(
                     brush = Brush.horizontalGradient(
                         colors = listOf(
@@ -722,9 +741,9 @@ private fun IosPrayerRow(
                 )
 
                 // Soft traveling golden sheen when rich motion is enabled
-                if (shimmerPhase >= -0.35f) {
+                if (shimmerVal >= -0.35f) {
                     val bandHalf = w * 0.24f
-                    val centerX = w * shimmerPhase
+                    val centerX = w * shimmerVal
                     drawRect(
                         brush = Brush.horizontalGradient(
                             colors = listOf(
@@ -743,7 +762,7 @@ private fun IosPrayerRow(
                 val barInsetV = 7.dp.toPx()
                 val barHeight = (h - barInsetV * 2f).coerceAtLeast(8.dp.toPx())
                 drawRoundRect(
-                    color = activeGold.copy(alpha = 0.78f + 0.22f * breathPhase),
+                    color = activeGold.copy(alpha = 0.78f + 0.22f * breathVal),
                     topLeft = Offset(0f, barInsetV),
                     size = Size(barW, barHeight),
                     cornerRadius = CornerRadius(barW, barW)
@@ -765,10 +784,12 @@ private fun IosPrayerRow(
             Box(
                 modifier = Modifier
                     .size(if (compact) 30.dp else 32.dp)
-                    .background(
-                        color = activeGoldWashBase.copy(alpha = (if (isDark) 0.18f else 0.16f) + 0.08f * breathPhase),
-                        shape = CircleShape
-                    ),
+                    .drawBehind {
+                        val b = breathPhaseState?.value ?: 0.5f
+                        drawCircle(
+                            color = activeGoldWashBase.copy(alpha = (if (isDark) 0.18f else 0.16f) + 0.08f * b)
+                        )
+                    },
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -838,10 +859,11 @@ private fun IosPrayerRow(
                             modifier = Modifier
                                 .size(7.dp)
                                 .drawBehind {
-                                    if (animLevel.allowsRichMotion) {
-                                        val ringR = size.minDimension * (0.5f + 0.9f * dotPulsePhase)
+                                    val pulse = dotPulsePhaseState?.value ?: 0f
+                                    if (dotPulsePhaseState != null) {
+                                        val ringR = size.minDimension * (0.5f + 0.9f * pulse)
                                         drawCircle(
-                                            color = activeGoldBadgeFg.copy(alpha = (1f - dotPulsePhase) * 0.55f),
+                                            color = activeGoldBadgeFg.copy(alpha = (1f - pulse) * 0.55f),
                                             radius = ringR
                                         )
                                     }

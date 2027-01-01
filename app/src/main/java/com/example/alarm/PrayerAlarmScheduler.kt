@@ -23,6 +23,8 @@ object PrayerAlarmScheduler {
     const val EXTRA_IS_FRIDAY_REMINDER = "extra_is_friday_reminder"
     const val EXTRA_IS_SAHUR_ALARM = "extra_is_sahur_alarm"
     const val EXTRA_REMINDER_MINUTES = "extra_reminder_minutes"
+    const val EXTRA_SCHEDULED_TRIGGER_MILLIS = "extra_scheduled_trigger_millis"
+    const val EXTRA_SCHEDULED_DATE_ISO = "extra_scheduled_date_iso"
 
     private const val REQUEST_CODE_FRIDAY_REMINDER = 3500
     private const val REQUEST_CODE_FRIDAY_SILENT = 3501
@@ -65,7 +67,7 @@ object PrayerAlarmScheduler {
      * Schedules prayer alarms with minimal battery overhead:
      * - Deduplicates unchanged inputs via fingerprint so unrelated preference/UI updates
      *   do not needlessly cancel and recreate 15+ system alarms.
-     * - Uses AlarmManager.setAlarmClock() for main prayers when useAlarmClockForPrayers is enabled,
+     * - Uses AlarmManager.setAlarmClock() when useAlarmClockForPrayers is enabled,
      *   guaranteeing zero-drift wakeup even in Deep Doze and on aggressive OEM ROMs.
      * Returns true if alarms were actively scheduled, false if skipped due to identical fingerprint.
      */
@@ -90,7 +92,10 @@ object PrayerAlarmScheduler {
         val nowCal = (nowCalOverride?.clone() as? Calendar) ?: DiyanetPrayerCalculator.nowInTurkey()
         val nowMillis = nowCal.timeInMillis
 
-        val tomorrowCal = (nowCal.clone() as Calendar).apply {
+        // Anchor date calendars strictly to today.dateIso / tomorrow.dateIso so midnight boundary races
+        // can never combine yesterday's HH:mm strings with today's date (or vice versa).
+        val todayBaseCal = parseIsoDateCalendar(today.dateIso) ?: (nowCal.clone() as Calendar)
+        val tomorrowCal = parseIsoDateCalendar(tomorrow.dateIso) ?: (todayBaseCal.clone() as Calendar).apply {
             add(Calendar.DAY_OF_YEAR, 1)
         }
         val mutedToday = prefs.isMutedToday(today.dateIso)
@@ -103,7 +108,7 @@ object PrayerAlarmScheduler {
             cancelAlarm(context, alarmManager, mainReqCode)
             cancelAlarm(context, alarmManager, reminderReqCode)
 
-            val todayTrigger = triggerMillisFor(nowCal, today.timeFor(type))
+            val todayTrigger = triggerMillisFor(todayBaseCal, today.timeFor(type))
             val suppressMainToday = prefs.isPrayerSuppressedAt(
                 type = type,
                 triggerDateIso = today.dateIso,
@@ -125,7 +130,7 @@ object PrayerAlarmScheduler {
                         type = type,
                         today = today,
                         tomorrow = tomorrow,
-                        nowCal = nowCal,
+                        nowCal = todayBaseCal,
                         nowMillis = nowMillis,
                         temkinOffsetMinutes = prefs.temkinOffsetMinutes,
                         deltaMillis = 0L,
@@ -177,7 +182,7 @@ object PrayerAlarmScheduler {
                         type = type,
                         today = today,
                         tomorrow = tomorrow,
-                        nowCal = nowCal,
+                        nowCal = todayBaseCal,
                         nowMillis = nowMillis,
                         temkinOffsetMinutes = prefs.temkinOffsetMinutes,
                         deltaMillis = -offsetMs,
@@ -198,7 +203,7 @@ object PrayerAlarmScheduler {
                     requestCode = reminderReqCode,
                     triggerAtMillis = remTrigger,
                     canExact = canExact,
-                    useAlarmClock = false,
+                    useAlarmClock = prefs.useAlarmClockForPrayers,
                     prayerType = type,
                     cityName = city.displayName,
                     prayerTime = remTimeStr,
@@ -218,7 +223,7 @@ object PrayerAlarmScheduler {
             city = city,
             today = today,
             tomorrow = tomorrow,
-            nowCal = nowCal,
+            nowCal = todayBaseCal,
             tomorrowCal = tomorrowCal,
             nowMillis = nowMillis,
             mutedToday = mutedToday,
@@ -234,7 +239,7 @@ object PrayerAlarmScheduler {
             city = city,
             today = today,
             tomorrow = tomorrow,
-            nowCal = nowCal,
+            nowCal = todayBaseCal,
             nowMillis = nowMillis,
             mutedToday = mutedToday,
             canExact = canExact,
@@ -249,7 +254,7 @@ object PrayerAlarmScheduler {
             city = city,
             today = today,
             tomorrow = tomorrow,
-            nowCal = nowCal,
+            nowCal = todayBaseCal,
             tomorrowCal = tomorrowCal,
             nowMillis = nowMillis,
             mutedToday = mutedToday,
@@ -396,7 +401,7 @@ object PrayerAlarmScheduler {
             requestCode = REQUEST_CODE_FRIDAY_REMINDER,
             triggerAtMillis = triggerAt,
             canExact = canExact,
-            useAlarmClock = false,
+            useAlarmClock = prefs.useAlarmClockForPrayers,
             prayerType = PrayerType.OGLE,
             cityName = city.displayName,
             prayerTime = ogleTime,
@@ -632,6 +637,7 @@ object PrayerAlarmScheduler {
             putExtra(PrayerAutoSilentManager.EXTRA_SILENT_LABEL, label)
             putExtra(PrayerAutoSilentManager.EXTRA_IS_FRIDAY_SILENT, isFridaySilent)
             putExtra(PrayerAutoSilentManager.EXTRA_SILENT_PRAYER_KEY, prayerKey)
+            putExtra(EXTRA_SCHEDULED_TRIGGER_MILLIS, triggerAtMillis)
         }
         val pi = PendingIntent.getBroadcast(
             context,
@@ -684,6 +690,14 @@ object PrayerAlarmScheduler {
         isSahurAlarm: Boolean,
         reminderMinutes: Int
     ) {
+        val scheduledCal = Calendar.getInstance(DiyanetPrayerCalculator.turkeyTimeZone).apply {
+            timeInMillis = triggerAtMillis
+        }
+        val scheduledDateIso = DiyanetPrayerCalculator.formatIsoDate(
+            scheduledCal.get(Calendar.YEAR),
+            scheduledCal.get(Calendar.MONTH) + 1,
+            scheduledCal.get(Calendar.DAY_OF_MONTH)
+        )
         val intent = Intent(context, PrayerAlarmReceiver::class.java).apply {
             putExtra(EXTRA_PRAYER_KEY, prayerType.key)
             putExtra(EXTRA_CITY_NAME, cityName)
@@ -692,6 +706,8 @@ object PrayerAlarmScheduler {
             putExtra(EXTRA_IS_FRIDAY_REMINDER, isFridayReminder)
             putExtra(EXTRA_IS_SAHUR_ALARM, isSahurAlarm)
             putExtra(EXTRA_REMINDER_MINUTES, reminderMinutes)
+            putExtra(EXTRA_SCHEDULED_TRIGGER_MILLIS, triggerAtMillis)
+            putExtra(EXTRA_SCHEDULED_DATE_ISO, scheduledDateIso)
         }
         val pi = PendingIntent.getBroadcast(
             context,
@@ -701,7 +717,7 @@ object PrayerAlarmScheduler {
         )
 
         runCatching {
-            if (useAlarmClock && canExact && !isReminder && !isFridayReminder) {
+            if (useAlarmClock && canExact) {
                 val showIntent = Intent(context, MainActivity::class.java).apply {
                     flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
                 }
@@ -720,7 +736,15 @@ object PrayerAlarmScheduler {
             }
         }.onFailure {
             runCatching {
-                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pi)
+                if (canExact) {
+                    alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pi)
+                } else {
+                    alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pi)
+                }
+            }.onFailure {
+                runCatching {
+                    alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pi)
+                }
             }
         }
     }
@@ -736,6 +760,24 @@ object PrayerAlarmScheduler {
         if (pi != null) {
             alarmManager.cancel(pi)
             pi.cancel()
+        }
+    }
+
+    private fun parseIsoDateCalendar(dateIso: String): Calendar? {
+        val parts = dateIso.trim().split("-")
+        if (parts.size != 3) return null
+        val y = parts[0].toIntOrNull() ?: return null
+        val m = parts[1].toIntOrNull() ?: return null
+        val d = parts[2].toIntOrNull() ?: return null
+        if (m !in 1..12 || d !in 1..31) return null
+        return Calendar.getInstance(DiyanetPrayerCalculator.turkeyTimeZone).apply {
+            set(Calendar.YEAR, y)
+            set(Calendar.MONTH, m - 1)
+            set(Calendar.DAY_OF_MONTH, d)
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
         }
     }
 

@@ -106,7 +106,7 @@ object PrayerNotificationHelper {
             isTest -> 9901
             isFridaySpecial -> 9801
             isSahurAlarm -> 9802
-            else -> prayerType.ordinal * 10 + if (isPreReminder) 1 else 0
+            else -> 1000 + prayerType.ordinal * 10 + if (isPreReminder) 1 else 0
         }
 
         val playbackInfo = ActiveEzanPlayback(

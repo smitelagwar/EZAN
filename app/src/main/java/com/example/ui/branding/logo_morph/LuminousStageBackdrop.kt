@@ -10,7 +10,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -64,13 +64,13 @@ fun LuminousStageBackdrop(
     val systemReduceMotion = remember(context) { isSystemReduceMotionEnabled(context) }
     val animateLight = !systemReduceMotion && animLevel.allowsRichMotion && !isLightweight
 
-    val breathPhase: Float
-    val orbitAngle: Float
-    val moteClock: Float
+    val breathState: State<Float>?
+    val orbitState: State<Float>?
+    val moteState: State<Float>?
 
     if (animateLight) {
         val infinite = rememberInfiniteTransition(label = "luminous_stage_backdrop")
-        val animatedBreath by infinite.animateFloat(
+        breathState = infinite.animateFloat(
             initialValue = 0f,
             targetValue = 1f,
             animationSpec = infiniteRepeatable(
@@ -79,7 +79,7 @@ fun LuminousStageBackdrop(
             ),
             label = "aura_breath"
         )
-        val animatedOrbit by infinite.animateFloat(
+        orbitState = infinite.animateFloat(
             initialValue = 0f,
             targetValue = 360f,
             animationSpec = infiniteRepeatable(
@@ -88,7 +88,7 @@ fun LuminousStageBackdrop(
             ),
             label = "ring_glint_orbit"
         )
-        val animatedMotes by infinite.animateFloat(
+        moteState = infinite.animateFloat(
             initialValue = 0f,
             targetValue = 1f,
             animationSpec = infiniteRepeatable(
@@ -97,13 +97,10 @@ fun LuminousStageBackdrop(
             ),
             label = "starlight_motes"
         )
-        breathPhase = animatedBreath
-        orbitAngle = animatedOrbit
-        moteClock = animatedMotes
     } else {
-        breathPhase = 0.55f
-        orbitAngle = 35f
-        moteClock = 0.25f
+        breathState = null
+        orbitState = null
+        moteState = null
     }
 
     val motes = remember {
@@ -138,6 +135,15 @@ fun LuminousStageBackdrop(
     val emeraldGlow = if (isNightBlack) Color(0xFF1CC89A) else Color(0xFF24D8A7)
 
     val safeIntensity = intensity.coerceIn(0f, 1.2f)
+    val canopyBrush = remember(topCanopyColor, midSanctuaryColor, bottomDepthColor) {
+        Brush.verticalGradient(
+            colorStops = arrayOf(
+                0.0f to topCanopyColor,
+                0.44f to midSanctuaryColor,
+                1.0f to bottomDepthColor
+            )
+        )
+    }
 
     Canvas(
         modifier = modifier
@@ -147,19 +153,14 @@ fun LuminousStageBackdrop(
         val w = size.width
         val h = size.height
         if (w <= 1f || h <= 1f) return@Canvas
+        val breathPhase = breathState?.value ?: 0.55f
+        val orbitAngle = orbitState?.value ?: 35f
+        val moteClock = moteState?.value ?: 0.25f
         val minDim = minOf(w, h)
         val focal = Offset(w * 0.5f, h * focalCenterYFraction)
 
-        // 1. Rich vertical architectural depth gradient
-        drawRect(
-            brush = Brush.verticalGradient(
-                colorStops = arrayOf(
-                    0.0f to topCanopyColor,
-                    0.44f to midSanctuaryColor,
-                    1.0f to bottomDepthColor
-                )
-            )
-        )
+        // 1. Rich vertical architectural depth gradient (cached Brush)
+        drawRect(brush = canopyBrush)
 
         // 2. Subtle overhead dawn light canopy beam descending toward the hero logo
         val beamSwayX = sin(orbitAngle * PI / 180.0).toFloat() * (w * 0.045f)

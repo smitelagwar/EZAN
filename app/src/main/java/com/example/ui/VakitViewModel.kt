@@ -510,7 +510,15 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                 )
                 val state = _uiState.value
                 if (state.todayIso != currentIso) {
+                    val yesterdayCal = (now.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -1) }
                     val tomorrowCal = (now.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 1) }
+                    val yesterdayTimes = container.prayerRepository.getDayImmediate(
+                        state.selectedCity,
+                        yesterdayCal.get(Calendar.YEAR),
+                        yesterdayCal.get(Calendar.MONTH) + 1,
+                        yesterdayCal.get(Calendar.DAY_OF_MONTH),
+                        state.preferences.temkinOffsetMinutes
+                    )
                     val todayTimes = container.prayerRepository.getDayImmediate(
                         state.selectedCity,
                         now.get(Calendar.YEAR),
@@ -535,6 +543,7 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                     )
                     _uiState.update {
                         it.copy(
+                            yesterdayTimes = yesterdayTimes,
                             todayTimes = todayTimes,
                             tomorrowTimes = tomorrowTimes,
                             todayIso = currentIso,
@@ -546,6 +555,16 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     withContext(Dispatchers.IO) {
                         runCatching {
+                            PrayerAlarmScheduler.scheduleUpcomingAlarms(
+                                context = app,
+                                prefs = state.preferences,
+                                today = todayTimes,
+                                tomorrow = tomorrowTimes,
+                                forceReschedule = true,
+                                nowCalOverride = now
+                            )
+                        }.onFailure { Log.w("VakitViewModel", "Day rollover alarm reschedule skipped", it) }
+                        runCatching {
                             LiveCountdownNotificationHelper.syncNotification(
                                 context = app,
                                 prefs = state.preferences,
@@ -554,6 +573,13 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                                 now = now
                             )
                         }.onFailure { Log.w("VakitViewModel", "Day rollover notification sync skipped", it) }
+                        runCatching {
+                            com.example.shortcuts.AppShortcutManager.syncDynamicShortcuts(
+                                context = app,
+                                isMutedToday = state.preferences.isGloballyMuted(currentIso, now.timeInMillis)
+                            )
+                            com.example.widget.VakitWidgetProvider.requestUpdateAll(app)
+                        }.onFailure { Log.w("VakitViewModel", "Day rollover widget sync skipped", it) }
                     }
                 } else {
                     val updatedCountdown = DiyanetPrayerCalculator.computeCountdown(
@@ -687,7 +713,7 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                         now = now
                     )
                 val firedKey = PrayerAlarmScheduler.buildFiredKey(type, false, false, false)
-                if (!suppressed && com.example.alarm.PrayerAlarmReceiver.tryClaimDispatch(todayIso, firedKey, nowMillis)) {
+                if (!suppressed && com.example.alarm.PrayerAlarmReceiver.tryClaimDispatch(todayIso, firedKey, nowMillis, app)) {
                     withContext(Dispatchers.IO) {
                         val dispatchConfig = com.example.alarm.PrayerAlarmReceiver.resolveDispatchConfig(
                             prefs = prefs,
@@ -724,8 +750,17 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                             today = todayTimes,
                             tomorrow = state.tomorrowTimes,
                             forceReschedule = true,
+                            nowCalOverride = now,
                             justFiredKey = firedKey
                         )
+                        LiveCountdownNotificationHelper.syncNotification(
+                            context = app,
+                            prefs = prefs,
+                            today = todayTimes,
+                            tomorrow = state.tomorrowTimes,
+                            now = now
+                        )
+                        com.example.widget.VakitWidgetProvider.requestUpdateAll(app)
                     }
                     return
                 }
@@ -748,7 +783,7 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                             now = now
                         )
                     val firedKey = PrayerAlarmScheduler.buildFiredKey(type, true, false, false)
-                    if (!suppressed && com.example.alarm.PrayerAlarmReceiver.tryClaimDispatch(todayIso, firedKey, nowMillis)) {
+                    if (!suppressed && com.example.alarm.PrayerAlarmReceiver.tryClaimDispatch(todayIso, firedKey, nowMillis, app)) {
                         withContext(Dispatchers.IO) {
                             val dispatchConfig = com.example.alarm.PrayerAlarmReceiver.resolveDispatchConfig(
                                 prefs = prefs,
@@ -780,6 +815,7 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                                 today = todayTimes,
                                 tomorrow = state.tomorrowTimes,
                                 forceReschedule = true,
+                                nowCalOverride = now,
                                 justFiredKey = firedKey
                             )
                         }
@@ -838,6 +874,18 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
             }
             val st = _uiState.value
             if (st.isPreferencesLoaded) {
+                // Re-verify alarm schedule whenever resuming from Settings (fingerprint deduplicates
+                // unchanged state, so this has zero cost normally and immediately upgrades inexact
+                // alarms to exact setAlarmClock alarms the instant Exact Alarm permission is granted).
+                runCatching {
+                    PrayerAlarmScheduler.scheduleUpcomingAlarms(
+                        context = app,
+                        prefs = st.preferences,
+                        today = st.todayTimes,
+                        tomorrow = st.tomorrowTimes
+                    )
+                }.onFailure { Log.w("VakitViewModel", "Compat alarm upgrade skipped", it) }
+
                 runCatching {
                     LiveCountdownNotificationHelper.syncNotification(
                         context = app,
@@ -3114,6 +3162,18 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             container.preferencesRepository.setPerformanceMode(mode)
             com.example.widget.VakitWidgetProvider.requestUpdateAll(getApplication<Application>())
+        }
+    }
+
+    fun setLaunchSplashSpeed(speed: com.example.model.LaunchSplashSpeed) {
+        viewModelScope.launch {
+            container.preferencesRepository.setLaunchSplashSpeed(speed)
+        }
+    }
+
+    fun setLaunchSplashPalette(palette: com.example.model.LaunchSplashPalette) {
+        viewModelScope.launch {
+            container.preferencesRepository.setLaunchSplashPalette(palette)
         }
     }
 

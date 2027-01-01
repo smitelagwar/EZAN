@@ -3,6 +3,7 @@ package com.example.alarm
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.PowerManager
 import com.example.VakitApplication
 import com.example.audio.EzanAudioFocusPlayer
 import com.example.data.TurkeyCitiesData
@@ -29,6 +30,14 @@ class LiveCountdownReceiver : BroadcastReceiver() {
         if (!isSupported) return
 
         val pendingResult = goAsync()
+        val wakeLock = runCatching {
+            context.applicationContext.getSystemService(PowerManager::class.java)
+                ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "vakit:live_countdown_sync")
+                ?.apply {
+                    setReferenceCounted(false)
+                    acquire(6_000L)
+                }
+        }.getOrNull()
         val app = context.applicationContext as? VakitApplication
         CoroutineScope(Dispatchers.IO).launch {
             try {
@@ -85,7 +94,8 @@ class LiveCountdownReceiver : BroadcastReceiver() {
                             context = context,
                             prefs = updatedPrefs,
                             today = todayTimes,
-                            tomorrow = tomorrowTimes
+                            tomorrow = tomorrowTimes,
+                            nowCalOverride = now
                         )
                         LiveCountdownNotificationHelper.syncNotification(
                             context = context,
@@ -99,13 +109,17 @@ class LiveCountdownReceiver : BroadcastReceiver() {
                     }
 
                     LiveCountdownNotificationHelper.ACTION_REFRESH_LIVE_COUNTDOWN -> {
-                        val prefs = container.preferencesRepository.getSnapshot()
+                        var prefs = container.preferencesRepository.getSnapshot()
                         if (!prefs.liveCountdownNotificationEnabled) {
                             LiveCountdownNotificationHelper.cancel(context)
                             return@launch
                         }
-                        val city = prefs.resolveSelectedCity(TurkeyCitiesData.findById(prefs.selectedCityId))
                         val now = DiyanetPrayerCalculator.nowInTurkey()
+                        if (prefs.mutedUntilEpochMillis > 0L && now.timeInMillis >= prefs.mutedUntilEpochMillis) {
+                            container.preferencesRepository.setMutedUntilEpochMillis(0L)
+                            prefs = prefs.copy(mutedUntilEpochMillis = 0L)
+                        }
+                        val city = prefs.resolveSelectedCity(TurkeyCitiesData.findById(prefs.selectedCityId))
                         val tomorrow = (now.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 1) }
                         val todayTimes = container.prayerRepository.getDayImmediate(
                             city = city,
@@ -135,6 +149,9 @@ class LiveCountdownReceiver : BroadcastReceiver() {
                     }
                 }
             } finally {
+                runCatching {
+                    if (wakeLock?.isHeld == true) wakeLock.release()
+                }
                 pendingResult.finish()
             }
         }

@@ -13,6 +13,8 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.AlertMode
 import com.example.model.AnimationLevel
 import com.example.model.FastingViewMode
+import com.example.model.LaunchSplashPalette
+import com.example.model.LaunchSplashSpeed
 import com.example.model.LiveNotificationStyle
 import com.example.model.PerformanceMode
 import com.example.model.PrayerAlertConfig
@@ -85,6 +87,8 @@ class PreferencesRepository(private val context: Context) {
     private val keySahurAlarmSoundId = stringPreferencesKey("sahur_alarm_sound_id")
     private val keyAnimationLevel = stringPreferencesKey("animation_level")
     private val keyPerformanceMode = stringPreferencesKey("performance_mode")
+    private val keyLaunchSplashSpeed = stringPreferencesKey("launch_splash_speed")
+    private val keyLaunchSplashPalette = stringPreferencesKey("launch_splash_palette")
     private val keyFullScreenSilence = booleanPreferencesKey("full_screen_silence_enabled")
     private val keyShowHomeDaySwitcher = booleanPreferencesKey("show_home_day_switcher")
     private val keySpecialDayCardsEnabled = booleanPreferencesKey("special_day_cards_enabled")
@@ -198,6 +202,8 @@ class PreferencesRepository(private val context: Context) {
             sahurAlarmSoundId = prefs[keySahurAlarmSoundId]?.takeIf { it.isNotBlank() } ?: "zil_uyari",
             animationLevel = AnimationLevel.fromKey(prefs[keyAnimationLevel]),
             performanceMode = PerformanceMode.fromKey(prefs[keyPerformanceMode]),
+            launchSplashSpeed = LaunchSplashSpeed.fromKey(prefs[keyLaunchSplashSpeed]),
+            launchSplashPalette = LaunchSplashPalette.fromKey(prefs[keyLaunchSplashPalette]),
             fullScreenSilenceEnabled = prefs[keyFullScreenSilence] ?: true,
             showHomeDaySwitcher = prefs[keyShowHomeDaySwitcher] ?: false,
             specialDayCardsEnabled = prefs[keySpecialDayCardsEnabled] ?: true,
@@ -639,6 +645,18 @@ class PreferencesRepository(private val context: Context) {
     suspend fun setPerformanceMode(mode: PerformanceMode) {
         context.vakitDataStore.edit { prefs ->
             prefs[keyPerformanceMode] = mode.key
+        }
+    }
+
+    suspend fun setLaunchSplashSpeed(speed: LaunchSplashSpeed) {
+        context.vakitDataStore.edit { prefs ->
+            prefs[keyLaunchSplashSpeed] = speed.key
+        }
+    }
+
+    suspend fun setLaunchSplashPalette(palette: LaunchSplashPalette) {
+        context.vakitDataStore.edit { prefs ->
+            prefs[keyLaunchSplashPalette] = palette.key
         }
     }
 

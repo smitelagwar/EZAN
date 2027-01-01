@@ -1,17 +1,23 @@
 package com.example.ui.screens.settings
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -56,6 +62,8 @@ import com.example.alarm.BatteryHealthHelper
 import com.example.alarm.OemBatteryBrand
 import com.example.alarm.OemBatteryProfile
 import com.example.alarm.OemGuideStep
+import androidx.compose.ui.graphics.graphicsLayer
+import com.example.ui.components.vakitPressScale
 import com.example.ui.components.vakitSuccessGreen
 import com.example.ui.theme.LocalAnimationLevel
 import com.example.ui.theme.TabularTimeStyle
@@ -166,13 +174,22 @@ internal fun OemBackgroundGuideCard(
                     )
                 }
                 Spacer(modifier = Modifier.width(8.dp))
+                val chevronRotState = animateFloatAsState(
+                    targetValue = if (expanded) 90f else 0f,
+                    animationSpec = if (animLevel.allowsMotion) {
+                        tween(animLevel.duration(200, 100), easing = FastOutSlowInEasing)
+                    } else {
+                        snap()
+                    },
+                    label = "oem_chevron_rot"
+                )
                 Icon(
-                    painter = painterResource(
-                        if (expanded) R.drawable.ic_vakit_chevron_down else R.drawable.ic_vakit_chevron_right
-                    ),
+                    painter = painterResource(R.drawable.ic_vakit_chevron_right),
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier
+                        .size(16.dp)
+                        .graphicsLayer { rotationZ = chevronRotState.value }
                 )
             }
 
@@ -242,25 +259,40 @@ internal fun OemBackgroundGuideCard(
                         }
                     }
 
-                    // Step-by-step interactive cards with direct deep-link action buttons
-                    steps.forEachIndexed { idx, step ->
-                        val isCompleted = step.id in completedStepIds
-                        OemStepCard(
-                            index = idx + 1,
-                            step = step,
-                            completed = isCompleted,
-                            onToggleCompleted = { onToggleStepCompleted(step.id, !isCompleted) },
-                            onLaunchSetting = {
-                                BatteryHealthHelper.openOemStepSetting(
-                                    context = context,
-                                    brand = activeProfile.brand,
-                                    actionType = step.actionType
-                                )
-                                if (isCurrentDevice && !isCompleted) {
-                                    onToggleStepCompleted(step.id, true)
-                                }
+                    // Step-by-step interactive cards with smooth crossfade when switching OEM brands
+                    AnimatedContent(
+                        targetState = activeProfile,
+                        transitionSpec = {
+                            if (!animLevel.allowsMotion) {
+                                EnterTransition.None togetherWith ExitTransition.None
+                            } else {
+                                fadeIn(tween(160, easing = FastOutSlowInEasing)) togetherWith
+                                    fadeOut(tween(110, easing = FastOutSlowInEasing))
                             }
-                        )
+                        },
+                        label = "oem_brand_steps_content"
+                    ) { profile ->
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            profile.actionSteps.forEachIndexed { idx, step ->
+                                val isCompleted = step.id in completedStepIds
+                                OemStepCard(
+                                    index = idx + 1,
+                                    step = step,
+                                    completed = isCompleted,
+                                    onToggleCompleted = { onToggleStepCompleted(step.id, !isCompleted) },
+                                    onLaunchSetting = {
+                                        BatteryHealthHelper.openOemStepSetting(
+                                            context = context,
+                                            brand = profile.brand,
+                                            actionType = step.actionType
+                                        )
+                                        if (isCurrentDevice && !isCompleted) {
+                                            onToggleStepCompleted(step.id, true)
+                                        }
+                                    }
+                                )
+                            }
+                        }
                     }
 
                     // Always-available direct App Info fallback button
@@ -302,21 +334,27 @@ private fun OemStepCard(
     onLaunchSetting: () -> Unit
 ) {
     val green = vakitSuccessGreen()
+    val animLevel = LocalAnimationLevel.current
+    val cardBg by animateColorAsState(
+        targetValue = if (completed) green.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surfaceContainerLow,
+        animationSpec = if (animLevel.allowsMotion) tween(160) else snap(),
+        label = "oem_step_bg_${step.id}"
+    )
+    val cardBorder by animateColorAsState(
+        targetValue = if (completed) green.copy(alpha = 0.35f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.32f),
+        animationSpec = if (animLevel.allowsMotion) tween(160) else snap(),
+        label = "oem_step_border_${step.id}"
+    )
+    val checkBg by animateColorAsState(
+        targetValue = if (completed) green else MaterialTheme.colorScheme.surfaceContainerHigh,
+        animationSpec = if (animLevel.allowsMotion) tween(160) else snap(),
+        label = "oem_step_check_${step.id}"
+    )
+
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = if (completed) {
-            green.copy(alpha = 0.08f)
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerLow
-        },
-        border = BorderStroke(
-            width = 0.8.dp,
-            color = if (completed) {
-                green.copy(alpha = 0.35f)
-            } else {
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.32f)
-            }
-        ),
+        color = cardBg,
+        border = BorderStroke(width = 0.8.dp, color = cardBorder),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("oem_step_card_${step.id}")
@@ -337,9 +375,7 @@ private fun OemStepCard(
                         .minimumInteractiveComponentSize()
                         .size(26.dp)
                         .clip(CircleShape)
-                        .background(
-                            if (completed) green else MaterialTheme.colorScheme.surfaceContainerHigh
-                        )
+                        .background(checkBg)
                         .clickable(onClick = onToggleCompleted)
                         .testTag("oem_step_check_${step.id}"),
                     contentAlignment = Alignment.Center
@@ -390,6 +426,7 @@ private fun OemStepCard(
             }
 
             if (!step.buttonLabel.isNullOrBlank()) {
+                val btnInteraction = remember { MutableInteractionSource() }
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = green.copy(alpha = 0.14f),
@@ -397,8 +434,13 @@ private fun OemStepCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
+                        .vakitPressScale(btnInteraction, pressedScale = 0.97f)
                         .clip(RoundedCornerShape(10.dp))
-                        .clickable(onClick = onLaunchSetting)
+                        .clickable(
+                            interactionSource = btnInteraction,
+                            indication = androidx.compose.material3.ripple(),
+                            onClick = onLaunchSetting
+                        )
                         .testTag("oem_step_action_${step.id}")
                 ) {
                     Row(

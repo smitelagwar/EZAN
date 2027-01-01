@@ -33,7 +33,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.State
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -220,9 +221,9 @@ private fun FigureEightCalibrationCanvas(
     isCalibrated: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val phase = if (animateMotion) {
+    val phaseState: State<Float>? = if (animateMotion) {
         val infinite = rememberInfiniteTransition(label = "figure_eight_loop")
-        val t by infinite.animateFloat(
+        infinite.animateFloat(
             initialValue = 0f,
             targetValue = (2.0 * PI).toFloat(),
             animationSpec = infiniteRepeatable(
@@ -231,9 +232,8 @@ private fun FigureEightCalibrationCanvas(
             ),
             label = "figure_eight_phase"
         )
-        t
     } else {
-        (PI / 4.0).toFloat()
+        null
     }
 
     val primary = MaterialTheme.colorScheme.primary
@@ -241,6 +241,19 @@ private fun FigureEightCalibrationCanvas(
     val trackBg = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
     val surfaceColor = MaterialTheme.colorScheme.surfaceContainerHigh
     val onSurface = MaterialTheme.colorScheme.onSurface
+
+    val fullPath = remember { Path() }
+    val trailPath = remember { Path() }
+    val cachedSize = remember { FloatArray(2) }
+    val trailBrush = remember(isCalibrated, primary, gold) {
+        Brush.horizontalGradient(
+            colors = if (isCalibrated) {
+                listOf(primary.copy(alpha = 0.25f), primary)
+            } else {
+                listOf(gold.copy(alpha = 0.25f), primary)
+            }
+        )
+    }
 
     Surface(
         shape = RoundedCornerShape(22.dp),
@@ -250,27 +263,32 @@ private fun FigureEightCalibrationCanvas(
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             Canvas(modifier = Modifier.fillMaxSize()) {
+                val phase = phaseState?.value ?: (PI / 4.0).toFloat()
                 val cx = size.width / 2f
                 val cy = size.height / 2f
                 val rx = size.width * 0.34f
                 val ry = size.height * 0.34f
 
-                // Parametric Gerono lemniscate: x = rx * sin(t), y = ry * sin(2t) / 1.15
+                // Parametric Gerono lemniscate: x = rx * sin(t), y = ry * sin(2t) * 0.86
                 fun pointAt(t: Float): Offset {
                     val x = cx + rx * sin(t)
                     val y = cy + ry * sin(2f * t) * 0.86f
                     return Offset(x, y)
                 }
 
-                // Full figure-8 track
-                val fullPath = Path()
-                val steps = 96
-                for (i in 0..steps) {
-                    val a = (i.toFloat() / steps) * (2.0 * PI).toFloat()
-                    val pt = pointAt(a)
-                    if (i == 0) fullPath.moveTo(pt.x, pt.y) else fullPath.lineTo(pt.x, pt.y)
+                // Rebuild static 96-segment figure-8 track only when canvas size changes
+                if (cachedSize[0] != size.width || cachedSize[1] != size.height) {
+                    cachedSize[0] = size.width
+                    cachedSize[1] = size.height
+                    fullPath.reset()
+                    val steps = 96
+                    for (i in 0..steps) {
+                        val a = (i.toFloat() / steps) * (2.0 * PI).toFloat()
+                        val pt = pointAt(a)
+                        if (i == 0) fullPath.moveTo(pt.x, pt.y) else fullPath.lineTo(pt.x, pt.y)
+                    }
+                    fullPath.close()
                 }
-                fullPath.close()
 
                 drawPath(
                     path = fullPath,
@@ -278,8 +296,8 @@ private fun FigureEightCalibrationCanvas(
                     style = Stroke(width = 7.dp.toPx(), cap = StrokeCap.Round)
                 )
 
-                // Illuminated motion trail behind the phone
-                val trailPath = Path()
+                // Illuminated motion trail behind the phone (reuses pre-allocated Path)
+                trailPath.reset()
                 val trailSteps = 28
                 val trailArc = 1.45f
                 for (i in 0..trailSteps) {
@@ -290,13 +308,7 @@ private fun FigureEightCalibrationCanvas(
                 }
                 drawPath(
                     path = trailPath,
-                    brush = Brush.horizontalGradient(
-                        colors = if (isCalibrated) {
-                            listOf(primary.copy(alpha = 0.25f), primary)
-                        } else {
-                            listOf(gold.copy(alpha = 0.25f), primary)
-                        }
-                    ),
+                    brush = trailBrush,
                     style = Stroke(width = 7.dp.toPx(), cap = StrokeCap.Round)
                 )
 

@@ -45,6 +45,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -159,7 +160,7 @@ fun VakitFluidBottomNavBar(
         }
     }
 
-    val dockScale by animateFloatAsState(
+    val dockScaleState = animateFloatAsState(
         targetValue = if (isScrubbing && animLevel.allowsRichMotion) 1.022f else 1f,
         animationSpec = spring(
             dampingRatio = 0.68f,
@@ -168,19 +169,19 @@ fun VakitFluidBottomNavBar(
         label = "fluid_nav_dock_scale"
     )
 
-    val lensScaleX by animateFloatAsState(
+    val lensScaleXState = animateFloatAsState(
         targetValue = if (isScrubbing && animLevel.allowsMotion) 1.06f else 1f,
         animationSpec = spring(dampingRatio = 0.66f, stiffness = 520f),
         label = "fluid_nav_lens_scale_x"
     )
-    val lensScaleY by animateFloatAsState(
+    val lensScaleYState = animateFloatAsState(
         targetValue = if (isScrubbing && animLevel.allowsMotion) 1.12f else 1f,
         animationSpec = spring(dampingRatio = 0.66f, stiffness = 520f),
         label = "fluid_nav_lens_scale_y"
     )
 
     // Floating magnified title callout progress (0f = tucked inside bar, 1f = floating above finger)
-    val titleCalloutProgress by animateFloatAsState(
+    val titleCalloutProgressState = animateFloatAsState(
         targetValue = if (isScrubbing && animLevel.allowsMotion) 1f else 0f,
         animationSpec = if (animLevel.allowsRichMotion) {
             spring(
@@ -192,6 +193,9 @@ fun VakitFluidBottomNavBar(
         },
         label = "fluid_nav_title_callout"
     )
+    val showFloatingCallout by remember {
+        derivedStateOf { titleCalloutProgressState.value > 0.02f }
+    }
 
     val dockSurfaceColor = if (isDark) {
         Color(0xFF141817).copy(alpha = 0.96f)
@@ -230,8 +234,9 @@ fun VakitFluidBottomNavBar(
                 .fillMaxWidth()
                 .height(66.dp)
                 .graphicsLayer {
-                    scaleX = dockScale
-                    scaleY = dockScale
+                    val ds = dockScaleState.value
+                    scaleX = ds
+                    scaleY = ds
                 }
                 .shadow(
                     elevation = when {
@@ -378,35 +383,36 @@ fun VakitFluidBottomNavBar(
                     .fillMaxHeight()
                     .padding(horizontal = 5.dp, vertical = 5.dp)
             ) {
-                // Continuous Spring / 1:1 Tracked Liquid Pill Indicator
+                // Continuous Spring / 1:1 Tracked Liquid Pill Indicator (pure GPU translation — zero recomposition)
                 if (barWidthPx > 0f) {
                     val innerWidthPx = (barWidthPx - horizontalInsetPx * 2f).coerceAtLeast(1f)
                     val slotWidthPx = innerWidthPx / items.size.toFloat()
                     val slotWidthDp = with(density) { slotWidthPx.toDp() }
-                    val indicatorOffsetPx = (indicatorAnim.value * slotWidthPx).roundToInt()
 
-                    val pillBrush = Brush.verticalGradient(
-                        colors = if (isDark) {
-                            listOf(
-                                navAccent.copy(alpha = if (isScrubbing) 0.28f else 0.20f),
-                                navAccent.copy(alpha = if (isScrubbing) 0.16f else 0.11f)
-                            )
-                        } else {
-                            listOf(
-                                navAccent.copy(alpha = if (isScrubbing) 0.22f else 0.15f),
-                                navAccent.copy(alpha = if (isScrubbing) 0.12f else 0.08f)
-                            )
-                        }
-                    )
+                    val pillBrush = remember(isDark, isScrubbing, navAccent) {
+                        Brush.verticalGradient(
+                            colors = if (isDark) {
+                                listOf(
+                                    navAccent.copy(alpha = if (isScrubbing) 0.28f else 0.20f),
+                                    navAccent.copy(alpha = if (isScrubbing) 0.16f else 0.11f)
+                                )
+                            } else {
+                                listOf(
+                                    navAccent.copy(alpha = if (isScrubbing) 0.22f else 0.15f),
+                                    navAccent.copy(alpha = if (isScrubbing) 0.12f else 0.08f)
+                                )
+                            }
+                        )
+                    }
 
                     Box(
                         modifier = Modifier
-                            .offset { IntOffset(x = indicatorOffsetPx, y = 0) }
                             .width(slotWidthDp)
                             .fillMaxHeight()
                             .graphicsLayer {
-                                scaleX = lensScaleX
-                                scaleY = lensScaleY
+                                translationX = indicatorAnim.value * slotWidthPx
+                                scaleX = lensScaleXState.value
+                                scaleY = lensScaleYState.value
                             }
                             .clip(RoundedCornerShape(25.dp))
                             .background(pillBrush)
@@ -429,11 +435,13 @@ fun VakitFluidBottomNavBar(
                         .fillMaxHeight(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    val scrubLiftPx = with(density) { (-2.5).dp.toPx() }
+                    val activeLiftPx = with(density) { (-0.5).dp.toPx() }
+
                     items.forEachIndexed { index, item ->
                         val isActive = if (isScrubbing) index == hoveredIndex else index == safeSelectedIndex
-                        val proximity = (1f - abs(indicatorAnim.value - index.toFloat())).coerceIn(0f, 1f)
 
-                        val itemScale by animateFloatAsState(
+                        val itemScaleState = animateFloatAsState(
                             targetValue = when {
                                 !animLevel.allowsMotion -> 1f
                                 isScrubbing && isActive -> 1.12f
@@ -447,17 +455,17 @@ fun VakitFluidBottomNavBar(
                             ),
                             label = "fluid_tab_scale_${item.route}"
                         )
-                        val iconLiftY by animateDpAsState(
+                        val iconLiftPxState = animateFloatAsState(
                             targetValue = when {
-                                !animLevel.allowsMotion -> 0.dp
-                                isScrubbing && isActive -> (-2.5).dp
-                                isActive -> (-0.5).dp
-                                else -> 0.dp
+                                !animLevel.allowsMotion -> 0f
+                                isScrubbing && isActive -> scrubLiftPx
+                                isActive -> activeLiftPx
+                                else -> 0f
                             },
                             animationSpec = spring(dampingRatio = 0.7f, stiffness = 500f),
                             label = "fluid_tab_lift_${item.route}"
                         )
-                        val contentAlpha by animateFloatAsState(
+                        val contentAlphaState = animateFloatAsState(
                             targetValue = when {
                                 isScrubbing && !isActive -> 0.54f
                                 else -> 1f
@@ -467,7 +475,7 @@ fun VakitFluidBottomNavBar(
                         )
 
                         val iconTint by animateColorAsState(
-                            targetValue = if (isActive || proximity > 0.55f) {
+                            targetValue = if (isActive) {
                                 navAccent
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
@@ -476,7 +484,7 @@ fun VakitFluidBottomNavBar(
                             label = "fluid_tab_icon_tint_${item.route}"
                         )
                         val labelColor by animateColorAsState(
-                            targetValue = if (isActive || proximity > 0.55f) {
+                            targetValue = if (isActive) {
                                 MaterialTheme.colorScheme.onSurface
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
@@ -491,9 +499,10 @@ fun VakitFluidBottomNavBar(
                                 .fillMaxHeight()
                                 .heightIn(min = 48.dp)
                                 .graphicsLayer {
-                                    scaleX = itemScale
-                                    scaleY = itemScale
-                                    alpha = contentAlpha
+                                    val s = itemScaleState.value
+                                    scaleX = s
+                                    scaleY = s
+                                    alpha = contentAlphaState.value
                                 }
                                 .semantics(mergeDescendants = true) {
                                     role = Role.Tab
@@ -513,11 +522,11 @@ fun VakitFluidBottomNavBar(
                                 contentDescription = null,
                                 tint = iconTint,
                                 modifier = Modifier
-                                    .offset(y = iconLiftY)
+                                    .graphicsLayer { translationY = iconLiftPxState.value }
                                     .size(22.dp)
                             )
                             Spacer(modifier = Modifier.height(3.dp))
-                            val inlineLabelAlpha by animateFloatAsState(
+                            val inlineLabelAlphaState = animateFloatAsState(
                                 targetValue = if (isScrubbing && isActive && animLevel.allowsMotion) 0.30f else 1f,
                                 animationSpec = tween(130),
                                 label = "fluid_tab_inline_label_alpha_${item.route}"
@@ -532,7 +541,7 @@ fun VakitFluidBottomNavBar(
                                 color = labelColor,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.graphicsLayer { alpha = inlineLabelAlpha }
+                                modifier = Modifier.graphicsLayer { alpha = inlineLabelAlphaState.value }
                             )
                         }
                     }
@@ -540,40 +549,33 @@ fun VakitFluidBottomNavBar(
             }
         }
 
-        // 2. Floating Magnified Title Callout Pill (renders above dock, tracks dragged finger 1:1)
-        if (titleCalloutProgress > 0.02f && barWidthPx > 0f) {
+        // 2. Floating Magnified Title Callout Pill (tracks dragged finger 1:1 on GPU without recomposing)
+        if (showFloatingCallout && barWidthPx > 0f) {
             val activeHoverItem = items[hoveredIndex.coerceIn(0, items.lastIndex)]
             val innerWidth = (barWidthPx - horizontalInsetPx * 2f).coerceAtLeast(1f)
             val slotWidth = innerWidth / items.size.toFloat()
-            val clampedFrac = indicatorAnim.value.coerceIn(-0.12f, items.lastIndex + 0.12f)
-            val centerXFromStart = horizontalInsetPx + (clampedFrac + 0.5f) * slotWidth
-            // Offset relative to Box center, gently clamped so the pill stays comfortably inside screen edges
-            val rawOffsetX = centerXFromStart - (barWidthPx / 2f)
             val maxEdgeOffset = (barWidthPx * 0.33f).coerceAtLeast(0f)
-            val clampedOffsetX = rawOffsetX.coerceIn(-maxEdgeOffset, maxEdgeOffset)
-
             val liftY = with(density) { (-74).dp.toPx() }
             val tuckY = with(density) { (-48).dp.toPx() }
-            val currentY = tuckY + (liftY - tuckY) * titleCalloutProgress
 
             Surface(
                 shape = CircleShape,
                 color = if (isDark) Color(0xFF1B2320) else MaterialTheme.colorScheme.surfaceContainerLowest,
                 border = BorderStroke(1.dp, navAccent.copy(alpha = if (isDark) 0.45f else 0.38f)),
-                shadowElevation = 12.dp,
+                shadowElevation = if (isLightweight) 2.dp else 12.dp,
                 modifier = Modifier
                     .zIndex(2f)
-                    .offset {
-                        IntOffset(
-                            x = clampedOffsetX.roundToInt(),
-                            y = currentY.roundToInt()
-                        )
-                    }
                     .graphicsLayer {
-                        val s = 0.76f + 0.24f * titleCalloutProgress
+                        val progress = titleCalloutProgressState.value
+                        val clampedFrac = indicatorAnim.value.coerceIn(-0.12f, items.lastIndex + 0.12f)
+                        val centerXFromStart = horizontalInsetPx + (clampedFrac + 0.5f) * slotWidth
+                        val rawOffsetX = centerXFromStart - (barWidthPx / 2f)
+                        translationX = rawOffsetX.coerceIn(-maxEdgeOffset, maxEdgeOffset)
+                        translationY = tuckY + (liftY - tuckY) * progress
+                        val s = 0.76f + 0.24f * progress
                         scaleX = s
                         scaleY = s
-                        alpha = titleCalloutProgress.coerceIn(0f, 1f)
+                        alpha = progress.coerceIn(0f, 1f)
                     }
                     .testTag("fluid_nav_floating_title")
             ) {

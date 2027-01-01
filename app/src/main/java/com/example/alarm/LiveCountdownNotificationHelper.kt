@@ -248,12 +248,12 @@ object LiveCountdownNotificationHelper {
             showCity = prefs.liveNotificationShowCity,
             muteLabelOverride = muteDisplayLabel
         )
-        val nowWallMillis = System.currentTimeMillis()
+        val nowWallMillis = now.timeInMillis
         val targetEpochMillis = if (isFastingActive && fastingCountdown != null) {
             fastingCountdown.targetEpochMillis
         } else {
             countdown.targetEpochMillis
-        }.coerceAtLeast(nowWallMillis + 5_000L)
+        }.coerceAtLeast(nowWallMillis + 1_000L)
         val remainingMillis = (targetEpochMillis - nowWallMillis).coerceAtLeast(1_000L)
         val chronometerBase = computeChronometerBaseElapsed(targetEpochMillis, nowWallMillis)
         val legacyCountdownText = formatLegacyCountdownText(remainingMillis)
@@ -581,24 +581,39 @@ object LiveCountdownNotificationHelper {
         }.getOrDefault(false)
 
         if (posted) {
-            val nowMs = System.currentTimeMillis()
-            val boundaryMs = (targetEpochMillis + 2_000L).coerceAtLeast(nowMs + 60_000L)
-            val muteExpiryMs = if (prefs.mutedUntilEpochMillis > nowMs) {
-                (prefs.mutedUntilEpochMillis + 1_500L).coerceAtLeast(nowMs + 15_000L)
-            } else {
-                Long.MAX_VALUE
-            }
-            // Keep progress bar & critical chip text crisp every 5 minutes in PROGRESS mode, 15 min otherwise;
-            // on Android 6.0 (API 23) refresh static remaining text every 2 minutes via non-wakeup RTC alarm.
-            val refreshStepMs = when {
-                Build.VERSION.SDK_INT < Build.VERSION_CODES.N -> 2 * 60_000L
-                prefs.liveNotificationStyle == LiveNotificationStyle.PROGRESS -> 5 * 60_000L
-                else -> 15 * 60_000L
-            }
-            val nextRefreshAt = minOf(boundaryMs, muteExpiryMs, nowMs + refreshStepMs)
+            val nowMs = nowWallMillis
+            val nextRefreshAt = computeNextRefreshAtMillis(
+                nowMs = nowMs,
+                targetEpochMillis = targetEpochMillis,
+                mutedUntilEpochMillis = prefs.mutedUntilEpochMillis,
+                style = prefs.liveNotificationStyle,
+                sdkInt = Build.VERSION.SDK_INT
+            )
             scheduleNextRefresh(context, nextRefreshAt)
         }
         return posted
+    }
+
+    internal fun computeNextRefreshAtMillis(
+        nowMs: Long,
+        targetEpochMillis: Long,
+        mutedUntilEpochMillis: Long,
+        style: LiveNotificationStyle,
+        sdkInt: Int = Build.VERSION.SDK_INT
+    ): Long {
+        // Flip cleanly ~1.5s after the prayer boundary even when < 60s remain (never clamp to +60s).
+        val boundaryMs = (targetEpochMillis + 1_500L).coerceAtLeast(nowMs + 5_000L)
+        val muteExpiryMs = if (mutedUntilEpochMillis > nowMs) {
+            (mutedUntilEpochMillis + 1_500L).coerceAtLeast(nowMs + 5_000L)
+        } else {
+            Long.MAX_VALUE
+        }
+        val refreshStepMs = when {
+            sdkInt < Build.VERSION_CODES.N -> 2 * 60_000L
+            style == LiveNotificationStyle.PROGRESS -> 5 * 60_000L
+            else -> 15 * 60_000L
+        }
+        return minOf(boundaryMs, muteExpiryMs, nowMs + refreshStepMs)
     }
 
     internal fun formatLegacyCountdownText(remainingMillis: Long): String {
@@ -750,8 +765,17 @@ object LiveCountdownNotificationHelper {
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val canExact = PrayerAlarmScheduler.canScheduleExactAlarms(context)
         runCatching {
-            alarmManager.setAndAllowWhileIdle(AlarmManager.RTC, triggerAtMillis, pi)
+            if (canExact) {
+                alarmManager.setExact(AlarmManager.RTC, triggerAtMillis, pi)
+            } else {
+                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC, triggerAtMillis, pi)
+            }
+        }.onFailure {
+            runCatching {
+                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC, triggerAtMillis, pi)
+            }
         }
     }
 

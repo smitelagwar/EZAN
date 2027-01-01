@@ -1,0 +1,2109 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ezan Vakti — Epik Camiden Logoya Açılış Stüdyosu</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            display: ['Plus Jakarta Sans', 'Inter', 'system-ui', 'sans-serif'],
+            serif: ['Instrument Serif', 'Georgia', 'serif'],
+          },
+          colors: {
+            stoneBg: '#F4F1EB',
+            stoneSurface: '#FFFFFF',
+            stoneBorder: '#E3DDD2',
+            ink: '#141414',
+            mutedInk: '#625F59',
+            emeraldBrand: '#0F3D34',
+            emeraldDeep: '#092620',
+            sandBrand: '#E8DFC8',
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    body {
+      background-color: #F4F1EB;
+      color: #141414;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+
+    /* Premium Mobile Phone Mockup Shell */
+    .phone-bezel {
+      border-radius: 44px;
+      background: linear-gradient(145deg, #27292D 0%, #101114 48%, #1E2024 100%);
+      padding: 10px;
+      box-shadow:
+        0 34px 70px -18px rgba(10, 26, 22, 0.55),
+        0 14px 28px -10px rgba(0, 0, 0, 0.35),
+        inset 0 1px 1px rgba(255, 255, 255, 0.16);
+    }
+
+    .phone-screen {
+      border-radius: 35px;
+      overflow: hidden;
+      position: relative;
+      background: #0B0D10;
+      -webkit-mask-image: -webkit-radial-gradient(white, black);
+    }
+
+    .squircle {
+      border-radius: 22.5%;
+      box-shadow: 0 22px 48px -14px rgba(11, 46, 39, 0.42), 0 8px 18px -6px rgba(0, 0, 0, 0.18);
+    }
+
+    .app-icon-squircle {
+      border-radius: 22.5%;
+    }
+
+    /* Subtle pulse cue on the tappable Ezan Vakti home-screen icon */
+    @keyframes tapCuePulse {
+      0% { transform: scale(0.95); opacity: 0.75; }
+      70% { transform: scale(1.42); opacity: 0; }
+      100% { transform: scale(1.42); opacity: 0; }
+    }
+    .tap-cue-ring {
+      animation: tapCuePulse 1.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+    }
+
+    /* Sleek Custom Scrubber */
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      background: #DDD7CB;
+      height: 7px;
+      border-radius: 999px;
+      outline: none;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      background: #0F3D34;
+      cursor: pointer;
+      border: 3px solid #FFFFFF;
+      box-shadow: 0 2px 8px rgba(15, 61, 52, 0.38);
+      transition: transform 0.15s ease;
+    }
+    input[type="range"]::-webkit-slider-thumb:active {
+      transform: scale(1.16);
+    }
+
+    @keyframes toastIn {
+      from { opacity: 0; transform: translate(-50%, 16px); }
+      to { opacity: 1; transform: translate(-50%, 0); }
+    }
+    .toast-enter {
+      animation: toastIn 0.22s ease-out forwards;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col selection:bg-emeraldBrand selection:text-sandBrand">
+
+  <!-- =====================================================================
+       EDITORIAL STUDIO HEADER
+       ===================================================================== -->
+  <header class="bg-stoneSurface border-b border-stoneBorder">
+    <div class="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+      <div class="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+        <div class="max-w-2xl">
+          <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#E5EFEA] text-emeraldBrand text-[11px] font-semibold tracking-wider uppercase mb-3">
+            <span class="w-1.5 h-1.5 rounded-full bg-emeraldBrand animate-pulse"></span>
+            OTOMATİK AÇILIŞ SİSTEMİ · İLK KURULUM (5.5 SN) &amp; GÜNLÜK (1.1 SN)
+          </div>
+          <h1 class="font-display text-2xl sm:text-4xl font-bold tracking-tight text-ink">
+            Ezan Vakti — <span class="font-serif italic font-normal text-3xl sm:text-[44px]">Sinematik Açılış</span> Stüdyosu
+          </h1>
+          <p class="mt-2 text-sm text-mutedInk leading-relaxed">
+            Uygulamaya dokunduğunuz an her şey otomatik akar: <strong>İlk kurulumda 5.5 saniyelik</strong> epik cami → <strong>#26</strong> dönüşümü alttaki şık yükleme barıyla arka plan hazırlığını maskeler; <strong>günlük açılışta</strong> ise yalnızca <strong>1.1 saniyede</strong> seri biçimde vakit ekranına geçer.
+          </p>
+        </div>
+
+        <!-- Theme Switcher -->
+        <div class="flex flex-wrap items-center gap-1.5 bg-stoneBg p-1.5 rounded-2xl border border-stoneBorder self-start lg:self-auto" id="themeSwitcher">
+          <!-- Injected by JS -->
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-10 flex flex-col gap-10">
+
+    <!-- =====================================================================
+         SECTION 1: EPIC CINEMATIC LAUNCH SIMULATOR (PHONE & SQUARE CANVAS)
+         ===================================================================== -->
+    <section class="bg-stoneSurface rounded-3xl border border-stoneBorder shadow-sm overflow-hidden">
+      <!-- Top Bar of Stage -->
+      <div class="px-4 sm:px-6 py-4 border-b border-stoneBorder bg-stoneBg/55 flex flex-col gap-3.5">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <span class="text-[11px] font-bold uppercase tracking-wider text-emeraldBrand">OTOMATİK AÇILIŞ SİMÜLATÖRÜ</span>
+            <h2 class="font-display text-lg font-semibold text-ink">Tek Dokunuşla Otomatik Akış · İlk Kurulum vs. Günlük Açılış</h2>
+          </div>
+
+          <!-- Stage Mode Toggle -->
+          <div class="flex items-center gap-1 bg-stoneSurface p-1 rounded-xl border border-stoneBorder self-start sm:self-auto">
+            <button type="button" id="stageModePhone" onclick="setStageMode('phone')" class="px-3.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer">
+              Tam Telefon Akışı
+            </button>
+            <button type="button" id="stageModeSquare" onclick="setStageMode('square')" class="px-3.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer">
+              Yakın Plan İkon
+            </button>
+          </div>
+        </div>
+
+        <!-- 3 Real-World Launch Scenarios (Click any to immediately test automatic run) -->
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2" id="launchModeSwitcher">
+          <button
+            type="button"
+            onclick="setLaunchMode('firstSetup', true)"
+            data-launch-mode="firstSetup"
+            class="launch-mode-btn text-left px-3.5 py-2.5 rounded-2xl border transition cursor-pointer flex items-center justify-between gap-2"
+          >
+            <div>
+              <div class="text-xs font-bold">İlk Kurulum (Standart)</div>
+              <div class="text-[10.5px] opacity-75">Epik cami → #26 + Yükleme barı</div>
+            </div>
+            <span class="px-2 py-0.5 rounded-lg text-[11px] font-mono font-bold bg-black/10 shrink-0">5.5 sn</span>
+          </button>
+
+          <button
+            type="button"
+            onclick="setLaunchMode('daily', true)"
+            data-launch-mode="daily"
+            class="launch-mode-btn text-left px-3.5 py-2.5 rounded-2xl border transition cursor-pointer flex items-center justify-between gap-2"
+          >
+            <div>
+              <div class="text-xs font-bold">Günlük Normal Açılış</div>
+              <div class="text-[10.5px] opacity-75">Seri cami → #26 · Bar yok</div>
+            </div>
+            <span class="px-2 py-0.5 rounded-lg text-[11px] font-mono font-bold bg-black/10 shrink-0">1.1 sn</span>
+          </button>
+
+          <button
+            type="button"
+            onclick="setLaunchMode('instant', true)"
+            data-launch-mode="instant"
+            class="launch-mode-btn text-left px-3.5 py-2.5 rounded-2xl border transition cursor-pointer flex items-center justify-between gap-2"
+          >
+            <div>
+              <div class="text-xs font-bold">Anında Giriş</div>
+              <div class="text-[10.5px] opacity-75">Doğrudan #26 mühür → Ana ekran</div>
+            </div>
+            <span class="px-2 py-0.5 rounded-lg text-[11px] font-mono font-bold bg-black/10 shrink-0">0.45 sn</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="p-5 sm:p-8 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+
+        <!-- LEFT: INTERACTIVE PHONE / SQUARE STAGE -->
+        <div class="lg:col-span-5 flex flex-col items-center justify-center">
+
+          <!-- A) FULL INTERACTIVE PHONE MOCKUP -->
+          <div id="phoneStageWrap" class="phone-bezel w-[290px] sm:w-[316px] aspect-[9/19.2] select-none">
+            <div class="phone-screen w-full h-full" id="phoneScreen">
+
+              <!-- LAYER 0: REALISTIC PHONE HOME SCREEN WALLPAPER + APP GRID -->
+              <div
+                id="homeScreenLayer"
+                class="absolute inset-0 flex flex-col justify-between px-5 pt-3 pb-6"
+                style="background: radial-gradient(circle at 25% 18%, #1F3532 0%, #0D1418 52%, #07090C 100%);"
+              >
+                <!-- Status Bar -->
+                <div class="flex items-center justify-between text-[11px] font-semibold text-white/85 px-1">
+                  <span>13:56</span>
+                  <div class="w-16 h-4 rounded-full bg-black/90 mx-auto"></div>
+                  <div class="flex items-center gap-1 text-[10px]">
+                    <span>5G</span>
+                    <span class="px-1 py-0.2 rounded bg-white/15">84%</span>
+                  </div>
+                </div>
+
+                <!-- Minimal Clock Widget -->
+                <div class="mt-4 px-1 text-white">
+                  <div class="text-[40px] font-display font-light leading-none tracking-tight">13:56</div>
+                  <div class="text-[11px] text-white/60 mt-1">1 Ocak Cuma · Yozgat</div>
+                </div>
+
+                <!-- App Icon Grid (Ezan Vakti sits at row 1, col 2 with tap cue!) -->
+                <div class="mt-auto mb-5 grid grid-cols-4 gap-x-3 gap-y-5 items-start">
+                  <!-- Mock App 1 -->
+                  <div class="flex flex-col items-center gap-1.5 opacity-60">
+                    <div class="w-12 h-12 app-icon-squircle bg-white/12 border border-white/10 flex items-center justify-center text-white/75">
+                      <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+                    </div>
+                    <span class="text-[9px] text-white/65">Saat</span>
+                  </div>
+
+                  <!-- TARGET APP ICON: EZAN VAKTİ (TAPPABLE!) -->
+                  <div class="flex flex-col items-center gap-1.5 relative">
+                    <button
+                      type="button"
+                      id="homeEzanIconBtn"
+                      onclick="triggerLaunchFromIcon()"
+                      class="relative w-12 h-12 app-icon-squircle flex items-center justify-center cursor-pointer transition-transform active:scale-90 focus:outline-none z-10"
+                      style="background-color: #0F3D34; box-shadow: 0 8px 20px rgba(15, 61, 52, 0.65), 0 0 0 1px rgba(232,223,200,0.28);"
+                      title="Epik açılışı başlatmak için dokunun"
+                    >
+                      <span id="tapCueRing" class="tap-cue-ring absolute inset-0 app-icon-squircle border-2 border-sandBrand pointer-events-none"></span>
+                      <svg viewBox="0 0 100 100" class="w-full h-full" id="homeIconSvg">
+                        <g transform="translate(13.5 13.5) scale(0.73)" fill="#E8DFC8">
+                          <path d="M20 16 H34 V84 H20 Z"/>
+                          <path d="M40 36 C65 36 82 54 82 84 H40 Z"/>
+                        </g>
+                      </svg>
+                    </button>
+                    <span class="text-[9.5px] font-semibold text-sandBrand tracking-tight">ezan vakti</span>
+                    <!-- Floating "Dokun" Helper Pill -->
+                    <span id="tapHintPill" class="absolute -top-7 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-full bg-sandBrand text-emeraldBrand text-[9px] font-bold whitespace-nowrap shadow-md pointer-events-none">
+                      Dokun
+                    </span>
+                  </div>
+
+                  <!-- Mock App 3 -->
+                  <div class="flex flex-col items-center gap-1.5 opacity-60">
+                    <div class="w-12 h-12 app-icon-squircle bg-white/12 border border-white/10 flex items-center justify-center text-white/75">
+                      <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+                    </div>
+                    <span class="text-[9px] text-white/65">Haritalar</span>
+                  </div>
+
+                  <!-- Mock App 4 -->
+                  <div class="flex flex-col items-center gap-1.5 opacity-60">
+                    <div class="w-12 h-12 app-icon-squircle bg-white/12 border border-white/10 flex items-center justify-center text-white/75">
+                      <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+                    </div>
+                    <span class="text-[9px] text-white/65">Takvim</span>
+                  </div>
+
+                  <!-- Row 2 dim apps -->
+                  <div class="flex flex-col items-center gap-1.5 opacity-40">
+                    <div class="w-12 h-12 app-icon-squircle bg-white/10"></div>
+                    <span class="text-[9px] text-white/50">Notlar</span>
+                  </div>
+                  <div class="flex flex-col items-center gap-1.5 opacity-40">
+                    <div class="w-12 h-12 app-icon-squircle bg-white/10"></div>
+                    <span class="text-[9px] text-white/50">Hava</span>
+                  </div>
+                  <div class="flex flex-col items-center gap-1.5 opacity-40">
+                    <div class="w-12 h-12 app-icon-squircle bg-white/10"></div>
+                    <span class="text-[9px] text-white/50">Galeri</span>
+                  </div>
+                  <div class="flex flex-col items-center gap-1.5 opacity-40">
+                    <div class="w-12 h-12 app-icon-squircle bg-white/10"></div>
+                    <span class="text-[9px] text-white/50">Ayarlar</span>
+                  </div>
+                </div>
+
+                <!-- Dock Bar -->
+                <div class="bg-white/10 backdrop-blur-md rounded-2xl p-2.5 flex items-center justify-around border border-white/10">
+                  <div class="w-9 h-9 rounded-xl bg-emerald-500/35"></div>
+                  <div class="w-9 h-9 rounded-xl bg-sky-500/35"></div>
+                  <div class="w-9 h-9 rounded-xl bg-amber-500/35"></div>
+                  <div class="w-9 h-9 rounded-xl bg-white/20"></div>
+                </div>
+              </div>
+
+              <!-- LAYER 1: LIVE EZAN VAKTİ DASHBOARD (REVEALED AT FINALE) -->
+              <div
+                id="dashboardLayer"
+                class="absolute inset-0 flex flex-col justify-between bg-[#F6F4EE] text-ink pointer-events-none"
+                style="opacity: 0;"
+              >
+                <!-- Top Header Space (matches lifted emerald curtain height) -->
+                <div id="dashHeroHeader" class="pt-11 pb-5 px-5 flex flex-col justify-between rounded-b-[28px] shadow-md" style="height: 43%; background-color: #0F3D34; color: #E8DFC8;">
+                  <div class="flex items-center justify-between">
+                    <div class="flex items-center gap-2">
+                      <!-- Shared-element landing spot for #26 logo -->
+                      <div class="w-6 h-6 shrink-0" id="dashMiniLogoHost"></div>
+                      <div>
+                        <div class="font-display font-semibold text-xs leading-none">ezan vakti</div>
+                        <div class="text-[9.5px] opacity-70 mt-0.5">Yozgat · Akdağmadeni</div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onclick="triggerLaunchFromIcon()"
+                      class="pointer-events-auto px-2 py-1 rounded-lg text-[9.5px] font-semibold border border-current/25 hover:bg-white/10 transition cursor-pointer"
+                    >
+                      Tekrar İzle
+                    </button>
+                  </div>
+
+                  <!-- Countdown Block -->
+                  <div id="dashCountdownBlock" class="mt-auto">
+                    <div class="text-[10px] uppercase tracking-widest opacity-70">İkindi Vaktine Kalan</div>
+                    <div class="font-display font-bold text-[34px] leading-tight tracking-tight mt-0.5">01:28:14</div>
+                    <div class="flex items-center gap-2 mt-1.5 text-[10px] opacity-75">
+                      <span class="w-1.5 h-1.5 rounded-full bg-current"></span>
+                      <span>2 Receb 1448 · Hicri</span>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Prayer Times List (Staggered Reveal) -->
+                <div class="flex-1 px-4 py-4 flex flex-col justify-between">
+                  <div class="flex flex-col gap-1.5" id="dashPrayerRows">
+                    <div class="dash-row flex items-center justify-between px-3 py-2 rounded-xl bg-white border border-stoneBorder/70 text-[11px]">
+                      <span class="text-mutedInk font-medium">İmsak</span>
+                      <span class="font-mono font-semibold text-ink">06:24</span>
+                    </div>
+                    <div class="dash-row flex items-center justify-between px-3 py-2 rounded-xl bg-white border border-stoneBorder/70 text-[11px]">
+                      <span class="text-mutedInk font-medium">Güneş</span>
+                      <span class="font-mono font-semibold text-ink">07:51</span>
+                    </div>
+                    <div class="dash-row flex items-center justify-between px-3 py-2 rounded-xl bg-white border border-stoneBorder/70 text-[11px]">
+                      <span class="text-mutedInk font-medium">Öğle</span>
+                      <span class="font-mono font-semibold text-ink">12:47</span>
+                    </div>
+                    <div class="dash-row flex items-center justify-between px-3 py-2 rounded-xl text-[11px] font-semibold shadow-xs" id="dashActiveRow" style="background-color: #0F3D34; color: #E8DFC8;">
+                      <span class="flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-current"></span>İkindi</span>
+                      <span class="font-mono">15:24</span>
+                    </div>
+                    <div class="dash-row flex items-center justify-between px-3 py-2 rounded-xl bg-white border border-stoneBorder/70 text-[11px]">
+                      <span class="text-mutedInk font-medium">Akşam</span>
+                      <span class="font-mono font-semibold text-ink">17:43</span>
+                    </div>
+                    <div class="dash-row flex items-center justify-between px-3 py-2 rounded-xl bg-white border border-stoneBorder/70 text-[11px]">
+                      <span class="text-mutedInk font-medium">Yatsı</span>
+                      <span class="font-mono font-semibold text-ink">19:05</span>
+                    </div>
+                  </div>
+
+                  <!-- Home Indicator -->
+                  <div class="w-24 h-1 rounded-full bg-ink/20 mx-auto mt-2"></div>
+                </div>
+              </div>
+
+              <!-- LAYER 2: EXPANDING CINEMATIC CURTAIN + EPIC MOSQUE->LOGO CANVAS -->
+              <div
+                id="cinematicOverlay"
+                class="absolute inset-0 pointer-events-none flex flex-col items-center justify-center overflow-hidden"
+                style="opacity: 0; will-change: transform, clip-path, opacity;"
+              >
+                <!-- Full-bleed Atmospheric Stage Canvas -->
+                <div id="phoneSvgHost" class="w-full h-full flex items-center justify-center"></div>
+
+                <!-- Cinematic Brand Reveal & Phase Caption -->
+                <div
+                  id="phoneBrandCaption"
+                  class="absolute bottom-24 left-0 right-0 flex flex-col items-center text-center px-6 pointer-events-none"
+                  style="opacity: 0;"
+                >
+                  <div id="phoneWordmark" class="font-display font-bold text-2xl leading-none">ezan vakti</div>
+                  <div id="phoneTagline" class="text-[11px] mt-1.5 opacity-75 font-medium">Sade, dingin ve tam vaktinde</div>
+                </div>
+
+                <!-- Sleek First-Setup Loading HUD (Visible ONLY in 5.5s İlk Kurulum mode) -->
+                <div
+                  id="phoneLoadingHud"
+                  class="absolute bottom-8 left-6 right-6 flex flex-col gap-2 pointer-events-none"
+                  style="opacity: 0;"
+                >
+                  <div class="flex items-center justify-between gap-2 text-[10.5px] font-medium">
+                    <span id="phoneLoadingText" class="truncate opacity-85">Konum ve şehir verileri hazırlanıyor...</span>
+                    <span id="phoneLoadingPct" class="font-mono font-semibold opacity-90 shrink-0">%0</span>
+                  </div>
+                  <div class="w-full h-[3.5px] rounded-full overflow-hidden" id="phoneLoadingTrack" style="background-color: rgba(232,223,200,0.18);">
+                    <div id="phoneLoadingFill" class="h-full rounded-full" style="width: 0%; background-color: #E8DFC8;"></div>
+                  </div>
+                  <div class="flex items-center justify-center gap-1.5 pt-0.5" id="phoneLoadingDots">
+                    <span class="w-1.5 h-1.5 rounded-full transition-opacity" style="background-color: currentColor; opacity: 0.9;"></span>
+                    <span class="w-1.5 h-1.5 rounded-full transition-opacity" style="background-color: currentColor; opacity: 0.25;"></span>
+                    <span class="w-1.5 h-1.5 rounded-full transition-opacity" style="background-color: currentColor; opacity: 0.25;"></span>
+                    <span class="w-1.5 h-1.5 rounded-full transition-opacity" style="background-color: currentColor; opacity: 0.25;"></span>
+                  </div>
+                </div>
+
+                <!-- Subtle Top Status Bar inside Splash -->
+                <div id="splashStatusBar" class="absolute top-3 left-5 right-5 flex items-center justify-between text-[11px] font-semibold opacity-65 pointer-events-none">
+                  <span>13:56</span>
+                  <div class="w-16 h-4 rounded-full bg-black/45"></div>
+                  <span class="text-[10px]">5G · 84%</span>
+                </div>
+              </div>
+
+            </div>
+          </div>
+
+          <!-- Real-Time Stopwatch Pill Under Phone -->
+          <div id="stopwatchPill" class="mt-3.5 inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-stoneBg border border-stoneBorder text-[11.5px] font-mono text-ink shadow-2xs">
+            <span id="stopwatchDot" class="w-2 h-2 rounded-full bg-emeraldBrand"></span>
+            <span id="stopwatchLabel" class="font-semibold">0.00 sn / 5.50 sn</span>
+            <span class="text-mutedInk font-sans">·</span>
+            <span id="stopwatchModeTag" class="font-sans font-medium text-emeraldBrand">İlk Kurulum</span>
+          </div>
+
+          <!-- B) CLOSE-UP SQUARE CINEMATIC STAGE -->
+          <div id="squareStageWrap" class="hidden w-full max-w-[340px] aspect-square squircle relative overflow-hidden flex items-center justify-center">
+            <div id="squareSvgHost" class="w-full h-full"></div>
+            <div id="squarePhasePill" class="absolute top-3.5 left-3.5 px-3 py-1 rounded-full text-[11px] font-semibold backdrop-blur-md">
+              Sahne 1 · Dev Külliye
+            </div>
+            <div id="squareZoomPill" class="absolute top-3.5 right-3.5 px-2.5 py-1 rounded-full text-[10px] font-mono font-semibold backdrop-blur-md">
+              1.60x
+            </div>
+          </div>
+
+        </div>
+
+        <!-- RIGHT: DIRECTOR CONTROLS, TIMELINE & CHOREOGRAPHY INSPECTOR -->
+        <div class="lg:col-span-7 flex flex-col gap-5">
+
+          <!-- Primary Playback Row -->
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <button
+              type="button"
+              onclick="triggerLaunchFromIcon()"
+              class="sm:col-span-2 flex items-center justify-center gap-2 px-4 py-3.5 rounded-2xl bg-emeraldBrand text-sandBrand font-semibold text-sm hover:opacity-95 active:scale-[0.98] transition cursor-pointer shadow-md"
+            >
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>
+              <span id="playPrimaryLabel">Otomatik Açılışı Oynat (5.5 sn)</span>
+            </button>
+            <button
+              type="button"
+              id="pauseResumeBtn"
+              onclick="togglePauseResume()"
+              class="flex items-center justify-center gap-2 px-4 py-3.5 rounded-2xl bg-stoneBg border border-stoneBorder text-ink font-semibold text-sm hover:border-ink/40 active:scale-[0.98] transition cursor-pointer"
+            >
+              <span id="pauseResumeText">Duraklat</span>
+            </button>
+          </div>
+
+          <!-- Master Timeline Scrubber (0% -> 100%) -->
+          <div class="bg-stoneBg rounded-2xl p-4 sm:p-5 border border-stoneBorder flex flex-col gap-3.5">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <span class="text-xs font-semibold text-ink">Yönetmen Çizelgesi</span>
+                <span id="cameraScaleBadge" class="px-2 py-0.5 rounded-md bg-emeraldBrand/10 text-emeraldBrand text-[10px] font-mono font-bold">
+                  Kamera: 1.60x
+                </span>
+              </div>
+              <span id="timelinePctLabel" class="text-xs font-mono font-semibold text-emeraldBrand">0% · Ana Ekran</span>
+            </div>
+
+            <input
+              id="masterSlider"
+              type="range"
+              min="0"
+              max="1000"
+              value="0"
+              class="w-full"
+              aria-label="Epik açılış zaman çizelgesi"
+            />
+
+            <!-- 6 Direct Stage Jump Buttons -->
+            <div class="grid grid-cols-3 sm:grid-cols-6 gap-1.5 pt-1">
+              <button type="button" onclick="jumpToMaster(0.0)" data-phase="0" class="phase-btn py-2 px-1.5 rounded-xl text-[10.5px] font-semibold border transition cursor-pointer">
+                0. İkon
+              </button>
+              <button type="button" onclick="jumpToMaster(0.16)" data-phase="1" class="phase-btn py-2 px-1.5 rounded-xl text-[10.5px] font-semibold border transition cursor-pointer">
+                1. Dev Cami
+              </button>
+              <button type="button" onclick="jumpToMaster(0.42)" data-phase="2" class="phase-btn py-2 px-1.5 rounded-xl text-[10.5px] font-semibold border transition cursor-pointer">
+                2. Paralaks
+              </button>
+              <button type="button" onclick="jumpToMaster(0.66)" data-phase="3" class="phase-btn py-2 px-1.5 rounded-xl text-[10.5px] font-semibold border transition cursor-pointer">
+                3. Soyutlama
+              </button>
+              <button type="button" onclick="jumpToMaster(0.85)" data-phase="4" class="phase-btn py-2 px-1.5 rounded-xl text-[10.5px] font-semibold border transition cursor-pointer">
+                4. #26 Mühür
+              </button>
+              <button type="button" onclick="jumpToMaster(1.0)" data-phase="5" class="phase-btn py-2 px-1.5 rounded-xl text-[10.5px] font-semibold border transition cursor-pointer">
+                5. Ana Ekran
+              </button>
+            </div>
+          </div>
+
+          <!-- Cinematic Toggles & Speed -->
+          <div class="bg-stoneBg rounded-2xl p-4 border border-stoneBorder flex flex-col gap-3">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div class="flex items-center gap-1.5">
+                <span class="text-xs font-medium text-mutedInk mr-1">Hız:</span>
+                <button type="button" onclick="setSpeed(0.5)" data-speed="0.5" class="speed-btn px-2.5 py-1 rounded-lg text-xs font-semibold transition cursor-pointer">0.5x</button>
+                <button type="button" onclick="setSpeed(0.75)" data-speed="0.75" class="speed-btn px-2.5 py-1 rounded-lg text-xs font-semibold transition cursor-pointer">0.75x</button>
+                <button type="button" onclick="setSpeed(1)" data-speed="1" class="speed-btn px-2.5 py-1 rounded-lg text-xs font-semibold transition cursor-pointer">1x</button>
+                <button type="button" onclick="setSpeed(1.4)" data-speed="1.4" class="speed-btn px-2.5 py-1 rounded-lg text-xs font-semibold transition cursor-pointer">1.4x</button>
+              </div>
+
+              <!-- Synthesized Sound Toggle (Tone.js) -->
+              <button
+                type="button"
+                id="soundToggleBtn"
+                onclick="toggleSound()"
+                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-stoneBorder bg-stoneSurface text-xs font-semibold text-ink hover:border-ink/40 transition cursor-pointer"
+              >
+                <span id="soundDot" class="w-2 h-2 rounded-full bg-stoneBorder"></span>
+                <span id="soundLabel">Ses Efekti: Kapalı</span>
+              </button>
+            </div>
+
+            <div class="pt-2.5 border-t border-stoneBorder/80 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <label class="inline-flex items-center gap-2 text-xs font-medium text-ink cursor-pointer select-none">
+                <input id="cameraZoomToggle" type="checkbox" checked class="w-4 h-4 accent-emeraldBrand rounded cursor-pointer" />
+                <span>Büyükten Küçüğe Kamera (1.62x → 1.00x)</span>
+              </label>
+              <label class="inline-flex items-center gap-2 text-xs font-medium text-ink cursor-pointer select-none">
+                <input id="atmoToggle" type="checkbox" checked class="w-4 h-4 accent-emeraldBrand rounded cursor-pointer" />
+                <span>Şafak Işığı &amp; Parıltı Taraması</span>
+              </label>
+              <label class="inline-flex items-center gap-2 text-xs font-medium text-ink cursor-pointer select-none">
+                <input id="loopToggle" type="checkbox" class="w-4 h-4 accent-emeraldBrand rounded cursor-pointer" />
+                <span>Ana Ekrandan Sonra Tekrarla</span>
+              </label>
+              <label class="inline-flex items-center gap-2 text-xs font-medium text-ink cursor-pointer select-none">
+                <input id="ghostToggle" type="checkbox" class="w-4 h-4 accent-emeraldBrand rounded cursor-pointer" />
+                <span>#26 Kırmızı Hizalama Kılavuzu</span>
+              </label>
+            </div>
+          </div>
+
+          <!-- Active Phase Director's Commentary -->
+          <div id="directorNote" class="text-xs sm:text-sm text-mutedInk leading-relaxed bg-[#E9F1ED] border border-[#CDE0D7] rounded-2xl p-4">
+            <!-- Dynamic text -->
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =====================================================================
+         SECTION 2: 4 UPGRADED ARCHITECTURAL KEYFRAMES (STANDALONE EXPORT)
+         ===================================================================== -->
+    <section class="flex flex-col gap-5">
+      <div class="flex flex-col md:flex-row md:items-end justify-between gap-3">
+        <div>
+          <span class="text-[11px] font-bold uppercase tracking-wider text-emeraldBrand">GELİŞTİRİLMİŞ 4 ANAHTAR KARE (SVG &amp; PNG)</span>
+          <h2 class="font-display text-xl sm:text-2xl font-bold text-ink mt-0.5">Anıtsal Külliyeden Resmi #26 Logoya</h2>
+          <p class="text-xs sm:text-sm text-mutedInk mt-1 max-w-2xl">
+            İlk karedeki cami artık çok daha görkemli (çift şerefeli minare, uzak minareler, revak kemerleri, şafak halesi ve su yansıması) — üstelik tüm karelerde <strong>#26</strong> iskeletine milimetrik kilitli.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onclick="copyEpicMarkdownSpec()"
+          class="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-emeraldBrand text-sandBrand text-xs font-semibold hover:opacity-95 transition cursor-pointer shrink-0 shadow-sm"
+        >
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+          </svg>
+          <span>Epik Geçiş .MD Teknik Dokümanını Kopyala (AI İçin)</span>
+        </button>
+      </div>
+
+      <div id="framesGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+        <!-- Populated by JS -->
+      </div>
+    </section>
+
+    <!-- =====================================================================
+         SECTION 3: STEP-BY-STEP EPIC CHOREOGRAPHY MAP
+         ===================================================================== -->
+    <section class="bg-stoneSurface rounded-3xl border border-stoneBorder p-5 sm:p-7">
+      <div class="mb-5">
+        <span class="text-[11px] font-bold uppercase tracking-wider text-emeraldBrand">ADIM ADIM KOREOGRAFİ MİMARİSİ</span>
+        <h3 class="font-display text-lg sm:text-xl font-bold text-ink mt-0.5">Bu Geçiş Neden "Epik" Hissettiriyor?</h3>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 text-xs sm:text-sm text-mutedInk leading-relaxed">
+        <div class="p-4 rounded-2xl bg-stoneBg border border-stoneBorder">
+          <div class="text-[11px] font-bold text-emeraldBrand mb-1">FAZ 0 · İKONDAN EVRENE AÇILIM</div>
+          <div class="font-semibold text-ink mb-1">Dokunuş Tepkisi &amp; Tam Ekran Genişleme</div>
+          Kullanıcı ana ekrandaki <strong>Ezan Vakti</strong> ikonuna dokunduğu an ikon hafifçe içeri çöker ve zümrüt zemin dairesel/köşeli bir genişlemeyle tüm ekranı kaplar.
+        </div>
+
+        <div class="p-4 rounded-2xl bg-stoneBg border border-stoneBorder">
+          <div class="text-[11px] font-bold text-emeraldBrand mb-1">FAZ 1 · BÜYÜKTEN KÜÇÜĞE KAMERA</div>
+          <div class="font-semibold text-ink mb-1">1.62x Anıtsal Yakın Plan → 1.00x İmza Ölçek</div>
+          Cami sahnesi ekrana sığmayan dev bir mimari ölçekle (<strong>1.62x</strong>) başlar; kamera ağırbaşlı bir hızla geri çekildikçe tüm külliye kadraja sığar ve logoya doğru yoğunlaşır.
+        </div>
+
+        <div class="p-4 rounded-2xl bg-stoneBg border border-stoneBorder">
+          <div class="text-[11px] font-bold text-emeraldBrand mb-1">FAZ 2 · ÇOK KATMANLI PARALAKS</div>
+          <div class="font-semibold text-ink mb-1">Derinliklerin Farklı Hızda Arınması</div>
+          Uzak minareler, avlu revakları, gökyüzü yıldızları ve hilal; ön plandaki ana minare ve kubbeden farklı hızlarda aşağı/dışa doğru süzülerek 3B derinlik hissi verir.
+        </div>
+
+        <div class="p-4 rounded-2xl bg-stoneBg border border-stoneBorder">
+          <div class="text-[11px] font-bold text-emeraldBrand mb-1">FAZ 3 · DİYAGONAL ŞAFAK TARAMASI</div>
+          <div class="font-semibold text-ink mb-1">Işık Dalga Çizgisiyle Sadeleşme</div>
+          Kubbeyi ve minareyi sol alttan sağ üste tarayan sıcak ışık dalgası, ardında yalnızca geometrik özü bırakır: gölgeli sol kubbe dikey ışık yarığına dönüşür, sivri külah düzleşir.
+        </div>
+
+        <div class="p-4 rounded-2xl bg-stoneBg border border-stoneBorder">
+          <div class="text-[11px] font-bold text-emeraldBrand mb-1">FAZ 4 · #26 MÜHÜR &amp; IŞIK HALKASI</div>
+          <div class="font-semibold text-ink mb-1">Kilitlenme, Parıltı &amp; Tipografi</div>
+          İki blok <strong>#26</strong> koordinatına milimetrik kilitlendiği an dışa açılan ince mimari halka ve kum bloklar üzerinde süzülen saten parıltı markayı mühürler.
+        </div>
+
+        <div class="p-4 rounded-2xl bg-stoneBg border border-stoneBorder">
+          <div class="text-[11px] font-bold text-emeraldBrand mb-1">FAZ 5 · PERDE YÜKSELİŞİ &amp; ANA EKRAN</div>
+          <div class="font-semibold text-ink mb-1">Shared-Element Uçuşu ile Kesintisiz Giriş</div>
+          Zümrüt ekran yukarı çekilerek vakit kartının üst başlığına dönüşür, <strong>#26</strong> logosu sol üst köşedeki yerine uçar ve 6 namaz vakti kademeli olarak açılır.
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Toast Notification (No alert() used) -->
+  <div
+    id="toast"
+    class="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 hidden items-center gap-2 px-4 py-2.5 rounded-xl bg-ink text-white text-xs font-medium shadow-2xl"
+  >
+    <svg class="w-4 h-4 text-emerald-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+      <polyline points="20 6 9 17 4 12"></polyline>
+    </svg>
+    <span id="toastText"></span>
+  </div>
+
+  <script>
+    // =========================================================================
+    // 1. APPROVED BRAND COLOR THEMES (ZÜMRÜT · SİYAH · BEYAZ)
+    // =========================================================================
+    const THEMES = [
+      {
+        id: 'emerald',
+        name: 'Zümrüt & Kum',
+        bg: '#0F3D34',
+        bgDeep: '#08221D',
+        glow: '#1C6454',
+        glowWarm: '#D6C69E',
+        depthFar: '#164F43',
+        depthMid: '#246658',
+        depthNear: '#8EA594',
+        fg: '#E8DFC8',
+        highlight: '#FFFBF0'
+      },
+      {
+        id: 'night',
+        name: 'Gece Siyahı',
+        bg: '#111214',
+        bgDeep: '#07080A',
+        glow: '#242933',
+        glowWarm: '#CFC7B5',
+        depthFar: '#1B1E23',
+        depthMid: '#2C313A',
+        depthNear: '#7D828C',
+        fg: '#F4F1EA',
+        highlight: '#FFFFFF'
+      },
+      {
+        id: 'white',
+        name: 'Saf Beyaz',
+        bg: '#FFFFFF',
+        bgDeep: '#EFF2F0',
+        glow: '#C5DDD4',
+        glowWarm: '#A3C8BC',
+        depthFar: '#DCEAE4',
+        depthMid: '#94BEB0',
+        depthNear: '#477D6E',
+        fg: '#0F3D34',
+        highlight: '#FFFFFF'
+      }
+    ];
+
+    // =========================================================================
+    // 2. 4 ARCHITECTURAL KEYFRAMES METADATA
+    // =========================================================================
+    const FRAMES = [
+      {
+        index: 0,
+        code: '01',
+        title: 'Anıtsal Külliye',
+        subtitle: 'Tam Mimari Derinlik',
+        desc: 'Çift şerefeli ve alemli ana minare, uzak yan minareler, kemerli pencereler, gölgeli sol kubbe, hilal ve su yansımasıyla görkemli açılış karesi.'
+      },
+      {
+        index: 1,
+        code: '02',
+        title: 'Stilize Mimari',
+        subtitle: 'Paralaks Arınma',
+        desc: 'Uzak minareler, yıldızlar, hilal ve ince pencereler erir; minare tek güçlü şerefeye, kubbe ise tek yalın kemer kapısına sadeleşir.'
+      },
+      {
+        index: 2,
+        code: '03',
+        title: 'Geometrik Soyutlama',
+        subtitle: 'Işık Yarığı & Öz',
+        desc: 'Arka derinlikler ve şerefe tamamen kaybolur; minare tepesi düz kesime yaklaşır ve iki blok arasındaki dikey ışık yarığı belirginleşir.'
+      },
+      {
+        index: 3,
+        code: '04',
+        title: 'Resmi Logo #26',
+        subtitle: 'Minare & Çeyrek Kubbe',
+        desc: 'Tüm detaylardan arınmış resmi Ezan Vakti logosu: solda düz kesimli dikey minare ve sağda saf çeyrek kubbe.'
+      }
+    ];
+
+    // =========================================================================
+    // 3. 3 REAL-WORLD AUTOMATIC LAUNCH MODES
+    // =========================================================================
+    const LAUNCH_MODES = {
+      firstSetup: {
+        id: 'firstSetup',
+        name: 'İlk Kurulum',
+        duration: 5.5,
+        hasLoadingHud: true,
+        summary: '5.5 saniyede tamamlanır. Alttaki ince yükleme barı şehir/vakit/bildirim kurulumunu maskelerken, cami silueti ağırbaşlı ve kusursuz bir ritimle #26 logosuna dönüşür.'
+      },
+      daily: {
+        id: 'daily',
+        name: 'Günlük Açılış',
+        duration: 1.1,
+        hasLoadingHud: false,
+        summary: '1.1 saniyede tamamlanır. Yükleme barı yoktur; stilize cami silueti seri ve pürüzsüz biçimde #26 logosuna yoğunlaşıp hemen bugünün namaz vakitlerini açar.'
+      },
+      instant: {
+        id: 'instant',
+        name: 'Anında Giriş',
+        duration: 0.45,
+        hasLoadingHud: false,
+        summary: '0.45 saniyede tamamlanır. Doğrudan #26 logosu saten parıltıyla belirir ve perde anında kalkarak ana ekranı açar.'
+      }
+    };
+
+    // =========================================================================
+    // 4. APPLICATION STATE (SINGLE SOURCE OF TRUTH)
+    // =========================================================================
+    const state = {
+      themeId: 'emerald',
+      stageMode: 'phone',       // 'phone' | 'square'
+      launchMode: 'firstSetup', // 'firstSetup' (5.5s) | 'daily' (1.1s) | 'instant' (0.45s)
+      masterT: 0.0,             // Master timeline [0.00 -> 1.00]
+      isPlaying: false,
+      speed: 1.0,
+      loop: false,
+      cameraZoom: true,
+      atmosphere: true,
+      showGhost: false,
+      soundEnabled: false,
+      rafId: null,
+      lastTime: 0,
+      holdTimer: 0,
+      holdStage: 'idle',        // 'idle' | 'preTap' | 'playing' | 'postDash'
+      firedTapCue: false,
+      firedSweepCue: false,
+      firedSealCue: false,
+      firedRevealCue: false
+    };
+
+    function getTheme() {
+      return THEMES.find(t => t.id === state.themeId) || THEMES[0];
+    }
+
+    function getLaunchMode() {
+      return LAUNCH_MODES[state.launchMode] || LAUNCH_MODES.firstSetup;
+    }
+
+    // =========================================================================
+    // 5. MATH, EASING, TOAST & CLIPBOARD UTILITIES
+    // =========================================================================
+    function clamp01(v) { return Math.max(0, Math.min(1, v)); }
+    function lerp(a, b, t) { return a + (b - a) * t; }
+    function smoothstep(e0, e1, x) {
+      const t = clamp01((x - e0) / (e1 - e0));
+      return t * t * (3 - 2 * t);
+    }
+    function easeOutExpo(t) { return t >= 1 ? 1 : 1 - Math.pow(2, -10 * t); }
+    function easeInOutCubic(t) { return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; }
+    function easeOutCubic(t) { return 1 - Math.pow(1 - t, 3); }
+    function easeInOutQuint(t) { return t < 0.5 ? 16 * t * t * t * t * t : 1 - Math.pow(-2 * t + 2, 5) / 2; }
+    function f(n) { return Number(n.toFixed(2)); }
+
+    let toastTimer = null;
+    function showToast(msg) {
+      const toast = document.getElementById('toast');
+      const textEl = document.getElementById('toastText');
+      if (!toast || !textEl) return;
+      textEl.textContent = msg;
+      toast.classList.remove('hidden');
+      toast.classList.add('flex', 'toast-enter');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        toast.classList.add('hidden');
+        toast.classList.remove('flex', 'toast-enter');
+      }, 2400);
+    }
+
+    function copyText(text, successMsg) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        const ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+        if (ok) {
+          showToast(successMsg);
+          return;
+        }
+      } catch (e) {}
+
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text)
+          .then(() => showToast(successMsg))
+          .catch(() => showToast('Kopyalama başarısız oldu.'));
+      }
+    }
+
+    // =========================================================================
+    // 6. SUBTLE SYNTHESIZED AUDIO ENGINE (TONE.JS — ZERO EXTERNAL URLS)
+    // =========================================================================
+    let synthPad = null;
+    let synthBell = null;
+
+    function initAudioEngine() {
+      try {
+        if (typeof Tone === 'undefined') return;
+        if (!synthPad) {
+          const reverb = new Tone.Reverb({ decay: 2.8, wet: 0.45 }).toDestination();
+          synthPad = new Tone.PolySynth(Tone.Synth, {
+            oscillator: { type: 'sine' },
+            envelope: { attack: 0.35, decay: 0.6, sustain: 0.35, release: 1.8 }
+          }).connect(reverb);
+          synthPad.volume.value = -16;
+
+          synthBell = new Tone.Synth({
+            oscillator: { type: 'triangle' },
+            envelope: { attack: 0.015, decay: 0.55, sustain: 0.05, release: 1.2 }
+          }).connect(reverb);
+          synthBell.volume.value = -14;
+        }
+      } catch (err) {}
+    }
+
+    function playCue(type) {
+      if (!state.soundEnabled || typeof Tone === 'undefined') return;
+      try {
+        initAudioEngine();
+        if (Tone.context.state !== 'running') return;
+        const now = Tone.now();
+        if (type === 'tap') {
+          synthBell.triggerAttackRelease('D4', '16n', now);
+          synthPad.triggerAttackRelease(['D3', 'A3'], '2n', now + 0.08);
+        } else if (type === 'sweep') {
+          synthPad.triggerAttackRelease(['F#3', 'A3', 'D4'], '2n', now);
+        } else if (type === 'seal') {
+          synthBell.triggerAttackRelease('A4', '8n', now);
+          synthBell.triggerAttackRelease('D5', '4n', now + 0.06);
+          synthPad.triggerAttackRelease(['D3', 'A3', 'D4', 'F#4'], '1n', now);
+        } else if (type === 'reveal') {
+          synthBell.triggerAttackRelease('F#5', '16n', now);
+        }
+      } catch (err) {}
+    }
+
+    function toggleSound() {
+      state.soundEnabled = !state.soundEnabled;
+      if (state.soundEnabled) {
+        try {
+          if (typeof Tone !== 'undefined') {
+            Tone.start().then(() => {
+              initAudioEngine();
+              playCue('tap');
+            }).catch(() => {});
+          }
+        } catch (err) {}
+        showToast('Yumuşak sinematik sesler açıldı');
+      } else {
+        showToast('Ses efektleri kapatıldı');
+      }
+      renderSoundButton();
+    }
+
+    function renderSoundButton() {
+      const dot = document.getElementById('soundDot');
+      const label = document.getElementById('soundLabel');
+      const btn = document.getElementById('soundToggleBtn');
+      if (state.soundEnabled) {
+        dot.className = 'w-2 h-2 rounded-full bg-emerald-500';
+        label.textContent = 'Ses Efekti: Açık';
+        btn.classList.add('border-emeraldBrand/50', 'bg-[#E9F2EE]');
+      } else {
+        dot.className = 'w-2 h-2 rounded-full bg-stoneBorder';
+        label.textContent = 'Ses Efekti: Kapalı';
+        btn.classList.remove('border-emeraldBrand/50', 'bg-[#E9F2EE]');
+      }
+    }
+
+    // =========================================================================
+    // 7. EPIC MULTI-LAYER ARCHITECTURAL SVG GENERATOR
+    //    p in [0.0, 3.0]: 0=Anıtsal Külliye, 1=Stilize, 2=Geometrik, 3=#26
+    // =========================================================================
+    function buildEpicArtworkSvg(p, theme, {
+      uid = 'stage',
+      includeBg = true,
+      showGhost = false,
+      camScale = 1.0,
+      camYOffset = 0,
+      atmosphere = true,
+      sealT = 0,
+      sweepProgress = -1
+    } = {}) {
+      const t01 = clamp01(p);
+      const t12 = clamp01(p - 1);
+      const t23 = clamp01(p - 2);
+
+      const e01 = easeInOutCubic(t01);
+      const e12 = easeInOutCubic(t12);
+      const e23 = easeInOutCubic(t23);
+
+      const isWhite = theme.id === 'white';
+      const parts = [];
+
+      const defs = [];
+      defs.push(`
+    <radialGradient id="bgVig-${uid}" cx="50%" cy="46%" r="68%">
+      <stop offset="0%" stop-color="${theme.bg}"/>
+      <stop offset="100%" stop-color="${theme.bgDeep}"/>
+    </radialGradient>`);
+
+      defs.push(`
+    <radialGradient id="dawnHalo-${uid}" cx="52%" cy="56%" r="48%">
+      <stop offset="0%" stop-color="${theme.glowWarm}" stop-opacity="${isWhite ? '0.18' : '0.36'}"/>
+      <stop offset="45%" stop-color="${theme.glow}" stop-opacity="${isWhite ? '0.12' : '0.28'}"/>
+      <stop offset="100%" stop-color="${theme.bg}" stop-opacity="0"/>
+    </radialGradient>`);
+
+      defs.push(`
+    <linearGradient id="rayGrad-${uid}" x1="50%" y1="100%" x2="50%" y2="0%">
+      <stop offset="0%" stop-color="${theme.glowWarm}" stop-opacity="${isWhite ? '0.10' : '0.22'}"/>
+      <stop offset="100%" stop-color="${theme.glowWarm}" stop-opacity="0"/>
+    </linearGradient>`);
+
+      defs.push(`
+    <linearGradient id="sheenGrad-${uid}" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="${theme.highlight}" stop-opacity="0"/>
+      <stop offset="45%" stop-color="${theme.highlight}" stop-opacity="0.72"/>
+      <stop offset="55%" stop-color="${theme.highlight}" stop-opacity="0.72"/>
+      <stop offset="100%" stop-color="${theme.highlight}" stop-opacity="0"/>
+    </linearGradient>`);
+
+      defs.push(`
+    <clipPath id="clip26-${uid}">
+      <path d="M20 16 H34 V84 H20 Z"/>
+      <path d="M40 36 C65 36 82 54 82 84 H40 Z"/>
+    </clipPath>`);
+
+      const bgLayer = [];
+      if (includeBg) {
+        bgLayer.push(`<rect width="100" height="100" fill="url(#bgVig-${uid})"/>`);
+      }
+
+      if (atmosphere) {
+        const haloOp = lerp(0.95, 0.0, smoothstep(0.5, 2.75, p));
+        if (haloOp > 0.01) {
+          bgLayer.push(`<circle cx="50" cy="54" r="54" fill="url(#dawnHalo-${uid})" opacity="${f(haloOp)}"/>`);
+        }
+
+        const raysOp = lerp(0.85, 0.0, smoothstep(0.1, 1.9, p));
+        if (raysOp > 0.01) {
+          const rayRot = lerp(-6, 8, clamp01(p / 2.2));
+          bgLayer.push(`
+    <g opacity="${f(raysOp)}" transform="rotate(${f(rayRot)} 50 72)">
+      <polygon points="48,74 22,-8 36,-8" fill="url(#rayGrad-${uid})"/>
+      <polygon points="50,74 44,-10 59,-10" fill="url(#rayGrad-${uid})"/>
+      <polygon points="52,74 68,-8 84,-8" fill="url(#rayGrad-${uid})"/>
+    </g>`);
+        }
+
+        const starsOp = 1 - smoothstep(0.0, 0.95, p);
+        if (starsOp > 0.01) {
+          const starLift = lerp(0, -6, clamp01(p));
+          bgLayer.push(`
+    <g opacity="${f(starsOp * 0.78)}" fill="${theme.fg}" transform="translate(0 ${f(starLift)})">
+      <path d="M16 17 L16.7 19.3 L19 20 L16.7 20.7 L16 23 L15.3 20.7 L13 20 L15.3 19.3 Z"/>
+      <path d="M58 11 L58.5 12.6 L60.1 13.1 L58.5 13.6 L58 15.2 L57.5 13.6 L55.9 13.1 L57.5 12.6 Z" opacity="0.7"/>
+      <path d="M87 30 L87.5 31.6 L89.1 32.1 L87.5 32.6 L87 34.2 L86.5 32.6 L84.9 32.1 L86.5 31.6 Z" opacity="0.65"/>
+    </g>`);
+        }
+      }
+
+      // Layer 1: Far Horizon Külliye
+      const farOp = 1 - smoothstep(0.0, 0.88, p);
+      if (farOp > 0.005) {
+        const farDropY = lerp(0, 12.5, e01);
+        const farSpread = lerp(0, 6.0, e01);
+        parts.push(`
+    <g opacity="${f(farOp)}" fill="${theme.depthFar}">
+      <g transform="translate(${f(-farSpread)} ${f(farDropY)})">
+        <path d="M4.5 29 L6.6 38 V84 H2.4 V38 Z"/>
+        <rect x="1.6" y="45" width="5.8" height="1.8" rx="0.4"/>
+        <path d="M7.5 84 C7.5 69 15 61 25 61 V84 Z"/>
+      </g>
+      <g transform="translate(${f(farSpread)} ${f(farDropY)})">
+        <path d="M93.5 32 L95.4 40 V84 H91.6 V40 Z"/>
+        <rect x="90.8" y="46.5" width="5.4" height="1.7" rx="0.4"/>
+        <path d="M66 84 V60 C79 60 90.5 69 90.5 84 Z"/>
+      </g>
+      <g transform="translate(0 ${f(farDropY * 0.7)})" opacity="0.8">
+        <rect x="14" y="87.2" width="72" height="1.5" rx="0.75"/>
+        <rect x="23" y="90.6" width="54" height="1.2" rx="0.6" opacity="0.65"/>
+        <rect x="33" y="93.6" width="34" height="1.0" rx="0.5" opacity="0.4"/>
+      </g>
+    </g>`);
+      }
+
+      // Sky Crescent
+      const crescentOp = 1 - smoothstep(0.05, 0.85, p);
+      if (crescentOp > 0.005) {
+        const crT = smoothstep(0.0, 0.85, p);
+        const crTx = lerp(0, 7.5, crT);
+        const crTy = lerp(0, -8.5, crT);
+        const crRot = lerp(0, -22, crT);
+        parts.push(`
+    <g opacity="${f(crescentOp)}" transform="translate(${f(crTx)} ${f(crTy)}) rotate(${f(crRot)} 75 18)">
+      <path d="M77.2 9.5 C70.2 10.9 66.8 17.5 69.6 23.2 C72.2 27.1 77.6 27.7 81.6 24.9 C76.3 25.1 73.1 22.0 73.1 17.5 C73.1 14.0 74.7 11.2 77.2 9.5 Z" fill="${theme.depthNear}"/>
+    </g>`);
+      }
+
+      // Layer 2: Shadowed Left Dome + Base Plinth
+      const leftDomeOp = p <= 1
+        ? lerp(1.0, 0.58, e01)
+        : lerp(0.58, 0.0, smoothstep(1.0, 1.92, p));
+
+      if (leftDomeOp > 0.005) {
+        const leftX = p <= 1 ? lerp(12.5, 19.5, e01) : lerp(19.5, 36.0, e12);
+        const ctrlX = p <= 1 ? lerp(23.5, 28.0, e01) : lerp(28.0, 38.0, e12);
+        const plinthLeft = p <= 1 ? lerp(6.0, 18.0, e01) : lerp(18.0, 20.0, e12);
+        const plinthRight = p <= 1 ? lerp(94.0, 84.0, e01) : lerp(84.0, 82.0, e12);
+        const plinthH = lerp(2.1, 0.6, clamp01(p / 1.9));
+
+        parts.push(`
+    <g opacity="${f(leftDomeOp)}">
+      <path d="M40 36 C${f(ctrlX)} 36 ${f(leftX)} 50 ${f(leftX)} 84 H40 Z" fill="${theme.depthMid}"/>
+      <path d="M40 36 C32 39 27 54 27 84" fill="none" stroke="${theme.bg}" stroke-width="0.65" opacity="${f(1 - e01)}"/>
+      <path d="M${f(plinthLeft)} 84 H${f(plinthRight)} V${f(84 + plinthH)} H${f(plinthLeft)} Z" fill="${theme.depthMid}"/>
+    </g>`);
+      }
+
+      // Layer 3: Dome Apex Alem
+      const domeAlemOp = 1 - smoothstep(0.45, 1.4, p);
+      if (domeAlemOp > 0.005) {
+        const drop = lerp(0, 6.2, smoothstep(0, 1.4, p));
+        const sc = lerp(1.0, 0.55, smoothstep(0, 1.4, p));
+        parts.push(`
+    <g opacity="${f(domeAlemOp)}" transform="translate(${f(40 * (1 - sc))} ${f(36 * (1 - sc) + drop)}) scale(${f(sc)})">
+      <path d="M39.2 36.2 L39.65 27.2 H40.35 L40.8 36.2 Z" fill="${theme.fg}"/>
+      <circle cx="40" cy="31.8" r="1.4" fill="${theme.fg}"/>
+      <circle cx="40" cy="29.0" r="0.9" fill="${theme.fg}"/>
+      <path d="M40.7 23.6 C38.3 24.1 37.5 26.1 38.6 27.7 C39.5 28.8 41.2 28.8 42.3 27.7 C40.6 27.8 39.8 26.8 39.8 25.5 C39.8 24.6 40.2 24.0 40.7 23.6 Z" fill="${theme.fg}"/>
+    </g>`);
+      }
+
+      // Layer 4: Hero Quarter Dome (100% locked to #26)
+      parts.push(`
+    <path d="M40 36 C65 36 82 54 82 84 H40 Z" fill="${theme.fg}"/>`);
+
+      // Kare 1 Ribs, Drum Cornice & 4 Arched Windows
+      const domeDetailOp = 1 - smoothstep(0.08, 0.86, p);
+      if (domeDetailOp > 0.005) {
+        const winScaleY = lerp(1.0, 0.25, smoothstep(0.08, 0.86, p));
+        parts.push(`
+    <g opacity="${f(domeDetailOp)}">
+      <path d="M41.5 36.6 C54 41 62 50 64.5 62.6" fill="none" stroke="${theme.depthMid}" stroke-width="0.65" opacity="0.55"/>
+      <path d="M40.5 36.4 C48 42 52 51 53.5 62.6" fill="none" stroke="${theme.depthMid}" stroke-width="0.65" opacity="0.45"/>
+      <path d="M40 62.2 H78.1 V63.9 H40 Z" fill="${theme.depthMid}"/>
+      <g transform="translate(0 ${f(60 * (1 - winScaleY))}) scale(1 ${f(winScaleY)})">
+        <path d="M43.2 59.8 V54.4 C43.2 52.4 44.1 51.3 45.1 50.8 C46.1 51.3 47.0 52.4 47.0 54.4 V59.8 Z" fill="${theme.bg}"/>
+        <path d="M50.5 59.8 V54.4 C50.5 52.4 51.4 51.3 52.4 50.8 C53.4 51.3 54.3 52.4 54.3 54.4 V59.8 Z" fill="${theme.bg}"/>
+        <path d="M57.8 59.8 V54.6 C57.8 52.6 58.7 51.5 59.7 51.0 C60.7 51.5 61.6 52.6 61.6 54.6 V59.8 Z" fill="${theme.bg}"/>
+        <path d="M65.1 59.8 V55.2 C65.1 53.5 65.9 52.5 66.8 52.1 C67.7 52.5 68.5 53.5 68.5 55.2 V59.8 Z" fill="${theme.bg}"/>
+      </g>
+    </g>`);
+      }
+
+      // Dual Lower Portal Arches (Kare 1)
+      const dualArchOp = 1 - smoothstep(0.18, 0.92, p);
+      if (dualArchOp > 0.005) {
+        const slideIn = lerp(0, 6.2, smoothstep(0.0, 0.95, p));
+        parts.push(`
+    <g opacity="${f(dualArchOp)}">
+      <path d="M${f(45.5 + slideIn)} 84.2 V73.6 C${f(45.5 + slideIn)} 70.1 ${f(47.5 + slideIn)} 68.2 ${f(49.8 + slideIn)} 67.2 C${f(52.1 + slideIn)} 68.2 ${f(54.1 + slideIn)} 70.1 ${f(54.1 + slideIn)} 73.6 V84.2 Z" fill="${theme.bg}"/>
+      <path d="M${f(61.5 - slideIn)} 84.2 V73.6 C${f(61.5 - slideIn)} 70.1 ${f(63.5 - slideIn)} 68.2 ${f(65.8 - slideIn)} 67.2 C${f(68.1 - slideIn)} 68.2 ${f(70.1 - slideIn)} 70.1 ${f(70.1 - slideIn)} 73.6 V84.2 Z" fill="${theme.bg}"/>
+    </g>`);
+      }
+
+      // Single Central Portal Arch (Kare 2 -> Kare 3)
+      const singleArchOp = smoothstep(0.28, 0.95, p) * (1 - smoothstep(2.15, 2.92, p));
+      if (singleArchOp > 0.005) {
+        let archW, archTop, shoulderY;
+        if (p <= 1) {
+          archW = 5.6; archTop = 66.8; shoulderY = 73.5;
+        } else if (p <= 2) {
+          archW = lerp(5.6, 2.9, e12);
+          archTop = lerp(66.8, 74.4, e12);
+          shoulderY = lerp(73.5, 78.0, e12);
+        } else {
+          archW = lerp(2.9, 0.3, e23);
+          archTop = lerp(74.4, 84.0, e23);
+          shoulderY = lerp(78.0, 84.0, e23);
+        }
+        const cx = 57.8;
+        parts.push(`
+    <path opacity="${f(singleArchOp)}" d="M${f(cx - archW)} 84.2 V${f(shoulderY)} C${f(cx - archW)} ${f(lerp(shoulderY, archTop, 0.6))} ${f(cx - archW * 0.45)} ${f(lerp(shoulderY, archTop, 0.88))} ${cx} ${f(archTop)} C${f(cx + archW * 0.45)} ${f(lerp(shoulderY, archTop, 0.88))} ${f(cx + archW)} ${f(lerp(shoulderY, archTop, 0.6))} ${f(cx + archW)} ${f(shoulderY)} V84.2 Z" fill="${theme.bg}"/>`);
+      }
+
+      // Layer 5: Hero Minaret (100% locked to x: 20..34, y_base=84)
+      let tipY, shoulderY, leftShX, rightShX;
+      if (p <= 1) {
+        tipY = lerp(7.8, 10.6, e01);
+        shoulderY = lerp(24.6, 22.8, e01);
+        leftShX = lerp(20.8, 20.0, e01);
+        rightShX = lerp(33.2, 34.0, e01);
+      } else if (p <= 2) {
+        tipY = lerp(10.6, 14.0, e12);
+        shoulderY = lerp(22.8, 18.4, e12);
+        leftShX = 20.0;
+        rightShX = 34.0;
+      } else {
+        tipY = lerp(14.0, 16.0, e23);
+        shoulderY = lerp(18.4, 16.0, e23);
+        leftShX = 20.0;
+        rightShX = 34.0;
+      }
+
+      const minaretPath = p >= 2.999
+        ? 'M20 16 H34 V84 H20 Z'
+        : `M27 ${f(tipY)} L${f(rightShX)} ${f(shoulderY)} V33.5 H34 V84 H20 V33.5 H${f(leftShX)} V${f(shoulderY)} Z`;
+
+      // Minaret Crown Alem
+      const minAlemOp = 1 - smoothstep(0.0, 0.78, p);
+      if (minAlemOp > 0.005) {
+        const drop = lerp(0, 4.5, smoothstep(0, 0.78, p));
+        parts.push(`
+    <g opacity="${f(minAlemOp)}" transform="translate(0 ${f(drop)})">
+      <path d="M26.5 9.2 L26.75 5.4 H27.25 L27.5 9.2 Z" fill="${theme.fg}"/>
+      <path d="M27.6 1.6 C25.3 2.0 24.5 4.0 25.5 5.6 C26.5 6.6 28.2 6.6 29.3 5.6 C27.6 5.7 26.8 4.8 26.8 3.6 C26.8 2.7 27.1 2.0 27.6 1.6 Z" fill="${theme.fg}"/>
+    </g>`);
+      }
+
+      parts.push(`
+    <path d="${minaretPath}" fill="${theme.fg}"/>`);
+
+      // Upper Main Şerefe Balcony
+      const serefeOp = 1 - smoothstep(1.22, 1.92, p);
+      if (serefeOp > 0.005) {
+        const ext = p <= 1 ? lerp(3.1, 2.2, e01) : lerp(2.2, 0.0, e12);
+        const corbelDrop = p <= 1 ? lerp(3.2, 0.6, e01) : lerp(0.6, 0.0, e12);
+        const topY = 33.2;
+        const midY = p <= 1 ? lerp(36.0, 37.0, e01) : 37.0;
+        const botY = midY + corbelDrop;
+        parts.push(`
+    <g opacity="${f(serefeOp)}">
+      <path d="M${f(20 - ext)} ${topY} H${f(34 + ext)} V${f(midY)} L34 ${f(botY)} H20 L${f(20 - ext)} ${f(midY)} Z" fill="${theme.fg}"/>
+      <path d="M20 ${f(topY - 1.4)} H34 V${topY} H20 Z" fill="${theme.bg}" opacity="${f(p <= 1 ? lerp(0.95, 0.85, e01) : lerp(0.85, 0, e12))}"/>
+    </g>`);
+      }
+
+      // Lower Secondary Şerefe + Intricate Minaret Cutouts
+      const minDetailOp = 1 - smoothstep(0.0, 0.80, p);
+      if (minDetailOp > 0.005) {
+        const lowerExt = lerp(2.2, 0, smoothstep(0, 0.80, p));
+        parts.push(`
+    <g opacity="${f(minDetailOp)}">
+      <path d="M20.5 24.4 H33.5 V25.6 H20.5 Z" fill="${theme.bg}"/>
+      <path d="M25.3 33.2 V29.2 C25.3 28.0 26.0 27.3 27 26.9 C28.0 27.3 28.7 28.0 28.7 29.2 V33.2 Z" fill="${theme.bg}"/>
+      <path d="M${f(20 - lowerExt)} 52.0 H${f(34 + lowerExt)} V54.4 L34 56.8 H20 L${f(20 - lowerExt)} 54.4 Z" fill="${theme.fg}"/>
+      <path d="M20 50.8 H34 V52.0 H20 Z" fill="${theme.bg}"/>
+      <path d="M25.5 50.8 V47.4 C25.5 46.4 26.1 45.8 27 45.5 C27.9 45.8 28.5 46.4 28.5 47.4 V50.8 Z" fill="${theme.bg}"/>
+      <path d="M25.7 71.5 V65.8 C25.7 64.7 26.2 64.1 27 63.8 C27.8 64.1 28.3 64.7 28.3 65.8 V71.5 Z" fill="${theme.bg}"/>
+      <path d="M20 79.0 H34 V80.2 H20 Z" fill="${theme.depthMid}"/>
+    </g>`);
+      }
+
+      // Diagonal Sculpting Light Sweep
+      if (atmosphere && sweepProgress >= 0 && sweepProgress <= 1) {
+        const sx = lerp(-45, 135, easeInOutCubic(sweepProgress));
+        const swOp = Math.sin(sweepProgress * Math.PI) * 0.55;
+        parts.push(`
+    <g opacity="${f(swOp)}" transform="translate(${f(sx)} 0) rotate(24 50 50)">
+      <rect x="-12" y="-30" width="24" height="160" fill="url(#sheenGrad-${uid})"/>
+    </g>`);
+      }
+
+      // Final #26 Seal Shockwave Ring + Satin Sheen
+      if (atmosphere && sealT > 0.005) {
+        const ringE = easeOutExpo(clamp01(sealT * 1.15));
+        const ringR = lerp(24, 62, ringE);
+        const ringOp = (1 - ringE) * (isWhite ? 0.42 : 0.62);
+
+        const ring2E = easeOutExpo(clamp01((sealT - 0.1) * 1.15));
+        const ring2R = lerp(20, 52, ring2E);
+        const ring2Op = (1 - ring2E) * (isWhite ? 0.25 : 0.35);
+
+        parts.push(`
+    <g fill="none" stroke="${theme.fg}">
+      <circle cx="51" cy="52" r="${f(ringR)}" stroke-width="${f(lerp(1.6, 0.2, ringE))}" opacity="${f(ringOp)}"/>
+      ${sealT > 0.1 ? `<circle cx="51" cy="52" r="${f(ring2R)}" stroke-width="${f(lerp(1.0, 0.15, ring2E))}" opacity="${f(ring2Op)}" stroke-dasharray="3 3"/>` : ''}
+    </g>`);
+
+        const sheenT = clamp01(sealT * 1.25);
+        if (sheenT < 1) {
+          const shX = lerp(-40, 125, easeInOutCubic(sheenT));
+          const shOp = Math.sin(sheenT * Math.PI) * 0.85;
+          parts.push(`
+    <g clip-path="url(#clip26-${uid})" opacity="${f(shOp)}">
+      <g transform="translate(${f(shX)} 0) rotate(26 50 50)">
+        <rect x="-14" y="-20" width="28" height="140" fill="url(#sheenGrad-${uid})"/>
+      </g>
+    </g>`);
+        }
+      }
+
+      // Optional Red Alignment Ghost Overlay (#26 Exact Skeleton)
+      if (showGhost) {
+        parts.push(`
+    <g fill="none" stroke="#FF4D4F" stroke-width="0.95" stroke-dasharray="2.4 1.6" opacity="0.92">
+      <path d="M20 16 H34 V84 H20 Z"/>
+      <path d="M40 36 C65 36 82 54 82 84 H40 Z"/>
+      <line x1="8" y1="84" x2="92" y2="84" stroke-width="0.6" stroke-dasharray="1.5 1.5"/>
+    </g>`);
+      }
+
+      const camTransform = (Math.abs(camScale - 1.0) > 0.001 || Math.abs(camYOffset) > 0.01)
+        ? ` transform="translate(50 52) scale(${f(camScale)}) translate(-50 ${f(-52 + camYOffset)})"`
+        : '';
+
+      return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" class="w-full h-full">
+  <defs>${defs.join('')}
+  </defs>
+  ${bgLayer.join('\n  ')}
+  <g${camTransform}>
+    <g transform="translate(13.50 13.50) scale(0.730)">${parts.join('')}
+    </g>
+  </g>
+</svg>`;
+    }
+
+    // =========================================================================
+    // 8. MASTER TIMELINE EVALUATOR (SINGLE UNIFIED VERSION FOR ALL 3 MODES)
+    // =========================================================================
+    function evaluateMasterTimeline(t) {
+      const mode = state.launchMode;
+
+      // MODE C: INSTANT LAUNCH (0.45s)
+      if (mode === 'instant') {
+        const expandRaw = clamp01((t - 0.02) / 0.22);
+        const expandE = easeOutExpo(expandRaw);
+        const morphP = 3.0;
+        const camScale = state.cameraZoom ? lerp(1.10, 1.00, easeOutCubic(clamp01(t / 0.55))) : 1.0;
+        const sealT = t >= 0.20 ? clamp01((t - 0.20) / 0.42) : 0;
+        const revealT = t >= 0.55 ? easeInOutQuint(clamp01((t - 0.55) / 0.45)) : 0;
+
+        let phaseIdx = 4;
+        let phaseTitle = 'Anında #26 Mühür';
+        if (t < 0.04) { phaseIdx = 0; phaseTitle = 'İkona Dokunuldu'; }
+        else if (t >= 0.55) { phaseIdx = 5; phaseTitle = 'Ana Ekran Açıldı'; }
+
+        return {
+          expandRaw, expandE, morphP, camScale, camYOffset: 0,
+          sweepProgress: -1, sealT, revealT,
+          loadingOp: 0, loadingPct: 0, loadingText: '', loadingStep: 0,
+          wordmarkOp: 0, wordmarkIn: 0,
+          phaseIdx, phaseTitle,
+          note: `<strong>Anında Giriş (0.45 sn):</strong> ${LAUNCH_MODES.instant.summary}`
+        };
+      }
+
+      // MODE B: DAILY LAUNCH (1.10s)
+      if (mode === 'daily') {
+        const expandRaw = clamp01((t - 0.015) / 0.14);
+        const expandE = easeOutExpo(expandRaw);
+
+        let morphP = 0.65;
+        if (t <= 0.12) {
+          morphP = 0.65;
+        } else if (t <= 0.64) {
+          const mNorm = (t - 0.12) / (0.64 - 0.12);
+          morphP = lerp(0.65, 3.0, easeInOutCubic(mNorm));
+        } else {
+          morphP = 3.0;
+        }
+
+        let camScale = 1.0;
+        let camYOffset = 0;
+        if (state.cameraZoom) {
+          if (t < 0.10) {
+            camScale = 1.28;
+            camYOffset = 2.5;
+          } else if (t <= 0.64) {
+            const zEase = easeOutCubic((t - 0.10) / 0.54);
+            camScale = lerp(1.28, 1.00, zEase);
+            camYOffset = lerp(2.5, 0.0, zEase);
+          } else if (t <= 0.72) {
+            const sNorm = (t - 0.64) / 0.08;
+            camScale = 1.0 + Math.sin(sNorm * Math.PI) * 0.025;
+          }
+        }
+
+        const sweepProgress = (t >= 0.24 && t <= 0.54) ? (t - 0.24) / 0.30 : -1;
+        const sealT = t >= 0.62 ? clamp01((t - 0.62) / 0.18) : 0;
+        const revealT = t >= 0.78 ? easeInOutQuint(clamp01((t - 0.78) / 0.22)) : 0;
+
+        let phaseIdx = 0;
+        let phaseTitle = 'Telefon Ana Ekranı';
+        if (t > 0.01 && t < 0.15) { phaseIdx = 0; phaseTitle = 'Seri Açılım'; }
+        else if (t >= 0.15 && t < 0.42) { phaseIdx = 2; phaseTitle = 'Cami Silueti Yoğunlaşması'; }
+        else if (t >= 0.42 && t < 0.64) { phaseIdx = 3; phaseTitle = 'Geometrik Öze İndirgeme'; }
+        else if (t >= 0.64 && t < 0.78) { phaseIdx = 4; phaseTitle = '#26 Mühür & Parıltı'; }
+        else if (t >= 0.78) { phaseIdx = 5; phaseTitle = 'Ana Ekran Açıldı'; }
+
+        return {
+          expandRaw, expandE, morphP, camScale, camYOffset,
+          sweepProgress, sealT, revealT,
+          loadingOp: 0, loadingPct: 0, loadingText: '', loadingStep: 0,
+          wordmarkOp: 0, wordmarkIn: 0,
+          phaseIdx, phaseTitle,
+          note: `<strong>Günlük Normal Açılış (1.10 sn):</strong> ${LAUNCH_MODES.daily.summary}`
+        };
+      }
+
+      // MODE A: FIRST SETUP (5.50s)
+      const expandRaw = clamp01((t - 0.012) / 0.072);
+      const expandE = easeOutExpo(expandRaw);
+
+      let morphP = 0;
+      if (t <= 0.10) {
+        morphP = 0;
+      } else if (t <= 0.76) {
+        const mNorm = (t - 0.10) / (0.76 - 0.10);
+        morphP = easeInOutCubic(mNorm) * 3.0;
+      } else {
+        morphP = 3.0;
+      }
+
+      let camScale = 1.0;
+      let camYOffset = 0;
+      if (state.cameraZoom) {
+        if (t < 0.08) {
+          camScale = 1.62;
+          camYOffset = 5.5;
+        } else if (t <= 0.76) {
+          const zNorm = (t - 0.08) / (0.76 - 0.08);
+          const zEase = easeOutCubic(zNorm);
+          camScale = lerp(1.62, 1.00, zEase);
+          camYOffset = lerp(5.5, 0.0, zEase);
+        } else if (t <= 0.82) {
+          const sNorm = (t - 0.76) / 0.06;
+          camScale = 1.0 + Math.sin(sNorm * Math.PI) * 0.032;
+        }
+      }
+
+      const sweepProgress = (t >= 0.32 && t <= 0.62) ? (t - 0.32) / 0.30 : -1;
+      const sealT = t >= 0.76 ? clamp01((t - 0.76) / 0.12) : 0;
+      const revealT = t >= 0.88 ? easeInOutQuint(clamp01((t - 0.88) / 0.12)) : 0;
+
+      const loadIn = smoothstep(0.06, 0.13, t);
+      const loadOut = 1 - smoothstep(0.84, 0.90, t);
+      const loadingOp = loadIn * loadOut;
+      const loadNorm = clamp01((t - 0.07) / (0.80 - 0.07));
+      const loadingPct = Math.round(easeInOutCubic(loadNorm) * 100);
+
+      let loadingText = 'Konum ve şehir verileri hazırlanıyor...';
+      let loadingStep = 0;
+      if (loadingPct >= 26 && loadingPct < 58) {
+        loadingText = 'Aylık namaz vakitleri hesaplanıyor...';
+        loadingStep = 1;
+      } else if (loadingPct >= 58 && loadingPct < 92) {
+        loadingText = 'Ezan bildirimleri yapılandırılıyor...';
+        loadingStep = 2;
+      } else if (loadingPct >= 92) {
+        loadingText = 'Her şey hazır · Ana ekran açılıyor';
+        loadingStep = 3;
+      }
+
+      const wordmarkIn = smoothstep(0.74, 0.82, t);
+      const wordmarkOut = 1 - smoothstep(0.87, 0.92, t);
+      const wordmarkOp = wordmarkIn * wordmarkOut;
+
+      let phaseIdx = 0;
+      let phaseTitle = 'Telefon Ana Ekranı';
+      let note = '<strong>İlk Kurulum (5.50 sn) — Otomatik Akış:</strong> İkona dokunulduğu an her şey otomatik çalışır. Alttaki ince yükleme barı arka plan kurulumunu maskelerken cami adım adım #26 logosuna dönüşür.';
+
+      if (t > 0.01 && t < 0.10) {
+        phaseIdx = 0;
+        phaseTitle = 'İkondan Tam Ekrana Açılım';
+        note = '<strong>Faz 0 → 1 (0.0 – 0.5 sn):</strong> İkon bulunduğu yerden akıcı biçimde büyüyerek Zümrüt sahneye açılır ve arka planda ilk kurulum verileri hazırlanmaya başlar.';
+      } else if (t >= 0.10 && t < 0.34) {
+        phaseIdx = 1;
+        phaseTitle = 'Anıtsal Külliye · Hazırlık';
+        note = `<strong>Faz 1 (0.5 – 1.9 sn · Kamera ${f(camScale)}x):</strong> Dev ölçekli cami sahnesi ağırbaşlı biçimde geri çekilirken altta <em>"${loadingText}"</em> ilerlemesi kusursuz akar.`;
+      } else if (t >= 0.34 && t < 0.58) {
+        phaseIdx = 2;
+        phaseTitle = 'Paralaks Arınma & Işık Taraması';
+        note = `<strong>Faz 2 (1.9 – 3.2 sn · Kamera ${f(camScale)}x):</strong> Uzak minareler ve hilal paralaksla çekilir, diyagonal şafak ışığı camiyi sadeleştirirken namaz vakitleri arka planda önbelleğe yazılır.`;
+      } else if (t >= 0.58 && t < 0.76) {
+        phaseIdx = 3;
+        phaseTitle = 'Geometrik Öz & Işık Yarığı';
+        note = `<strong>Faz 3 (3.2 – 4.2 sn · Kamera ${f(camScale)}x):</strong> Gölgeli sol kubbe keskin ışık yarığına çekilir, şerefe saklanır ve minare düz kesime otururken bildirimler hazırlanır.`;
+      } else if (t >= 0.76 && t < 0.88) {
+        phaseIdx = 4;
+        phaseTitle = '#26 Mühür & %100 Hazır';
+        note = '<strong>Faz 4 (4.2 – 4.8 sn · 1.00x):</strong> Resmi #26 logosu kilitlenir, mimari halka ve parıltı geçer; yükleme %100 tamamlanarak ana ekran geçişi tetiklenir.';
+      } else if (t >= 0.88) {
+        phaseIdx = 5;
+        phaseTitle = 'Ana Ekran Perde Açılışı';
+        note = '<strong>Faz 5 (4.8 – 5.5 sn):</strong> Zümrüt perde yukarı çekilerek vakit kartının üst başlığına dönüşür, #26 sol üst köşeye yerleşir ve önceden yüklenmiş canlı vakitler anında görünür.';
+      }
+
+      return {
+        expandRaw, expandE, morphP, camScale, camYOffset,
+        sweepProgress, sealT, revealT,
+        loadingOp, loadingPct, loadingText, loadingStep,
+        wordmarkOp, wordmarkIn,
+        phaseIdx, phaseTitle, note
+      };
+    }
+
+    // =========================================================================
+    // 9. LIVE STAGE RENDERER (PHONE + CLOSE-UP SQUARE)
+    // =========================================================================
+    function renderStage() {
+      const theme = getTheme();
+      const t = state.masterT;
+      const ev = evaluateMasterTimeline(t);
+
+      // Update home screen icon colors to match active theme
+      const homeIconBtn = document.getElementById('homeEzanIconBtn');
+      homeIconBtn.style.backgroundColor = theme.bg;
+      document.getElementById('homeIconSvg').querySelector('g').setAttribute('fill', theme.fg);
+      document.getElementById('tapCueRing').style.borderColor = theme.fg;
+      document.getElementById('tapCueRing').style.display = t < 0.01 ? 'block' : 'none';
+      document.getElementById('tapHintPill').style.display = t < 0.01 ? 'inline-block' : 'none';
+      document.getElementById('tapHintPill').style.backgroundColor = theme.fg;
+      document.getElementById('tapHintPill').style.color = theme.bg;
+
+      if (t > 0 && t < 0.03) {
+        const press = Math.sin((t / 0.03) * Math.PI);
+        homeIconBtn.style.transform = `scale(${f(1 - press * 0.14)})`;
+      } else {
+        homeIconBtn.style.transform = 'scale(1)';
+      }
+
+      // Sync Dashboard Hero Colors with Active Theme
+      const dashHeader = document.getElementById('dashHeroHeader');
+      dashHeader.style.backgroundColor = theme.bg;
+      dashHeader.style.color = theme.fg;
+      const dashActiveRow = document.getElementById('dashActiveRow');
+      dashActiveRow.style.backgroundColor = theme.bg;
+      dashActiveRow.style.color = theme.fg;
+
+      document.getElementById('dashMiniLogoHost').innerHTML = `
+        <svg viewBox="20 16 62 68" class="w-full h-full" fill="${theme.fg}">
+          <path d="M20 16 H34 V84 H20 Z"/>
+          <path d="M40 36 C65 36 82 54 82 84 H40 Z"/>
+        </svg>`;
+
+      // A) PHONE SCREEN COMPOSITING
+      const overlay = document.getElementById('cinematicOverlay');
+      const dashLayer = document.getElementById('dashboardLayer');
+      const homeLayer = document.getElementById('homeScreenLayer');
+      const brandCaption = document.getElementById('phoneBrandCaption');
+      const wordmark = document.getElementById('phoneWordmark');
+      const splashStatus = document.getElementById('splashStatusBar');
+      const loadingHud = document.getElementById('phoneLoadingHud');
+      const loadingText = document.getElementById('phoneLoadingText');
+      const loadingPct = document.getElementById('phoneLoadingPct');
+      const loadingTrack = document.getElementById('phoneLoadingTrack');
+      const loadingFill = document.getElementById('phoneLoadingFill');
+      const loadingDots = document.querySelectorAll('#phoneLoadingDots span');
+
+      if (t <= 0.012) {
+        overlay.style.opacity = '0';
+        overlay.style.clipPath = 'inset(48% 52% 42% 30% round 12px)';
+        dashLayer.style.opacity = '0';
+        loadingHud.style.opacity = '0';
+        brandCaption.style.opacity = '0';
+        homeLayer.style.transform = 'scale(1)';
+      } else {
+        const insetTop = lerp(49, 0, ev.expandE);
+        const insetRight = lerp(52, 0, ev.expandE);
+        const insetBottom = lerp(41, 0, ev.expandE);
+        const insetLeft = lerp(30, 0, ev.expandE);
+        const rad = lerp(13, 0, ev.expandE);
+
+        const curtainBottom = lerp(0, 57, ev.revealT);
+        const curtainRadius = lerp(0, 28, ev.revealT);
+
+        overlay.style.opacity = ev.revealT > 0.72 ? f(lerp(1, 0, (ev.revealT - 0.72) / 0.28)) : f(clamp01(ev.expandRaw * 4));
+        overlay.style.backgroundColor = theme.bg;
+        overlay.style.color = theme.fg;
+        splashStatus.style.color = theme.fg;
+
+        if (ev.revealT > 0.001) {
+          overlay.style.clipPath = `inset(0% 0% ${f(curtainBottom)}% 0% round 0px 0px ${f(curtainRadius)}px ${f(curtainRadius)}px)`;
+        } else {
+          overlay.style.clipPath = `inset(${f(insetTop)}% ${f(insetRight)}% ${f(insetBottom)}% ${f(insetLeft)}% round ${f(rad)}px)`;
+        }
+
+        const homeScale = lerp(1.0, 0.92, ev.expandE);
+        homeLayer.style.transform = `scale(${f(homeScale)})`;
+
+        const baseLiftY = state.launchMode === 'firstSetup' ? -14 : 0;
+        const logoLiftY = lerp(baseLiftY, -110, ev.revealT);
+        const logoLiftX = lerp(0, -82, ev.revealT);
+        const logoShrink = lerp(1.0, 0.22, ev.revealT);
+        const phoneSvgHost = document.getElementById('phoneSvgHost');
+        phoneSvgHost.style.transform = (ev.revealT > 0.001 || baseLiftY !== 0)
+          ? `translate(${f(logoLiftX)}px, ${f(logoLiftY)}px) scale(${f(logoShrink)})`
+          : 'none';
+
+        phoneSvgHost.innerHTML = buildEpicArtworkSvg(ev.morphP, theme, {
+          uid: 'phone',
+          includeBg: ev.revealT <= 0.001,
+          showGhost: state.showGhost,
+          camScale: ev.camScale,
+          camYOffset: ev.camYOffset,
+          atmosphere: state.atmosphere,
+          sealT: ev.sealT,
+          sweepProgress: ev.sweepProgress
+        });
+
+        brandCaption.style.opacity = f(ev.wordmarkOp);
+        brandCaption.style.transform = `translateY(${f(lerp(12, 0, ev.wordmarkIn))}px)`;
+        brandCaption.style.color = theme.fg;
+        wordmark.style.letterSpacing = `${f(lerp(0.20, -0.02, ev.wordmarkIn))}em`;
+
+        loadingHud.style.opacity = f(ev.loadingOp);
+        loadingHud.style.color = theme.fg;
+        if (ev.loadingOp > 0.005) {
+          loadingText.textContent = ev.loadingText;
+          loadingPct.textContent = `%${ev.loadingPct}`;
+          loadingTrack.style.backgroundColor = theme.id === 'white' ? 'rgba(15, 61, 52, 0.14)' : 'rgba(232, 223, 200, 0.18)';
+          loadingFill.style.backgroundColor = theme.fg;
+          loadingFill.style.width = `${ev.loadingPct}%`;
+          loadingDots.forEach((dot, idx) => {
+            dot.style.opacity = idx <= ev.loadingStep ? '0.95' : '0.22';
+          });
+        }
+
+        if (ev.revealT > 0.001) {
+          dashLayer.style.opacity = f(clamp01(ev.revealT * 1.45));
+          const countdown = document.getElementById('dashCountdownBlock');
+          const cdT = clamp01((ev.revealT - 0.25) / 0.55);
+          countdown.style.opacity = f(cdT);
+          countdown.style.transform = `translateY(${f(lerp(14, 0, easeOutCubic(cdT)))}px)`;
+
+          const rows = document.querySelectorAll('#dashPrayerRows .dash-row');
+          rows.forEach((row, idx) => {
+            const rT = clamp01((ev.revealT - 0.12 - idx * 0.075) / 0.42);
+            const rE = easeOutCubic(rT);
+            row.style.opacity = f(rE);
+            row.style.transform = `translateY(${f(lerp(18, 0, rE))}px)`;
+          });
+        } else {
+          dashLayer.style.opacity = '0';
+        }
+      }
+
+      // B) CLOSE-UP SQUARE STAGE COMPOSITING
+      if (state.stageMode === 'square') {
+        document.getElementById('squareSvgHost').innerHTML = buildEpicArtworkSvg(ev.morphP, theme, {
+          uid: 'square',
+          includeBg: true,
+          showGhost: state.showGhost,
+          camScale: ev.camScale,
+          camYOffset: ev.camYOffset,
+          atmosphere: state.atmosphere,
+          sealT: ev.sealT,
+          sweepProgress: ev.sweepProgress
+        });
+        const pillBg = theme.id === 'white' ? 'rgba(15, 61, 52, 0.10)' : 'rgba(0, 0, 0, 0.34)';
+        const sqPhase = document.getElementById('squarePhasePill');
+        const sqZoom = document.getElementById('squareZoomPill');
+        sqPhase.style.backgroundColor = pillBg;
+        sqPhase.style.color = theme.fg;
+        sqPhase.textContent = ev.phaseTitle;
+        sqZoom.style.backgroundColor = pillBg;
+        sqZoom.style.color = theme.fg;
+        sqZoom.textContent = `${f(ev.camScale)}x`;
+      }
+
+      // C) SYNC CONTROLS, STOPWATCH & DIRECTOR COMMENTARY
+      const activeMode = getLaunchMode();
+      const elapsedSec = t * activeMode.duration;
+      document.getElementById('stopwatchLabel').textContent = `${elapsedSec.toFixed(2)} sn / ${activeMode.duration.toFixed(2)} sn`;
+      document.getElementById('stopwatchModeTag').textContent = activeMode.name;
+      document.getElementById('stopwatchDot').className = state.isPlaying
+        ? 'w-2 h-2 rounded-full bg-emerald-500 animate-pulse'
+        : (t >= 0.995 ? 'w-2 h-2 rounded-full bg-emeraldBrand' : 'w-2 h-2 rounded-full bg-amber-500');
+
+      document.getElementById('masterSlider').value = Math.round(t * 1000);
+      document.getElementById('timelinePctLabel').textContent = `${elapsedSec.toFixed(2)} sn · ${ev.phaseTitle}`;
+      document.getElementById('cameraScaleBadge').textContent = `Kamera: ${f(ev.camScale)}x`;
+      document.getElementById('directorNote').innerHTML = ev.note;
+
+      document.querySelectorAll('.phase-btn').forEach(btn => {
+        const idx = Number(btn.dataset.phase);
+        if (idx === ev.phaseIdx) {
+          btn.className = 'phase-btn py-2 px-1.5 rounded-xl text-[10.5px] font-semibold border border-emeraldBrand bg-emeraldBrand text-sandBrand transition cursor-pointer';
+        } else {
+          btn.className = 'phase-btn py-2 px-1.5 rounded-xl text-[10.5px] font-medium border border-stoneBorder bg-stoneSurface text-mutedInk hover:text-ink hover:border-ink/30 transition cursor-pointer';
+        }
+      });
+    }
+
+    // =========================================================================
+    // 10. PLAYBACK ENGINE (60/120 FPS REQUESTANIMATIONFRAME)
+    // =========================================================================
+    function resetAudioFlags() {
+      state.firedTapCue = false;
+      state.firedSweepCue = false;
+      state.firedSealCue = false;
+      state.firedRevealCue = false;
+    }
+
+    function updatePauseButtonUI() {
+      const btnText = document.getElementById('pauseResumeText');
+      if (btnText) btnText.textContent = state.isPlaying ? 'Duraklat' : 'Devam Et';
+    }
+
+    function triggerLaunchFromIcon() {
+      if (state.soundEnabled && typeof Tone !== 'undefined') {
+        try { Tone.start().catch(() => {}); } catch (err) {}
+      }
+      state.masterT = 0.002;
+      state.holdStage = 'playing';
+      state.holdTimer = 0;
+      resetAudioFlags();
+      renderStage();
+      startLoop();
+    }
+
+    function togglePauseResume() {
+      if (state.isPlaying) {
+        stopLoop();
+        renderStage();
+      } else {
+        if (state.masterT >= 0.995) {
+          state.masterT = 0.002;
+          state.holdStage = 'playing';
+          state.holdTimer = 0;
+          resetAudioFlags();
+        } else if (state.holdStage === 'idle' || state.holdStage === 'postDash') {
+          state.holdStage = 'playing';
+        }
+        startLoop();
+      }
+    }
+
+    function startLoop() {
+      state.isPlaying = true;
+      state.lastTime = performance.now();
+      updatePauseButtonUI();
+      if (!state.rafId) {
+        state.rafId = requestAnimationFrame(tick);
+      }
+    }
+
+    function stopLoop() {
+      state.isPlaying = false;
+      updatePauseButtonUI();
+      if (state.rafId) {
+        cancelAnimationFrame(state.rafId);
+        state.rafId = null;
+      }
+    }
+
+    function tick(now) {
+      if (!state.isPlaying) return;
+      const dt = Math.min(0.05, Math.max(0, (now - state.lastTime) / 1000)) * state.speed;
+      state.lastTime = now;
+      const modeDur = getLaunchMode().duration;
+
+      if (state.holdStage === 'preTap') {
+        state.holdTimer += dt;
+        if (state.holdTimer >= 0.55) {
+          state.holdStage = 'playing';
+          state.holdTimer = 0;
+          resetAudioFlags();
+        }
+        renderStage();
+      } else if (state.holdStage === 'playing') {
+        const prevT = state.masterT;
+        state.masterT += dt / modeDur;
+
+        if (!state.firedTapCue && prevT <= 0.02 && state.masterT >= 0.02) {
+          state.firedTapCue = true;
+          playCue('tap');
+        }
+        if (state.launchMode !== 'instant' && !state.firedSweepCue && prevT < 0.34 && state.masterT >= 0.34) {
+          state.firedSweepCue = true;
+          playCue('sweep');
+        }
+        const sealThreshold = state.launchMode === 'daily' ? 0.62 : (state.launchMode === 'instant' ? 0.22 : 0.76);
+        if (!state.firedSealCue && prevT < sealThreshold && state.masterT >= sealThreshold) {
+          state.firedSealCue = true;
+          playCue('seal');
+        }
+        const revealThreshold = state.launchMode === 'daily' ? 0.78 : (state.launchMode === 'instant' ? 0.55 : 0.88);
+        if (!state.firedRevealCue && prevT < revealThreshold && state.masterT >= revealThreshold) {
+          state.firedRevealCue = true;
+          playCue('reveal');
+        }
+
+        if (state.masterT >= 1.0) {
+          state.masterT = 1.0;
+          state.holdStage = 'postDash';
+          state.holdTimer = 0;
+          renderStage();
+          if (!state.loop) {
+            stopLoop();
+            renderStage();
+            return;
+          }
+        } else {
+          renderStage();
+        }
+      } else if (state.holdStage === 'postDash') {
+        state.holdTimer += dt;
+        if (state.holdTimer >= 2.0) {
+          if (state.loop) {
+            state.masterT = 0.0;
+            state.holdStage = 'preTap';
+            state.holdTimer = 0;
+            resetAudioFlags();
+            renderStage();
+          } else {
+            stopLoop();
+            renderStage();
+            return;
+          }
+        }
+      }
+
+      state.rafId = requestAnimationFrame(tick);
+    }
+
+    // =========================================================================
+    // 11. UI CONTROLS, STATE SETTERS & 4 KEYFRAME CARDS
+    // =========================================================================
+    function setTheme(themeId) {
+      if (!THEMES.some(t => t.id === themeId)) return;
+      state.themeId = themeId;
+      renderThemeSwitcher();
+      renderFramesGrid();
+      renderStage();
+    }
+
+    function setStageMode(mode) {
+      state.stageMode = mode === 'square' ? 'square' : 'phone';
+      renderModeAndSpeedButtons();
+      renderStage();
+    }
+
+    function setSpeed(speedVal) {
+      state.speed = Number(speedVal) || 1.0;
+      renderModeAndSpeedButtons();
+    }
+
+    function setLaunchMode(modeId, autoPlay = true) {
+      if (!LAUNCH_MODES[modeId]) return;
+      state.launchMode = modeId;
+      renderModeAndSpeedButtons();
+      if (autoPlay) {
+        triggerLaunchFromIcon();
+      } else {
+        renderStage();
+      }
+    }
+
+    function jumpToMaster(targetT) {
+      stopLoop();
+      state.masterT = clamp01(Number(targetT));
+      state.holdStage = 'playing';
+      renderStage();
+    }
+
+    function renderThemeSwitcher() {
+      const container = document.getElementById('themeSwitcher');
+      container.innerHTML = THEMES.map(t => {
+        const active = state.themeId === t.id;
+        return `
+          <button
+            type="button"
+            onclick="setTheme('${t.id}')"
+            class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer ${
+              active ? 'bg-stoneSurface text-ink shadow-xs ring-1 ring-ink/20' : 'text-mutedInk hover:text-ink'
+            }"
+          >
+            <span class="w-3.5 h-3.5 rounded-full border border-black/15 flex items-center justify-center shrink-0" style="background-color:${t.bg};">
+              <span class="w-1.5 h-1.5 rounded-full" style="background-color:${t.fg};"></span>
+            </span>
+            <span>${t.name}</span>
+          </button>
+        `;
+      }).join('');
+    }
+
+    function renderModeAndSpeedButtons() {
+      const phBtn = document.getElementById('stageModePhone');
+      const sqBtn = document.getElementById('stageModeSquare');
+      const phWrap = document.getElementById('phoneStageWrap');
+      const sqWrap = document.getElementById('squareStageWrap');
+      const swPill = document.getElementById('stopwatchPill');
+
+      if (state.stageMode === 'phone') {
+        phBtn.className = 'px-3.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer bg-emeraldBrand text-sandBrand shadow-xs';
+        sqBtn.className = 'px-3.5 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer text-mutedInk hover:text-ink';
+        phWrap.classList.remove('hidden');
+        sqWrap.classList.add('hidden');
+        swPill.classList.remove('hidden');
+      } else {
+        sqBtn.className = 'px-3.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer bg-emeraldBrand text-sandBrand shadow-xs';
+        phBtn.className = 'px-3.5 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer text-mutedInk hover:text-ink';
+        phWrap.classList.add('hidden');
+        sqWrap.classList.remove('hidden');
+        swPill.classList.remove('hidden');
+      }
+
+      document.querySelectorAll('.launch-mode-btn').forEach(btn => {
+        const isSelected = btn.dataset.launchMode === state.launchMode;
+        if (isSelected) {
+          btn.className = 'launch-mode-btn text-left px-3.5 py-2.5 rounded-2xl border border-emeraldBrand bg-emeraldBrand text-sandBrand shadow-sm transition cursor-pointer flex items-center justify-between gap-2';
+        } else {
+          btn.className = 'launch-mode-btn text-left px-3.5 py-2.5 rounded-2xl border border-stoneBorder bg-stoneSurface text-ink hover:border-emeraldBrand/40 transition cursor-pointer flex items-center justify-between gap-2';
+        }
+      });
+
+      const activeMode = getLaunchMode();
+      document.getElementById('playPrimaryLabel').textContent = `Otomatik Açılışı Oynat (${activeMode.duration} sn)`;
+
+      document.querySelectorAll('.speed-btn').forEach(btn => {
+        const val = Number(btn.dataset.speed);
+        btn.className = val === state.speed
+          ? 'speed-btn px-2.5 py-1 rounded-lg text-xs font-semibold transition cursor-pointer bg-emeraldBrand text-sandBrand'
+          : 'speed-btn px-2.5 py-1 rounded-lg text-xs font-medium transition cursor-pointer bg-stoneSurface border border-stoneBorder text-mutedInk hover:text-ink';
+      });
+    }
+
+    function renderFramesGrid() {
+      const grid = document.getElementById('framesGrid');
+      const theme = getTheme();
+      grid.innerHTML = FRAMES.map(frame => {
+        const svg = buildEpicArtworkSvg(frame.index, theme, {
+          uid: `card${frame.index}`,
+          includeBg: true,
+          showGhost: state.showGhost,
+          camScale: 1.0,
+          atmosphere: frame.index < 3 ? state.atmosphere : false,
+          sealT: 0
+        });
+        return `
+          <article class="bg-stoneSurface rounded-2xl border border-stoneBorder overflow-hidden flex flex-col shadow-xs hover:border-emeraldBrand/40 transition">
+            <div class="relative aspect-square w-full overflow-hidden border-b border-stoneBorder">
+              ${svg}
+              <span class="absolute top-3 left-3 px-2.5 py-0.5 rounded-md text-[10.5px] font-bold tracking-wider backdrop-blur-sm"
+                style="background-color: ${theme.id === 'white' ? 'rgba(15,61,52,0.10)' : 'rgba(0,0,0,0.32)'}; color: ${theme.fg};">
+                KARE ${frame.code}
+              </span>
+            </div>
+            <div class="p-4 flex-1 flex flex-col justify-between gap-3.5">
+              <div>
+                <div class="text-[11px] font-semibold text-emeraldBrand">${frame.subtitle}</div>
+                <h3 class="font-display font-bold text-base text-ink mt-0.5">${frame.title}</h3>
+                <p class="text-xs text-mutedInk leading-relaxed mt-1.5">${frame.desc}</p>
+              </div>
+              <div class="grid grid-cols-3 gap-1.5 pt-2.5 border-t border-stoneBorder/70">
+                <button type="button" onclick="copyFrameSvg(${frame.index})" class="py-1.5 px-2 rounded-lg bg-stoneBg hover:bg-[#E7E2D8] text-ink text-[11px] font-semibold transition cursor-pointer">
+                  Kopyala
+                </button>
+                <button type="button" onclick="downloadFrameSvg(${frame.index})" class="py-1.5 px-2 rounded-lg border border-stoneBorder hover:border-ink/40 text-ink text-[11px] font-semibold transition cursor-pointer">
+                  .SVG
+                </button>
+                <button type="button" onclick="downloadFramePng(${frame.index})" class="py-1.5 px-2 rounded-lg bg-emeraldBrand text-sandBrand text-[11px] font-semibold hover:opacity-90 transition cursor-pointer">
+                  PNG
+                </button>
+              </div>
+            </div>
+          </article>
+        `;
+      }).join('');
+    }
+
+    // =========================================================================
+    // 12. EXPORT HELPERS (SVG, 1024px PNG, AI MARKDOWN SPEC)
+    // =========================================================================
+    function getCleanExportSvg(frameIdx) {
+      return buildEpicArtworkSvg(frameIdx, getTheme(), {
+        uid: `export${frameIdx}`,
+        includeBg: true,
+        showGhost: false,
+        camScale: 1.0,
+        atmosphere: frameIdx < 3 ? state.atmosphere : false,
+        sealT: 0
+      }).replace(' class="w-full h-full"', '');
+    }
+
+    function copyFrameSvg(frameIdx) {
+      const frame = FRAMES[frameIdx];
+      copyText(getCleanExportSvg(frameIdx), `Kare ${frame.code} (${frame.title}) SVG kopyalandı`);
+    }
+
+    function downloadFrameSvg(frameIdx) {
+      const frame = FRAMES[frameIdx];
+      const svg = getCleanExportSvg(frameIdx);
+      const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `ezan-vakti-epik-kare-${frame.code}-${state.themeId}.svg`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 400);
+      showToast(`Kare ${frame.code} .SVG indirildi`);
+    }
+
+    function downloadFramePng(frameIdx) {
+      const frame = FRAMES[frameIdx];
+      const svg = getCleanExportSvg(frameIdx).replace('<svg ', '<svg width="1024" height="1024" ');
+      const canvas = document.createElement('canvas');
+      canvas.width = 1024;
+      canvas.height = 1024;
+      const ctx = canvas.getContext('2d');
+      const img = new Image();
+      const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+
+      img.onload = () => {
+        ctx.clearRect(0, 0, 1024, 1024);
+        ctx.drawImage(img, 0, 0, 1024, 1024);
+        URL.revokeObjectURL(url);
+        const a = document.createElement('a');
+        a.href = canvas.toDataURL('image/png');
+        a.download = `ezan-vakti-epik-kare-${frame.code}-${state.themeId}-1024px.png`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        showToast(`Kare ${frame.code} 1024px PNG indirildi`);
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        showToast('PNG oluşturulurken hata oluştu.');
+      };
+      img.src = url;
+    }
+
+    function copyEpicMarkdownSpec() {
+      const theme = getTheme();
+      const lines = [
+        `# Ezan Vakti — Otomatik Çok Modlu Açılış Koreografisi (İlk Kurulum 5.5 sn & Günlük 1.1 sn)`,
+        ``,
+        `> **AI Geliştirici Talimatı:** Uygulama simgesine dokunulduğunda her şey **%100 otomatik** çalışmalıdır. Kullanıcıyı her gün bekletmemek için açılış sistemi **kullanıcının kurulum durumuna göre iki farklı süre profili** (artı isteğe bağlı Anında mod) çalıştırır.`,
+        ``,
+        `## 1. Renk & Atmosfer Paleti (${theme.name})`,
+        `- **Ana Zemin:** \`${theme.bg}\` (Kenarlarda \`${theme.bgDeep}\` radyal vinyet)`,
+        `- **Şafak Halesi:** \`${theme.glowWarm}\` + \`${theme.glow}\``,
+        `- **Uzak Derinlik (Yan Minare / Revak):** \`${theme.depthFar}\``,
+        `- **Orta Derinlik (Gölgeli Sol Kubbe):** \`${theme.depthMid}\``,
+        `- **Ön Plan & Resmi #26 Logo Dolgusu:** \`${theme.fg}\``,
+        ``,
+        `## 2. Profil A — İlk Kurulum / İlk Açılış (\`5.5 saniye\` · Standart)`,
+        `- **Ne Zaman Çalışır?** Uygulama ilk kez kurulduğunda veya ilk kurulum ayarları tamamlandığında.`,
+        `- **Akıllı Yükleme Maskelemesi:** Bu \`5.5s\` boyunca ekranın alt kısmında ince (\`3.5px\`) bir ilerleme çubuğu, yüzde göstergesi (\`%0 → %100\`) ve sakin aşama metinleri gösterilir:`,
+        `  - \`%0–%25\`: *"Konum ve şehir verileri hazırlanıyor..."*`,
+        `  - \`%26–%57\`: *"Aylık namaz vakitleri hesaplanıyor..."*`,
+        `  - \`%58–%91\`: *"Ezan bildirimleri yapılandırılıyor..."*`,
+        `  - \`%92–%100\`: *"Her şey hazır · Ana ekran açılıyor"*`,
+        `- **Zamanlama:**`,
+        `  1. \`0.0 – 0.45s\`: İkondan tam ekrana Zümrüt genişleme (\`easeOutExpo\`).`,
+        `  2. \`0.45 – 4.20s\`: Dev ölçekli Anıtsal Külliye (\`1.62x → 1.00x\`) kamera geri çekilmesi, paralaks katman arınması ve diyagonal ışık taramasıyla \`#26\`'ya dönüşüm.`,
+        `  3. \`4.20 – 4.85s\`: Resmi \`#26\` mühürlenmesi (ışık halkası + saten parıltı + *"ezan vakti"* tipografisi + yükleme \`%100\`).`,
+        `  4. \`4.85 – 5.50s\`: Zümrüt perde yukarı çekilerek üst vakit başlığına dönüşür, \`#26\` sol üst köşeye uçar, önceden yüklenmiş canlı vakit ekranı kademeli açılır.`,
+        ``,
+        `## 3. Profil B — Günlük Normal Açılış (\`1.1 saniye\` · Seri)`,
+        `- **Ne Zaman Çalışır?** Kurulumu tamamlamış düzenli kullanıcı uygulamayı her gün normal açtığında.`,
+        `- **Tasarım Kuralı:** Kullanıcıyı asla 5 saniye bekletmez ve altta yükleme çubuğu **göstermez**.`,
+        `- **Zamanlama:**`,
+        `  1. \`0.00 – 0.15s\`: Hızlı ikon genişlemesi.`,
+        `  2. \`0.15 – 0.70s\`: Stilize cami siluetinden (\`1.28x → 1.00x\`) seri ve pürüzsüz biçimde \`#26\` logosuna yoğunlaşma.`,
+        `  3. \`0.70 – 0.85s\`: Keskin \`#26\` saten parıltısı.`,
+        `  4. \`0.85 – 1.10s\`: Perde hızla yükselir ve doğrudan günün namaz vakitleri açılır.`,
+        ``,
+        `## 4. Profil C — Anında Giriş (\`0.45 saniye\` · İsteğe Bağlı Ayar)`,
+        `- Düşük hareket / ultra hız tercihi olan kullanıcılar için doğrudan \`#26\` logosu (\`1.10x → 1.00x\`) + ince parıltı + anında perde açılışı.`,
+        ``,
+        `## 5. Resmi 4 Anahtar Kare SVG Kodları (Milimetrik #26 Hizalı)`,
+        ``
+      ];
+
+      FRAMES.forEach(frame => {
+        lines.push(`### Kare ${frame.code} — ${frame.title} (${frame.subtitle})`);
+        lines.push(frame.desc);
+        lines.push('\`\`\`svg');
+        lines.push(getCleanExportSvg(frame.index));
+        lines.push('\`\`\`');
+        lines.push('');
+      });
+
+      copyText(lines.join('\n'), 'Epik geçiş .MD teknik dokümanı ve 4 SVG kopyalandı!');
+    }
+
+    // =========================================================================
+    // 13. EVENT LISTENERS & INITIALIZATION ON WINDOW LOAD
+    // =========================================================================
+    document.getElementById('masterSlider').addEventListener('input', e => {
+      stopLoop();
+      state.masterT = clamp01(Number(e.target.value) / 1000);
+      state.holdStage = 'playing';
+      renderStage();
+    });
+
+    document.getElementById('cameraZoomToggle').addEventListener('change', e => {
+      state.cameraZoom = e.target.checked;
+      renderStage();
+    });
+
+    document.getElementById('atmoToggle').addEventListener('change', e => {
+      state.atmosphere = e.target.checked;
+      renderFramesGrid();
+      renderStage();
+    });
+
+    document.getElementById('loopToggle').addEventListener('change', e => {
+      state.loop = e.target.checked;
+    });
+
+    document.getElementById('ghostToggle').addEventListener('change', e => {
+      state.showGhost = e.target.checked;
+      renderFramesGrid();
+      renderStage();
+    });
+
+    window.addEventListener('load', () => {
+      renderThemeSwitcher();
+      renderModeAndSpeedButtons();
+      renderSoundButton();
+      renderFramesGrid();
+      renderStage();
+
+      // Automatically play the full tap-to-launch cinematic demo right on load
+      state.masterT = 0.0;
+      state.holdStage = 'preTap';
+      state.holdTimer = 0;
+      startLoop();
+    });
+  </script>
+</body>
+</html>

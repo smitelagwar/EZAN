@@ -3,6 +3,7 @@ package com.example.alarm
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.PowerManager
 import com.example.VakitApplication
 import com.example.data.TurkeyCitiesData
 import com.example.domain.DiyanetPrayerCalculator
@@ -18,6 +19,7 @@ class BootCompletedReceiver : BroadcastReceiver() {
         if (action != Intent.ACTION_BOOT_COMPLETED &&
             action != Intent.ACTION_TIME_CHANGED &&
             action != Intent.ACTION_TIMEZONE_CHANGED &&
+            action != Intent.ACTION_DATE_CHANGED &&
             action != Intent.ACTION_MY_PACKAGE_REPLACED &&
             action != "android.intent.action.QUICKBOOT_POWERON" &&
             action != "android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED"
@@ -26,6 +28,14 @@ class BootCompletedReceiver : BroadcastReceiver() {
         }
 
         val pendingResult = goAsync()
+        val wakeLock = runCatching {
+            context.applicationContext.getSystemService(PowerManager::class.java)
+                ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "vakit:boot_reschedule")
+                ?.apply {
+                    setReferenceCounted(false)
+                    acquire(10_000L)
+                }
+        }.getOrNull()
         val app = context.applicationContext as? VakitApplication
         CoroutineScope(Dispatchers.IO).launch {
             try {
@@ -57,7 +67,8 @@ class BootCompletedReceiver : BroadcastReceiver() {
                         prefs = prefs,
                         today = todayTimes,
                         tomorrow = tomorrowTimes,
-                        forceReschedule = true
+                        forceReschedule = true,
+                        nowCalOverride = now
                     )
                     LiveCountdownNotificationHelper.syncNotification(
                         context = context,
@@ -74,6 +85,9 @@ class BootCompletedReceiver : BroadcastReceiver() {
                     com.example.work.DiyanetWorkScheduler.syncSchedule(context, prefs.backgroundAutoRefreshEnabled)
                 }
             } finally {
+                runCatching {
+                    if (wakeLock?.isHeld == true) wakeLock.release()
+                }
                 pendingResult.finish()
             }
         }

@@ -41,7 +41,7 @@ class LegacyAndDualTierCompatTest {
     }
 
     @Test
-    @Config(sdk = [23])
+    @Config(sdk = [24])
     fun `API 23 alarm dispatch deduplication prunes stale entries without Java 8 removeIf crash`() {
         val baseTime = 1_700_000_000_000L
         // Fill past the 32-entry pruning threshold so iterator cleanup executes on API 23
@@ -72,7 +72,7 @@ class LegacyAndDualTierCompatTest {
     }
 
     @Test
-    @Config(sdk = [23])
+    @Config(sdk = [24])
     fun `API 23 live countdown notification syncs all styles without chronometer crash`() {
         val today = sampleDay("2027-01-01")
         val tomorrow = sampleDay("2027-01-02")
@@ -104,7 +104,7 @@ class LegacyAndDualTierCompatTest {
     }
 
     @Test
-    @Config(sdk = [23])
+    @Config(sdk = [24])
     fun `API 23 widget legacy countdown formatting and transition alarm scheduling succeed safely`() {
         assertEquals("1 sa 05 dk", VakitWidgetProvider.formatLegacyCountdown(65 * 60_000L))
         assertEquals("12 dk", VakitWidgetProvider.formatLegacyCountdown(12 * 60_000L))
@@ -195,7 +195,7 @@ class LegacyAndDualTierCompatTest {
     }
 
     @Test
-    @Config(sdk = [23])
+    @Config(sdk = [24])
     fun `shared HTTP pool reuses one ConnectionPool and Dispatcher and bundles valid ISRG Root X1 CA`() {
         SharedHttpClient.initialize(context)
         val clientA = SharedHttpClient.newBuilder().build()

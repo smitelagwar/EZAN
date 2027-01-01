@@ -80,17 +80,17 @@ import com.example.model.PrayerAlertConfig
 import com.example.model.PrayerType
 import com.example.model.ThemeMode
 import com.example.ui.VakitViewModel
-import com.example.ui.branding.logo_morph.LogoStageTheme
-import com.example.ui.branding.logo_morph.OnboardingFinaleOverlay
 import com.example.ui.branding.logo_morph.PathMorphEngine
+import com.example.ui.branding.mosque_launch.LaunchSplashMode
+import com.example.ui.branding.mosque_launch.MosqueToLogoLaunchOverlay
 import com.example.ui.components.ActivePlaybackSilenceOverlay
 import com.example.ui.components.CityPickerSheet
 import com.example.ui.components.FluidNavItem
 import com.example.ui.components.PrayerAlertSheet
 import com.example.ui.components.PrayerAlertSheetTab
 import com.example.ui.components.VakitBrandColors
-import com.example.ui.components.VakitFastSplashOverlay
 import com.example.ui.components.VakitFluidBottomNavBar
+import com.example.ui.components.VakitMotionEase
 import com.example.ui.components.vakitSuccessGreen
 import com.example.ui.screens.ImsakiyeScreen
 import com.example.ui.screens.OnboardingWizardScreen
@@ -203,14 +203,14 @@ private fun VakitAppRoot(
     var showCityPicker by remember { mutableStateOf(false) }
     var showQuickControlsSheet by remember { mutableStateOf(false) }
     var previewSpecialDayCard by remember { mutableStateOf<com.example.ui.components.SpecialDayCardContent?>(null) }
+    var previewLaunchMode by remember { mutableStateOf<LaunchSplashMode?>(null) }
     var editingPrayerType by remember { mutableStateOf<PrayerType?>(null) }
     var editingPrayerTab by remember { mutableStateOf(PrayerAlertSheetTab.ON_TIME) }
-    // Mode C — Cold Launch fast #26 splash (runs once on returning cold launch, never repeats on task-switch)
+    // Daily cold launch splash (runs once on returning cold launch, never repeats on task-switch)
     var showReturningFastSplash by rememberSaveable { mutableStateOf(true) }
-    // Mode B — Grand Finale choreography & Phase 4C Staggered Home Reveal state
+    // Onboarding Epic Grand Finale & Staggered Home Reveal state
     var isShowingOnboardingFinale by remember { mutableStateOf(false) }
     var finaleBackdropOpaque by remember { mutableStateOf(false) }
-    var finaleStageTheme by remember { mutableStateOf(LogoStageTheme.BrandEmerald) }
     var homeStaggerRevealNonce by remember { mutableIntStateOf(0) }
     var suppressNextResumeSplash by remember { mutableStateOf(false) }
 
@@ -502,16 +502,10 @@ private fun VakitAppRoot(
                     onToggleElderlyReadingMode = { viewModel.setElderlyReadingMode(it) },
                     onCompleteSetup = {
                         if (!isShowingOnboardingFinale) {
-                            // Section 6.1: Brand Emerald default; Night Black if user explicitly picked Dark mode
-                            finaleStageTheme = if (state.preferences.themeMode == ThemeMode.DARK) {
-                                LogoStageTheme.NightBlack
-                            } else {
-                                LogoStageTheme.BrandEmerald
-                            }
                             finaleBackdropOpaque = false
                             showReturningFastSplash = false
                             isShowingOnboardingFinale = true
-                            // Section 5.2 Step 1 (t = 0ms): Persist setup immediately & launch background sync
+                            // Persist setup immediately & launch background Diyanet sync in parallel with Epic launch
                             viewModel.completeOnboardingWizard()
                         }
                     }
@@ -544,16 +538,18 @@ private fun VakitAppRoot(
                     }
                 }
 
-                val navigateTo: (VakitDestination) -> Unit = { dest ->
-            if (dest.route != VakitDestination.SETTINGS.route) {
-                viewModel.stopAudioPreview()
-            }
-            navController.navigate(dest.route) {
-                popUpTo(navController.graph.findStartDestination().id) {
-                    saveState = true
+                val navigateTo: (VakitDestination) -> Unit = remember(navController, viewModel) {
+            { dest ->
+                if (dest.route != VakitDestination.SETTINGS.route) {
+                    viewModel.stopAudioPreview()
                 }
-                launchSingleTop = true
-                restoreState = true
+                navController.navigate(dest.route) {
+                    popUpTo(navController.graph.findStartDestination().id) {
+                        saveState = true
+                    }
+                    launchSingleTop = true
+                    restoreState = true
+                }
             }
         }
 
@@ -572,12 +568,15 @@ private fun VakitAppRoot(
                 snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
                 bottomBar = {
                     if (!useNavRail) {
-                        val fluidItems = VakitDestination.entries.map { dest ->
-                            FluidNavItem(
-                                route = dest.route,
-                                label = stringResource(dest.labelRes),
-                                iconRes = dest.iconRes
-                            )
+                        val navLabels = VakitDestination.entries.map { stringResource(it.labelRes) }
+                        val fluidItems = remember(navLabels) {
+                            VakitDestination.entries.mapIndexed { idx, dest ->
+                                FluidNavItem(
+                                    route = dest.route,
+                                    label = navLabels[idx],
+                                    iconRes = dest.iconRes
+                                )
+                            }
                         }
                         val selectedTabIndex = VakitDestination.entries
                             .indexOfFirst { it.route == currentRoute }
@@ -658,52 +657,52 @@ private fun VakitAppRoot(
                             enterTransition = {
                                 when {
                                     !navAnimLevel.allowsMotion -> EnterTransition.None
-                                    !navAnimLevel.allowsRichMotion -> fadeIn(tween(90))
+                                    !navAnimLevel.allowsRichMotion -> fadeIn(tween(80))
                                     else -> {
                                         val dir = if (tabIndexOf(targetState.destination.route) >= tabIndexOf(initialState.destination.route)) 1 else -1
                                         slideInHorizontally(
-                                            animationSpec = tween(220, easing = FastOutSlowInEasing)
-                                        ) { fullWidth -> (fullWidth * 0.08f * dir).toInt() } +
-                                            fadeIn(tween(190, easing = FastOutSlowInEasing))
+                                            animationSpec = tween(190, easing = VakitMotionEase)
+                                        ) { fullWidth -> (fullWidth * 0.06f * dir).toInt() } +
+                                            fadeIn(tween(165, easing = VakitMotionEase))
                                     }
                                 }
                             },
                             exitTransition = {
                                 when {
                                     !navAnimLevel.allowsMotion -> ExitTransition.None
-                                    !navAnimLevel.allowsRichMotion -> fadeOut(tween(70))
+                                    !navAnimLevel.allowsRichMotion -> fadeOut(tween(65))
                                     else -> {
                                         val dir = if (tabIndexOf(targetState.destination.route) >= tabIndexOf(initialState.destination.route)) -1 else 1
                                         slideOutHorizontally(
-                                            animationSpec = tween(180, easing = FastOutSlowInEasing)
-                                        ) { fullWidth -> (fullWidth * 0.06f * dir).toInt() } +
-                                            fadeOut(tween(150, easing = FastOutSlowInEasing))
+                                            animationSpec = tween(140, easing = FastOutSlowInEasing)
+                                        ) { fullWidth -> (fullWidth * 0.045f * dir).toInt() } +
+                                            fadeOut(tween(120, easing = FastOutSlowInEasing))
                                     }
                                 }
                             },
                             popEnterTransition = {
                                 when {
                                     !navAnimLevel.allowsMotion -> EnterTransition.None
-                                    !navAnimLevel.allowsRichMotion -> fadeIn(tween(90))
+                                    !navAnimLevel.allowsRichMotion -> fadeIn(tween(80))
                                     else -> {
                                         val dir = if (tabIndexOf(targetState.destination.route) >= tabIndexOf(initialState.destination.route)) 1 else -1
                                         slideInHorizontally(
-                                            animationSpec = tween(220, easing = FastOutSlowInEasing)
-                                        ) { fullWidth -> (fullWidth * 0.08f * dir).toInt() } +
-                                            fadeIn(tween(190, easing = FastOutSlowInEasing))
+                                            animationSpec = tween(190, easing = VakitMotionEase)
+                                        ) { fullWidth -> (fullWidth * 0.06f * dir).toInt() } +
+                                            fadeIn(tween(165, easing = VakitMotionEase))
                                     }
                                 }
                             },
                             popExitTransition = {
                                 when {
                                     !navAnimLevel.allowsMotion -> ExitTransition.None
-                                    !navAnimLevel.allowsRichMotion -> fadeOut(tween(70))
+                                    !navAnimLevel.allowsRichMotion -> fadeOut(tween(65))
                                     else -> {
                                         val dir = if (tabIndexOf(targetState.destination.route) >= tabIndexOf(initialState.destination.route)) -1 else 1
                                         slideOutHorizontally(
-                                            animationSpec = tween(180, easing = FastOutSlowInEasing)
-                                        ) { fullWidth -> (fullWidth * 0.06f * dir).toInt() } +
-                                            fadeOut(tween(150, easing = FastOutSlowInEasing))
+                                            animationSpec = tween(140, easing = FastOutSlowInEasing)
+                                        ) { fullWidth -> (fullWidth * 0.045f * dir).toInt() } +
+                                            fadeOut(tween(120, easing = FastOutSlowInEasing))
                                     }
                                 }
                             },
@@ -867,6 +866,9 @@ private fun VakitAppRoot(
                                     onSelectThemeMode = { viewModel.setThemeMode(it) },
                                     onSelectAnimationLevel = { viewModel.setAnimationLevel(it) },
                                     onSelectPerformanceMode = { viewModel.setPerformanceMode(it) },
+                                    onSelectLaunchSplashSpeed = { viewModel.setLaunchSplashSpeed(it) },
+                                    onSelectLaunchSplashPalette = { viewModel.setLaunchSplashPalette(it) },
+                                    onPreviewLaunchSplash = { mode -> previewLaunchMode = mode },
                                     onToggleLiveCountdownNotification = { enabled ->
                                         if (enabled && !state.hasNotificationPermission) {
                                             viewModel.setLiveCountdownNotificationEnabled(true)
@@ -1014,13 +1016,22 @@ private fun VakitAppRoot(
                 )
             }
 
-            // Mode C — Daily Fast Cold Launch (~520ms, never shown during or right after Mode B Finale)
+            // Daily Cold Launch — Seri (1.1s mosque -> #26) or Anında (0.45s #26 seal)
+            // Automatically skipped during active ezan playback, shortcut launches, or when animations are off.
             if (showReturningFastSplash &&
                 !isShowingOnboardingFinale &&
+                activePlayback == null &&
                 state.preferences.animationLevel.allowsMotion
             ) {
-                VakitFastSplashOverlay(
-                    darkTheme = darkTheme,
+                val dailyMode = when (state.preferences.launchSplashSpeed) {
+                    com.example.model.LaunchSplashSpeed.INSTANT -> LaunchSplashMode.INSTANT_SEAL
+                    com.example.model.LaunchSplashSpeed.FAST_DAILY -> LaunchSplashMode.DAILY_FAST
+                }
+                MosqueToLogoLaunchOverlay(
+                    mode = dailyMode,
+                    palette = state.preferences.launchSplashPalette,
+                    isPreview = false,
+                    onStartHomeReveal = { homeStaggerRevealNonce += 1 },
                     onFinished = { showReturningFastSplash = false }
                 )
             } else if (showReturningFastSplash) {
@@ -1031,12 +1042,14 @@ private fun VakitAppRoot(
         }
             } // end else (Home screen)
 
-            // Mode B — Onboarding Grand Finale Overlay mounted above the entire app root
-            // so the Emerald Curtain seamlessly lifts over the live pre-composed Home Screen
+            // Epic Setup Finale Overlay mounted above the entire app root
+            // so the rounded Emerald Curtain glides upward over the live pre-composed Home Screen
             if (isShowingOnboardingFinale) {
-                OnboardingFinaleOverlay(
-                    stageTheme = finaleStageTheme,
+                MosqueToLogoLaunchOverlay(
+                    mode = LaunchSplashMode.EPIC_SETUP,
+                    palette = state.preferences.launchSplashPalette,
                     isBackgroundSyncing = state.isOnboardingBackgroundSyncing || state.isSyncing,
+                    isPreview = false,
                     onBackdropOpaque = {
                         finaleBackdropOpaque = true
                     },
@@ -1050,15 +1063,27 @@ private fun VakitAppRoot(
                 )
             }
 
+            // Live Settings Preview Overlay (Epik 4.6s / Günlük 1.1s / Anında 0.45s)
+            val activePreviewLaunch = previewLaunchMode
+            if (activePreviewLaunch != null) {
+                MosqueToLogoLaunchOverlay(
+                    mode = activePreviewLaunch,
+                    palette = state.preferences.launchSplashPalette,
+                    isPreview = true,
+                    onFinished = { previewLaunchMode = null }
+                )
+            }
+
             // Collectible 3D Kandil / Special Day Card Overlay (test preview or automatic one-time occasion)
-            val activeCollectorCard = previewSpecialDayCard ?: run {
-                val canShowAuto = state.isPreferencesLoaded &&
-                    state.preferences.hasCompletedSetup &&
-                    !state.isReplayingOnboarding &&
-                    !isShowingOnboardingFinale &&
-                    !showReturningFastSplash &&
-                    activePlayback == null
-                if (canShowAuto) {
+            val canShowAutoSpecialDay = state.isPreferencesLoaded &&
+                state.preferences.hasCompletedSetup &&
+                !state.isReplayingOnboarding &&
+                !isShowingOnboardingFinale &&
+                !showReturningFastSplash &&
+                previewLaunchMode == null &&
+                activePlayback == null
+            val autoCollectorCard = remember(canShowAutoSpecialDay, state.pendingSpecialDayHoliday) {
+                if (canShowAutoSpecialDay) {
                     state.pendingSpecialDayHoliday?.let { holiday ->
                         com.example.ui.components.SpecialDayCardCatalog.toCardContent(
                             holiday = holiday,
@@ -1069,6 +1094,7 @@ private fun VakitAppRoot(
                     null
                 }
             }
+            val activeCollectorCard = previewSpecialDayCard ?: autoCollectorCard
             if (activeCollectorCard != null) {
                 com.example.ui.components.SpecialDayCollectorCardOverlay(
                     card = activeCollectorCard,

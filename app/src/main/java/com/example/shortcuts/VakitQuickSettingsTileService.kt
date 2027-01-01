@@ -78,7 +78,8 @@ class VakitQuickSettingsTileService : TileService() {
                 prefs = updatedPrefs,
                 today = today,
                 tomorrow = tomorrow,
-                forceReschedule = true
+                forceReschedule = true,
+                nowCalOverride = now
             )
             LiveCountdownNotificationHelper.syncNotification(
                 context = applicationContext,

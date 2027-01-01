@@ -100,6 +100,42 @@ enum class PerformanceMode(val key: String, val label: String) {
     }
 }
 
+enum class LaunchSplashSpeed(
+    val key: String,
+    val label: String,
+    val durationHint: String
+) {
+    FAST_DAILY(
+        key = "fast_daily",
+        label = "Seri (1.1 sn)",
+        durationHint = "Günlük açılışta stilize minareden #26 logoya akıcı geçiş"
+    ),
+    INSTANT(
+        key = "instant",
+        label = "Anında (0.45 sn)",
+        durationHint = "Yalnızca resmi #26 mührüyle en hızlı giriş"
+    );
+
+    companion object {
+        fun fromKey(key: String?): LaunchSplashSpeed =
+            entries.firstOrNull { it.key == key } ?: FAST_DAILY
+    }
+}
+
+enum class LaunchSplashPalette(
+    val key: String,
+    val label: String
+) {
+    EMERALD_SAND("emerald_sand", "Zümrüt & Kum"),
+    NIGHT_BLACK("night_black", "Gece Siyahı"),
+    PURE_WHITE("pure_white", "Saf Beyaz");
+
+    companion object {
+        fun fromKey(key: String?): LaunchSplashPalette =
+            entries.firstOrNull { it.key == key } ?: EMERALD_SAND
+    }
+}
+
 enum class LiveNotificationStyle(
     val key: String,
     val label: String,
@@ -488,6 +524,8 @@ data class UserPreferences(
     val sahurAlarmSoundId: String = "zil_uyari",
     val animationLevel: AnimationLevel = AnimationLevel.FULL,
     val performanceMode: PerformanceMode = PerformanceMode.AUTO,
+    val launchSplashSpeed: LaunchSplashSpeed = LaunchSplashSpeed.FAST_DAILY,
+    val launchSplashPalette: LaunchSplashPalette = LaunchSplashPalette.EMERALD_SAND,
     val fullScreenSilenceEnabled: Boolean = true,
     val showHomeDaySwitcher: Boolean = false,
     val specialDayCardsEnabled: Boolean = true,

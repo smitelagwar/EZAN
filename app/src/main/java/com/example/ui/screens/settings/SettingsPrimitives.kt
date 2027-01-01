@@ -42,6 +42,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -193,7 +194,7 @@ internal fun SettingsLeadingIcon(
     @DrawableRes iconRes: Int,
     tintOverride: Color? = null,
     containerOverride: Color? = null,
-    iconRotationDeg: Float = 0f
+    iconRotationProvider: () -> Float = { 0f }
 ) {
     val bg = containerOverride ?: MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.78f)
     val tint = tintOverride ?: MaterialTheme.colorScheme.onSurface.copy(alpha = 0.82f)
@@ -209,7 +210,7 @@ internal fun SettingsLeadingIcon(
             tint = tint,
             modifier = Modifier
                 .size(17.dp)
-                .graphicsLayer { rotationZ = iconRotationDeg }
+                .graphicsLayer { rotationZ = iconRotationProvider() }
         )
     }
 }
@@ -362,9 +363,9 @@ internal fun SettingsActionRow(
     val green = vakitSuccessGreen()
     val errorColor = MaterialTheme.colorScheme.error
     val animLevel = LocalAnimationLevel.current
-    val spinDeg = if (isIconSpinning && animLevel.allowsMotion) {
+    val spinDegState: State<Float>? = if (isIconSpinning && animLevel.allowsMotion) {
         val infinite = rememberInfiniteTransition(label = "settings_action_spin")
-        val deg by infinite.animateFloat(
+        infinite.animateFloat(
             initialValue = 0f,
             targetValue = 360f,
             animationSpec = infiniteRepeatable(
@@ -373,9 +374,8 @@ internal fun SettingsActionRow(
             ),
             label = "settings_action_spin_deg"
         )
-        deg
     } else {
-        0f
+        null
     }
 
     val elderly = LocalElderlyReadingMode.current
@@ -400,7 +400,7 @@ internal fun SettingsActionRow(
                 isLoading -> green.copy(alpha = 0.14f)
                 else -> null
             },
-            iconRotationDeg = spinDeg
+            iconRotationProvider = { spinDegState?.value ?: 0f }
         )
         Spacer(modifier = Modifier.width(SettingsGrid.IconGap))
         Column(modifier = Modifier.weight(1f)) {
@@ -475,12 +475,12 @@ internal fun SettingsSegmentedControl(
             val gap = 3.dp
             val segmentWidth = ((maxWidth - gap * (count - 1)) / count).coerceAtLeast(1.dp)
             val targetOffset = (segmentWidth + gap) * safeIndex
-            val indicatorOffset by animateDpAsState(
+            val indicatorOffsetState = animateDpAsState(
                 targetValue = targetOffset,
                 animationSpec = when {
                     animLevel.allowsRichMotion -> spring(
-                        dampingRatio = 0.76f,
-                        stiffness = 420f
+                        dampingRatio = 0.78f,
+                        stiffness = 520f
                     )
                     animLevel.allowsMotion -> tween(
                         durationMillis = 120,
@@ -491,12 +491,14 @@ internal fun SettingsSegmentedControl(
                 label = "settings_seg_indicator_offset"
             )
 
-            // Sliding active pill
+            // Sliding active pill (pure GPU translation — zero layout re-measure per frame)
             Box(
                 modifier = Modifier
-                    .offset(x = indicatorOffset)
                     .width(segmentWidth)
                     .height(48.dp)
+                    .graphicsLayer {
+                        translationX = indicatorOffsetState.value.toPx()
+                    }
                     .clip(RoundedCornerShape(10.dp))
                     .background(activePillColor)
             )

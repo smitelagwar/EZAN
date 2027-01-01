@@ -16,6 +16,12 @@ import java.util.Calendar
 
 class PrayerAlarmReceiver : BroadcastReceiver() {
 
+    enum class AlarmDeliveryDecision {
+        FIRE_ON_TIME,
+        SKIP_STALE_LATE,
+        SKIP_STALE_EARLY
+    }
+
     override fun onReceive(context: Context, intent: Intent) {
         val pendingResult = goAsync()
         val dispatchWakeLock = runCatching {
@@ -35,6 +41,10 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
         val isFridayReminder = intent.getBooleanExtra(PrayerAlarmScheduler.EXTRA_IS_FRIDAY_REMINDER, false)
         val isSahurAlarm = intent.getBooleanExtra(PrayerAlarmScheduler.EXTRA_IS_SAHUR_ALARM, false)
         val reminderMinutes = intent.getIntExtra(PrayerAlarmScheduler.EXTRA_REMINDER_MINUTES, 0)
+        val scheduledTriggerMillisExtra = intent.getLongExtra(
+            PrayerAlarmScheduler.EXTRA_SCHEDULED_TRIGGER_MILLIS,
+            0L
+        )
 
         CoroutineScope(Dispatchers.IO).launch {
             try {
@@ -87,8 +97,30 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
                         isSahurAlarm = isSahurAlarm
                     )
 
-                    if (!isSuppressed && !suppressedForFriday &&
-                        tryClaimDispatch(todayIso, firedKey, now.timeInMillis)
+                    val todayPrayerMainMillis = computePrayerTriggerMillisOnDay(now, resolvedPrayerTime)
+                    val expectedTriggerMillis = if (scheduledTriggerMillisExtra > 0L) {
+                        scheduledTriggerMillisExtra
+                    } else if (todayPrayerMainMillis > 0L) {
+                        val offsetMs = if (isReminder || isFridayReminder || isSahurAlarm) {
+                            reminderMinutes.coerceAtLeast(0) * 60_000L
+                        } else {
+                            0L
+                        }
+                        todayPrayerMainMillis - offsetMs
+                    } else {
+                        0L
+                    }
+                    val deliveryDecision = evaluateDeliveryFreshness(
+                        scheduledTriggerMillis = expectedTriggerMillis,
+                        nowMillis = now.timeInMillis,
+                        isPreOrFridayReminder = isReminder || isFridayReminder,
+                        prayerMainTriggerMillis = todayPrayerMainMillis
+                    )
+
+                    if (deliveryDecision == AlarmDeliveryDecision.FIRE_ON_TIME &&
+                        !isSuppressed &&
+                        !suppressedForFriday &&
+                        tryClaimDispatch(todayIso, firedKey, now.timeInMillis, context)
                     ) {
                         val dispatchConfig = resolveDispatchConfig(
                             prefs = prefs,
@@ -125,13 +157,15 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
                         )
                     }
 
-                    // Chain-schedule next day's alarms cleanly without skipping any other imminent prayer
+                    // Always chain-schedule next upcoming alarms & sync live countdown/widgets even if
+                    // a delayed alarm was safely suppressed, so the next prayer stays armed on time.
                     PrayerAlarmScheduler.scheduleUpcomingAlarms(
                         context = context,
                         prefs = prefs,
                         today = todayTimes,
                         tomorrow = tomorrowTimes,
                         forceReschedule = true,
+                        nowCalOverride = now,
                         justFiredKey = firedKey
                     )
                     LiveCountdownNotificationHelper.syncNotification(
@@ -153,22 +187,95 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
     }
 
     companion object {
+        private const val DISPATCH_LEDGER_PREFS = "vakit_alarm_dispatch_ledger"
         private const val DISPATCH_DEDUP_WINDOW_MS = 10 * 60_000L
+        const val MAX_LATE_GRACE_MS = 2 * 60_000L
+        const val MAX_EARLY_GRACE_MS = 2 * 60_000L
+
         private val dispatchedLock = Any()
         private val dispatchedTimestamps = HashMap<String, Long>()
 
         /**
-         * Claims exclusive dispatch rights for a specific prayer alarm on [dateIso] so delayed
-         * AlarmManager retries or foreground catch-up ticks can never double-ring the same alert.
+         * Determines whether a received prayer alarm is still fresh enough to play audio / notify.
+         * - Rejects alarms delayed beyond [MAX_LATE_GRACE_MS] (2 min) by Android Doze, inexact alarm
+         *   batching, or OEM battery savers so a 15:08 prayer never blasts at 15:12 claiming "şimdi".
+         * - Rejects pre-reminders / Friday reminders if the target prayer has already started.
+         * - Rejects far-early clock-rewind anomalies (> 2 min before scheduled trigger).
          */
-        fun tryClaimDispatch(dateIso: String, firedKey: String, nowMillis: Long): Boolean {
+        fun evaluateDeliveryFreshness(
+            scheduledTriggerMillis: Long,
+            nowMillis: Long,
+            isPreOrFridayReminder: Boolean = false,
+            prayerMainTriggerMillis: Long = 0L
+        ): AlarmDeliveryDecision {
+            if (scheduledTriggerMillis <= 0L) return AlarmDeliveryDecision.FIRE_ON_TIME
+            val delayMs = nowMillis - scheduledTriggerMillis
+            if (delayMs > MAX_LATE_GRACE_MS) {
+                return AlarmDeliveryDecision.SKIP_STALE_LATE
+            }
+            if (delayMs < -MAX_EARLY_GRACE_MS) {
+                return AlarmDeliveryDecision.SKIP_STALE_EARLY
+            }
+            if (isPreOrFridayReminder &&
+                prayerMainTriggerMillis > 0L &&
+                nowMillis >= prayerMainTriggerMillis
+            ) {
+                return AlarmDeliveryDecision.SKIP_STALE_LATE
+            }
+            return AlarmDeliveryDecision.FIRE_ON_TIME
+        }
+
+        internal fun computePrayerTriggerMillisOnDay(dayCal: Calendar, hhmm: String): Long {
+            val parts = hhmm.take(5).split(":")
+            val h = parts.getOrNull(0)?.toIntOrNull() ?: return 0L
+            val m = parts.getOrNull(1)?.toIntOrNull() ?: return 0L
+            if (h !in 0..23 || m !in 0..59) return 0L
+            return (dayCal.clone() as Calendar).apply {
+                set(Calendar.HOUR_OF_DAY, h)
+                set(Calendar.MINUTE, m)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
+        }
+
+        /**
+         * Claims exclusive dispatch rights for a specific prayer alarm on [dateIso] so delayed
+         * AlarmManager retries, process restarts, or foreground catch-up ticks can never double-ring
+         * the same alert on the same day.
+         */
+        fun tryClaimDispatch(
+            dateIso: String,
+            firedKey: String,
+            nowMillis: Long,
+            context: Context? = null
+        ): Boolean {
             val compoundKey = "$dateIso|$firedKey"
             synchronized(dispatchedLock) {
-                val prev = dispatchedTimestamps[compoundKey]
-                if (prev != null && (nowMillis - prev) in 0L..DISPATCH_DEDUP_WINDOW_MS) {
+                val memPrev = dispatchedTimestamps[compoundKey]
+                if (memPrev != null && (nowMillis - memPrev) in 0L..DISPATCH_DEDUP_WINDOW_MS) {
                     return false
                 }
-                // Prune stale entries from prior days (API 23 safe — avoids Java 8 removeIf)
+                if (context != null) {
+                    val prefs = context.applicationContext
+                        .getSharedPreferences(DISPATCH_LEDGER_PREFS, Context.MODE_PRIVATE)
+                    if (prefs.contains(compoundKey)) {
+                        dispatchedTimestamps[compoundKey] = prefs.getLong(compoundKey, nowMillis)
+                        return false
+                    }
+                    val editor = prefs.edit()
+                    // Prune stale keys from prior days so preferences stay tiny
+                    val allKeys = prefs.all.keys
+                    if (allKeys.size > 24) {
+                        val todayPrefix = "$dateIso|"
+                        for (existingKey in allKeys) {
+                            if (!existingKey.startsWith(todayPrefix)) {
+                                editor.remove(existingKey)
+                            }
+                        }
+                    }
+                    editor.putLong(compoundKey, nowMillis).commit()
+                }
+                // Prune stale in-memory entries from prior days (API 24+ safe without removeIf)
                 if (dispatchedTimestamps.size > 32) {
                     val iterator = dispatchedTimestamps.entries.iterator()
                     while (iterator.hasNext()) {
@@ -182,9 +289,16 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
             }
         }
 
-        internal fun clearDispatchHistoryForTest() {
+        internal fun clearDispatchHistoryForTest(context: Context? = null) {
             synchronized(dispatchedLock) {
                 dispatchedTimestamps.clear()
+                if (context != null) {
+                    context.applicationContext
+                        .getSharedPreferences(DISPATCH_LEDGER_PREFS, Context.MODE_PRIVATE)
+                        .edit()
+                        .clear()
+                        .commit()
+                }
             }
         }
 

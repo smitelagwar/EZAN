@@ -107,6 +107,9 @@ internal fun SettingsAppearancePage(
     onToggleShowHomeDaySwitcher: (Boolean) -> Unit = {},
     onSelectAnimationLevel: (AnimationLevel) -> Unit,
     onSelectPerformanceMode: (com.example.model.PerformanceMode) -> Unit = {},
+    onSelectLaunchSplashSpeed: (com.example.model.LaunchSplashSpeed) -> Unit = {},
+    onSelectLaunchSplashPalette: (com.example.model.LaunchSplashPalette) -> Unit = {},
+    onPreviewLaunchSplash: (com.example.ui.branding.mosque_launch.LaunchSplashMode) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val green = vakitSuccessGreen()
@@ -327,6 +330,18 @@ internal fun SettingsAppearancePage(
                     )
                 }
             }
+        }
+
+        // 3. Launch Scene Studio Card (Speed, Palette, Live Epic & Daily Preview)
+        item(key = "appearance_launch_splash_group") {
+            LaunchSplashSettingsCard(
+                selectedSpeed = state.preferences.launchSplashSpeed,
+                selectedPalette = state.preferences.launchSplashPalette,
+                animationsEnabled = animationsEnabled,
+                onSelectSpeed = onSelectLaunchSplashSpeed,
+                onSelectPalette = onSelectLaunchSplashPalette,
+                onPreviewLaunchMode = onPreviewLaunchSplash
+            )
         }
 
         item(key = "appearance_footer") { SettingsFooterSpacer() }

@@ -180,6 +180,9 @@ fun SettingsScreen(
     onSelectThemeMode: (ThemeMode) -> Unit,
     onSelectAnimationLevel: (AnimationLevel) -> Unit,
     onSelectPerformanceMode: (com.example.model.PerformanceMode) -> Unit = {},
+    onSelectLaunchSplashSpeed: (com.example.model.LaunchSplashSpeed) -> Unit = {},
+    onSelectLaunchSplashPalette: (com.example.model.LaunchSplashPalette) -> Unit = {},
+    onPreviewLaunchSplash: (com.example.ui.branding.mosque_launch.LaunchSplashMode) -> Unit = {},
     onToggleLiveCountdownNotification: (Boolean) -> Unit,
     onSelectLiveNotificationStyle: (LiveNotificationStyle) -> Unit = {},
     onToggleLiveNotificationPromoted: (Boolean) -> Unit = {},
@@ -224,12 +227,12 @@ fun SettingsScreen(
                 fadeIn(tween(animLevel.duration(160, 100))) togetherWith fadeOut(tween(animLevel.duration(110, 70)))
             } else {
                 val drillingIn = targetState != null && initialState == null
-                val enter = slideInHorizontally(tween(260, easing = VakitMotionEase)) { w ->
-                    if (drillingIn) w / 3 else -w / 4
-                } + fadeIn(tween(220, easing = FastOutSlowInEasing))
-                val exit = slideOutHorizontally(tween(200, easing = FastOutSlowInEasing)) { w ->
-                    if (drillingIn) -w / 5 else w / 4
-                } + fadeOut(tween(150))
+                val enter = slideInHorizontally(tween(210, easing = VakitMotionEase)) { w ->
+                    if (drillingIn) w / 4 else -w / 5
+                } + fadeIn(tween(180, easing = VakitMotionEase))
+                val exit = slideOutHorizontally(tween(150, easing = FastOutSlowInEasing)) { w ->
+                    if (drillingIn) -w / 6 else w / 5
+                } + fadeOut(tween(120))
                 enter togetherWith exit
             }
         },
@@ -319,6 +322,9 @@ fun SettingsScreen(
                         onToggleShowHomeDaySwitcher = onToggleShowHomeDaySwitcher,
                         onSelectAnimationLevel = onSelectAnimationLevel,
                         onSelectPerformanceMode = onSelectPerformanceMode,
+                        onSelectLaunchSplashSpeed = onSelectLaunchSplashSpeed,
+                        onSelectLaunchSplashPalette = onSelectLaunchSplashPalette,
+                        onPreviewLaunchSplash = onPreviewLaunchSplash,
                         modifier = Modifier.weight(1f)
                     )
 

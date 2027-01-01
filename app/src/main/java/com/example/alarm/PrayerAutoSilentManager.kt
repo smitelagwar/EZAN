@@ -77,6 +77,8 @@ object PrayerAutoSilentManager {
     const val BACKUP_RESTORE_ALARM_REQUEST_CODE = 3997
     const val RESTORE_ALARM_CLOCK_SHOW_REQUEST_CODE = 3996
     const val DEFERRED_SILENT_REQUEST_CODE = 3998
+    const val NOTIFICATION_RESTORE_ACTION_REQUEST_CODE = 3995
+    const val NOTIFICATION_OPEN_APP_REQUEST_CODE = 3994
     const val NOTIFICATION_ID_AUTO_SILENT = 9702
     private const val CHANNEL_AUTO_SILENT_STATUS = "vakit_channel_auto_silent_status_v1"
 
@@ -512,7 +514,7 @@ object PrayerAutoSilentManager {
             }
             val restorePi = PendingIntent.getBroadcast(
                 context,
-                RESTORE_ALARM_REQUEST_CODE,
+                NOTIFICATION_RESTORE_ACTION_REQUEST_CODE,
                 restoreIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
@@ -521,7 +523,7 @@ object PrayerAutoSilentManager {
             }
             val openAppPi = PendingIntent.getActivity(
                 context,
-                RESTORE_ALARM_CLOCK_SHOW_REQUEST_CODE,
+                NOTIFICATION_OPEN_APP_REQUEST_CODE,
                 openAppIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )

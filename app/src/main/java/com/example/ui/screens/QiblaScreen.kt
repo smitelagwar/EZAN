@@ -110,7 +110,7 @@ fun QiblaScreen(
         continuousDialAngle += delta
     }
 
-    val animatedDialAngle by animateFloatAsState(
+    val animatedDialAngleState = animateFloatAsState(
         targetValue = continuousDialAngle,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioNoBouncy,
@@ -298,7 +298,7 @@ fun QiblaScreen(
 
             // Custom Ottoman Qibla Compass Dial
             QiblaCompassDial(
-                animatedDialAngle = animatedDialAngle,
+                dialAngleProvider = { animatedDialAngleState.value },
                 qiblaBearing = qiblaBearing,
                 proximityZone = proximityZone,
                 isAligned = isAligned,
@@ -444,7 +444,7 @@ private fun AlignmentStatusPill(
 
 @Composable
 private fun QiblaCompassDial(
-    animatedDialAngle: Float,
+    dialAngleProvider: () -> Float,
     qiblaBearing: Float,
     proximityZone: QiblaProximityZone,
     isAligned: Boolean,
@@ -463,6 +463,8 @@ private fun QiblaCompassDial(
         val primaryColor = MaterialTheme.colorScheme.primary
         val goldColor = MaterialTheme.colorScheme.secondary
         val northColor = MaterialTheme.colorScheme.tertiary
+        val topPointerPath = remember { Path() }
+        val needlePath = remember { Path() }
 
         Canvas(modifier = Modifier.fillMaxSize()) {
             val radius = size.minDimension / 2f - 10.dp.toPx()
@@ -503,16 +505,15 @@ private fun QiblaCompassDial(
             )
 
             // Top fixed reference indicator (phone heading)
-            val topPointer = Path().apply {
-                moveTo(center.x, center.y - radius - 8.dp.toPx())
-                lineTo(center.x - 6.dp.toPx(), center.y - radius + 4.dp.toPx())
-                lineTo(center.x + 6.dp.toPx(), center.y - radius + 4.dp.toPx())
-                close()
-            }
-            drawPath(topPointer, color = ringAccent)
+            topPointerPath.reset()
+            topPointerPath.moveTo(center.x, center.y - radius - 8.dp.toPx())
+            topPointerPath.lineTo(center.x - 6.dp.toPx(), center.y - radius + 4.dp.toPx())
+            topPointerPath.lineTo(center.x + 6.dp.toPx(), center.y - radius + 4.dp.toPx())
+            topPointerPath.close()
+            drawPath(topPointerPath, color = ringAccent)
 
-            // Rotating compass rose + Qibla needle
-            rotate(degrees = animatedDialAngle, pivot = center) {
+            // Rotating compass rose + Qibla needle (read inside Canvas for zero recomposition)
+            rotate(degrees = dialAngleProvider(), pivot = center) {
                 for (deg in 0 until 360 step 10) {
                     val isMajor = deg % 90 == 0
                     val isMid = deg % 30 == 0
@@ -555,13 +556,12 @@ private fun QiblaCompassDial(
                 rotate(degrees = qiblaBearing, pivot = center) {
                     val needleTipY = center.y - radius * 0.78f
                     val needleTailY = center.y + radius * 0.28f
-                    val needlePath = Path().apply {
-                        moveTo(center.x, needleTipY)
-                        lineTo(center.x - 10.dp.toPx(), center.y)
-                        lineTo(center.x, needleTailY)
-                        lineTo(center.x + 10.dp.toPx(), center.y)
-                        close()
-                    }
+                    needlePath.reset()
+                    needlePath.moveTo(center.x, needleTipY)
+                    needlePath.lineTo(center.x - 10.dp.toPx(), center.y)
+                    needlePath.lineTo(center.x, needleTailY)
+                    needlePath.lineTo(center.x + 10.dp.toPx(), center.y)
+                    needlePath.close()
                     drawPath(needlePath, color = if (isAligned) primaryColor else goldColor)
 
                     val kaabaCenter = Offset(center.x, center.y - radius + 28.dp.toPx())

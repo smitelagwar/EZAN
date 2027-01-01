@@ -5,19 +5,18 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -144,7 +143,7 @@ fun VakitHeroCard(
     } else {
         countdown.periodProgress
     }.coerceIn(0.03f, 0.98f)
-    val animatedProgress by animateFloatAsState(
+    val animatedProgressState = animateFloatAsState(
         targetValue = rawProgress,
         animationSpec = tween(animLevel.duration(450, 180), easing = FastOutSlowInEasing),
         label = "celestial_progress"
@@ -179,16 +178,6 @@ fun VakitHeroCard(
     }
 
     val cityInteraction = remember { MutableInteractionSource() }
-    val cityPressed by cityInteraction.collectIsPressedAsState()
-    val cityScale by animateFloatAsState(
-        targetValue = if (cityPressed && animLevel.allowsRichMotion) 0.96f else 1f,
-        animationSpec = if (animLevel.allowsRichMotion) {
-            spring(stiffness = Spring.StiffnessMedium)
-        } else {
-            tween(0)
-        },
-        label = "hero_city_scale"
-    )
 
     Surface(
         modifier = modifier
@@ -284,10 +273,7 @@ fun VakitHeroCard(
                         modifier = Modifier
                             .weight(1f, fill = false)
                             .minimumInteractiveComponentSize()
-                            .graphicsLayer {
-                                scaleX = cityScale
-                                scaleY = cityScale
-                            }
+                            .vakitPressScale(cityInteraction, pressedScale = 0.96f)
                             .clip(CircleShape)
                             .clickable(
                                 interactionSource = cityInteraction,
@@ -348,9 +334,14 @@ fun VakitHeroCard(
                     transitionSpec = {
                         if (!animLevel.allowsMotion) {
                             EnterTransition.None togetherWith ExitTransition.None
+                        } else if (!animLevel.allowsRichMotion) {
+                            fadeIn(tween(110)) togetherWith fadeOut(tween(80))
                         } else {
-                            fadeIn(tween(animLevel.duration(200, 100))) togetherWith
-                                fadeOut(tween(animLevel.duration(150, 80)))
+                            val dir = if (targetState > initialState) 1 else -1
+                            (slideInHorizontally(tween(180, easing = VakitMotionEase)) { (it * 0.14f * dir).toInt() } +
+                                fadeIn(tween(170))) togetherWith
+                                (slideOutHorizontally(tween(130, easing = VakitMotionEase)) { (-it * 0.12f * dir).toInt() } +
+                                    fadeOut(tween(120)))
                         }
                     },
                     label = "hero_day_content"
@@ -436,7 +427,7 @@ fun VakitHeroCard(
                             Spacer(modifier = Modifier.height(if (density == HeroDensity.COMPACT) 4.dp else 7.dp))
 
                             CelestialProgressArc(
-                                progress = animatedProgress,
+                                progressProvider = { animatedProgressState.value },
                                 accentColor = accentGlow,
                                 fromLabel = if (useFastingDisplay) fastingCountdown!!.fromLabel else countdown.currentPeriod.turkishName,
                                 toLabel = if (useFastingDisplay) fastingCountdown!!.toLabel else countdown.nextPrayer.turkishName,
@@ -571,7 +562,7 @@ fun VakitHeroCard(
 
 @Composable
 private fun CelestialProgressArc(
-    progress: Float,
+    progressProvider: () -> Float,
     accentColor: Color,
     fromLabel: String,
     toLabel: String,
@@ -587,6 +578,7 @@ private fun CelestialProgressArc(
                 .fillMaxWidth(0.76f)
                 .height(arcHeight)
         ) {
+            val progress = progressProvider().coerceIn(0.03f, 0.98f)
             val strokePx = 2.dp.toPx()
             val arcWidth = size.width
             val arcDrawHeight = size.height * 1.9f

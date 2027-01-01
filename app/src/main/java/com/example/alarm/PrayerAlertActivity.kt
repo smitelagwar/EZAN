@@ -182,7 +182,7 @@ class PrayerAlertActivity : ComponentActivity() {
             ?: intentFallbackPlayback.value?.notificationId
             ?: -1
         EzanAudioFocusPlayer.stop(reason)
-        if (notifId > 0) {
+        if (notifId >= 0) {
             runCatching { NotificationManagerCompat.from(this).cancel(notifId) }
         }
         finishSilently()

@@ -50,6 +50,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
@@ -63,6 +64,7 @@ import com.example.R
 import com.example.model.PrayerType
 import com.example.ui.theme.LocalAnimationLevel
 import com.example.ui.theme.LocalIsDarkTheme
+import com.example.ui.theme.LocalLightweightMode
 import com.example.ui.theme.VakitSuccessEmeraldDark
 import com.example.ui.theme.VakitSuccessEmeraldLight
 
@@ -71,6 +73,37 @@ import com.example.ui.theme.VakitSuccessEmeraldLight
  * Automatically adapts to both Light (Gün Kağıt) and Dark (Gün Mürekkep) themes.
  */
 val VakitMotionEase = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+
+/**
+ * Zero-recomposition GPU-only tactile press scale modifier.
+ * Reads the animated scale strictly inside the draw/layer phase ([graphicsLayer]) so pressing
+ * buttons, tiles, and cards never triggers layout or composable recomposition.
+ * Automatically becomes a zero-cost no-op when animations are reduced/off or in lightweight mode.
+ */
+@Composable
+fun Modifier.vakitPressScale(
+    interactionSource: MutableInteractionSource,
+    enabled: Boolean = true,
+    pressedScale: Float = 0.965f
+): Modifier {
+    val animLevel = LocalAnimationLevel.current
+    val isLightweight = LocalLightweightMode.current
+    if (!enabled || !animLevel.allowsRichMotion || isLightweight) return this
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scaleState = animateFloatAsState(
+        targetValue = if (pressed) pressedScale else 1f,
+        animationSpec = spring(
+            dampingRatio = 0.72f,
+            stiffness = 620f
+        ),
+        label = "vakit_press_scale"
+    )
+    return this.graphicsLayer {
+        val s = scaleState.value
+        scaleX = s
+        scaleY = s
+    }
+}
 
 @Composable
 fun vakitSuccessGreen(): Color =
@@ -151,12 +184,12 @@ fun VakitIconBadge(
     }
     val animatedBg by animateColorAsState(
         targetValue = targetContainer,
-        animationSpec = tween(animLevel.duration(220)),
+        animationSpec = tween(animLevel.duration(180)),
         label = "vakit_badge_bg"
     )
     val animatedTint by animateColorAsState(
         targetValue = targetTint,
-        animationSpec = tween(animLevel.duration(220)),
+        animationSpec = tween(animLevel.duration(180)),
         label = "vakit_badge_tint"
     )
     Box(
@@ -204,7 +237,7 @@ fun VakitGreenCheckCircle(
 ) {
     val green = vakitSuccessGreen()
     val animLevel = LocalAnimationLevel.current
-    val scale by animateFloatAsState(
+    val scaleState = animateFloatAsState(
         targetValue = if (visible) 1f else 0f,
         animationSpec = if (animLevel.allowsRichMotion) {
             spring(
@@ -216,13 +249,15 @@ fun VakitGreenCheckCircle(
         },
         label = "vakit_check_circle"
     )
-    if (scale > 0.02f) {
+    if (visible || scaleState.value > 0.02f) {
         Box(
             modifier = modifier
                 .size(size)
                 .graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
+                    val s = scaleState.value
+                    scaleX = s
+                    scaleY = s
+                    alpha = s.coerceIn(0f, 1f)
                 }
                 .background(green, CircleShape),
             contentAlignment = Alignment.Center
@@ -399,7 +434,12 @@ fun VakitPermissionStatusRow(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
-            .background(green.copy(alpha = flashAlpha.value))
+            .drawBehind {
+                val a = flashAlpha.value
+                if (a > 0.004f) {
+                    drawRect(green.copy(alpha = a))
+                }
+            }
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -432,15 +472,15 @@ fun VakitPermissionStatusRow(
                     fadeIn(tween(120)) togetherWith fadeOut(tween(90))
                 } else {
                     (scaleIn(
-                        initialScale = 0.65f,
+                        initialScale = 0.68f,
                         animationSpec = spring(
                             dampingRatio = Spring.DampingRatioMediumBouncy,
                             stiffness = Spring.StiffnessMedium
                         )
-                    ) + fadeIn(tween(200))) togetherWith (scaleOut(
+                    ) + fadeIn(tween(180))) togetherWith (scaleOut(
                         targetScale = 0.85f,
-                        animationSpec = tween(150)
-                    ) + fadeOut(tween(130)))
+                        animationSpec = tween(130)
+                    ) + fadeOut(tween(110)))
                 }
             },
             label = "vakit_perm_anim_$testTag"
@@ -474,25 +514,12 @@ fun VakitPermissionStatusRow(
                 }
             } else {
                 val interactionSource = remember { MutableInteractionSource() }
-                val pressed by interactionSource.collectIsPressedAsState()
-                val scale by animateFloatAsState(
-                    targetValue = if (pressed && animLevel.allowsRichMotion) 0.94f else 1f,
-                    animationSpec = if (animLevel.allowsRichMotion) {
-                        spring(stiffness = Spring.StiffnessMedium)
-                    } else {
-                        tween(0)
-                    },
-                    label = "perm_act_scale"
-                )
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = if (isDark) VakitBrandColors.GunPaper else MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier
                         .heightIn(min = 48.dp)
-                        .graphicsLayer {
-                            scaleX = scale
-                            scaleY = scale
-                        }
+                        .vakitPressScale(interactionSource, pressedScale = 0.94f)
                         .clip(RoundedCornerShape(12.dp))
                         .clickable(
                             interactionSource = interactionSource,
@@ -527,31 +554,14 @@ fun VakitTactilePill(
     modifier: Modifier = Modifier,
     content: @Composable RowScope.() -> Unit
 ) {
-    val animLevel = LocalAnimationLevel.current
     val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (isPressed && animLevel.allowsRichMotion) 0.95f else 1f,
-        animationSpec = if (animLevel.allowsRichMotion) {
-            spring(
-                dampingRatio = Spring.DampingRatioNoBouncy,
-                stiffness = Spring.StiffnessMedium
-            )
-        } else {
-            tween(0)
-        },
-        label = "tactile_pill_scale"
-    )
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = containerColor,
         border = BorderStroke(0.9.dp, borderColor),
         modifier = modifier
             .heightIn(min = 48.dp)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
+            .vakitPressScale(interactionSource, enabled = enabled, pressedScale = 0.955f)
             .clip(RoundedCornerShape(14.dp))
             .clickable(
                 enabled = enabled,

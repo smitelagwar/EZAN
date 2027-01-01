@@ -41,6 +41,10 @@ class PrayerAutoSilentReceiver : BroadcastReceiver() {
                 val isFridaySilent = intent.getBooleanExtra(PrayerAutoSilentManager.EXTRA_IS_FRIDAY_SILENT, false)
                 val prayerKeyExtra = intent.getStringExtra(PrayerAutoSilentManager.EXTRA_SILENT_PRAYER_KEY).orEmpty()
                 val deferCount = intent.getIntExtra(EXTRA_EZAN_DEFER_COUNT, 0)
+                val scheduledTriggerMillis = intent.getLongExtra(
+                    PrayerAlarmScheduler.EXTRA_SCHEDULED_TRIGGER_MILLIS,
+                    0L
+                )
                 val app = context.applicationContext as? VakitApplication
 
                 CoroutineScope(Dispatchers.IO).launch {
@@ -80,35 +84,44 @@ class PrayerAutoSilentReceiver : BroadcastReceiver() {
                         }
 
                         if (shouldActivate) {
-                            val effectiveDuration = if (isFridaySilent) {
+                            val configuredDuration = if (isFridaySilent) {
                                 prefs?.fridayAutoSilentDurationMinutes ?: durationMinutes
                             } else {
                                 prefs?.autoSilentDurationMinutes ?: durationMinutes
                             }
-                            // If a full-length ezan recording is still playing, defer silencing by 20s
-                            // (up to 2 minutes total) instead of cutting off the ezan mid-recitation.
-                            if (EzanAudioFocusPlayer.isPlaying.value && deferCount < MAX_EZAN_DEFERS) {
-                                scheduleDeferredAutoSilent(
-                                    context = context,
-                                    durationMinutes = effectiveDuration,
-                                    label = label,
-                                    isFridaySilent = isFridaySilent,
-                                    prayerKey = prayerKeyExtra,
-                                    nextDeferCount = deferCount + 1
-                                )
-                            } else if (PrayerAutoSilentManager.tryClaimSilentTrigger(
-                                    context = context,
-                                    dateIso = todayIso,
-                                    silentKey = firedSilentKey,
-                                    nowMillis = now.timeInMillis
-                                )
-                            ) {
-                                PrayerAutoSilentManager.activateAutoSilent(
-                                    context = context,
-                                    durationMinutes = effectiveDuration,
-                                    label = label,
-                                    isFridaySilent = isFridaySilent
-                                )
+                            val effectiveDuration = resolveEffectiveSilentDurationMinutes(
+                                scheduledTriggerMillis = scheduledTriggerMillis,
+                                nowMillis = now.timeInMillis,
+                                configuredDurationMinutes = configuredDuration,
+                                deferCount = deferCount
+                            )
+                            if (effectiveDuration != null) {
+                                // If a full-length ezan recording is still playing, defer silencing by 20s
+                                // (up to 2 minutes total) instead of cutting off the ezan mid-recitation.
+                                if (EzanAudioFocusPlayer.isPlaying.value && deferCount < MAX_EZAN_DEFERS) {
+                                    scheduleDeferredAutoSilent(
+                                        context = context,
+                                        durationMinutes = configuredDuration,
+                                        label = label,
+                                        isFridaySilent = isFridaySilent,
+                                        prayerKey = prayerKeyExtra,
+                                        scheduledTriggerMillis = scheduledTriggerMillis,
+                                        nextDeferCount = deferCount + 1
+                                    )
+                                } else if (PrayerAutoSilentManager.tryClaimSilentTrigger(
+                                        context = context,
+                                        dateIso = todayIso,
+                                        silentKey = firedSilentKey,
+                                        nowMillis = now.timeInMillis
+                                    )
+                                ) {
+                                    PrayerAutoSilentManager.activateAutoSilent(
+                                        context = context,
+                                        durationMinutes = effectiveDuration,
+                                        label = label,
+                                        isFridaySilent = isFridaySilent
+                                    )
+                                }
                             }
                         }
 
@@ -138,6 +151,7 @@ class PrayerAutoSilentReceiver : BroadcastReceiver() {
                                 today = todayTimes,
                                 tomorrow = tomorrowTimes,
                                 forceReschedule = true,
+                                nowCalOverride = now,
                                 justFiredSilentKey = firedSilentKey
                             )
                         }
@@ -173,6 +187,7 @@ class PrayerAutoSilentReceiver : BroadcastReceiver() {
         label: String,
         isFridaySilent: Boolean,
         prayerKey: String,
+        scheduledTriggerMillis: Long,
         nextDeferCount: Int
     ) {
         val alarmManager = context.getSystemService(AlarmManager::class.java) ?: return
@@ -182,6 +197,7 @@ class PrayerAutoSilentReceiver : BroadcastReceiver() {
             putExtra(PrayerAutoSilentManager.EXTRA_SILENT_LABEL, label)
             putExtra(PrayerAutoSilentManager.EXTRA_IS_FRIDAY_SILENT, isFridaySilent)
             putExtra(PrayerAutoSilentManager.EXTRA_SILENT_PRAYER_KEY, prayerKey)
+            putExtra(PrayerAlarmScheduler.EXTRA_SCHEDULED_TRIGGER_MILLIS, scheduledTriggerMillis)
             putExtra(EXTRA_EZAN_DEFER_COUNT, nextDeferCount)
         }
         val pi = PendingIntent.getBroadcast(
@@ -204,5 +220,40 @@ class PrayerAutoSilentReceiver : BroadcastReceiver() {
         private const val EXTRA_EZAN_DEFER_COUNT = "extra_ezan_defer_count"
         private const val DEFER_DELAY_MS = 20_000L
         private const val MAX_EZAN_DEFERS = 6
+        const val MAX_AUTO_SILENT_LATE_START_MS = 5 * 60_000L
+        const val MAX_AUTO_SILENT_EARLY_START_MS = 2 * 60_000L
+
+        /**
+         * Returns the safe remaining silent duration in minutes, or `null` if the auto-silent
+         * trigger arrived too late (stale Doze/OEM batching after the prayer window) or too early
+         * (manual clock rewind) and must NOT activate Do Not Disturb.
+         */
+        fun resolveEffectiveSilentDurationMinutes(
+            scheduledTriggerMillis: Long,
+            nowMillis: Long,
+            configuredDurationMinutes: Int,
+            deferCount: Int = 0
+        ): Int? {
+            val safeConfigured = configuredDurationMinutes.coerceIn(1, 120)
+            if (scheduledTriggerMillis <= 0L) return safeConfigured
+
+            val delayMs = nowMillis - scheduledTriggerMillis
+            if (delayMs < -MAX_AUTO_SILENT_EARLY_START_MS) {
+                return null
+            }
+            // Reject stale initial alarms delayed > 5 minutes by OEM/Doze so DND never turns on
+            // randomly long after the prayer ended. Intentional ezan-playback defers (deferCount > 0)
+            // are allowed up to the remaining prayer window.
+            if (deferCount == 0 && delayMs > MAX_AUTO_SILENT_LATE_START_MS) {
+                return null
+            }
+            val intendedEndMillis = scheduledTriggerMillis + safeConfigured * 60_000L
+            val remainingMs = intendedEndMillis - nowMillis
+            if (remainingMs < 60_000L) {
+                return null
+            }
+            val remainingMinutes = ((remainingMs + 30_000L) / 60_000L).toInt()
+            return remainingMinutes.coerceIn(1, safeConfigured)
+        }
     }
 }

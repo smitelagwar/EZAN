@@ -73,7 +73,8 @@ class DiyanetCacheRefreshWorker(
                 prefs = prefs,
                 today = todayTimes,
                 tomorrow = tomorrowTimes,
-                forceReschedule = true
+                forceReschedule = true,
+                nowCalOverride = now
             )
             VakitWidgetProvider.requestUpdateAll(applicationContext)
             Result.success()

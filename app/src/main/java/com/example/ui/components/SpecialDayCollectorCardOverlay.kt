@@ -49,6 +49,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -276,7 +277,11 @@ fun SpecialDayCollectorCardOverlay(
         }
     }
 
-    fun triggerAnimatedDismiss(throwDirX: Float, throwDirY: Float) {
+    fun triggerAnimatedDismiss(
+        throwDirX: Float,
+        throwDirY: Float,
+        throwSpeedPxPerSec: Float = 0f
+    ) {
         if (isDismissing) return
         isDismissing = true
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -286,22 +291,25 @@ fun SpecialDayCollectorCardOverlay(
                 return@launch
             }
             val len = hypot(throwDirX, throwDirY).coerceAtLeast(1f)
+            // Faster flicks launch the card off-screen snappier (165ms..240ms) for authentic card-throw feel
+            val speedFactor = (throwSpeedPxPerSec / 2600f).coerceIn(0f, 1f)
+            val throwDurationMs = (240 - (75 * speedFactor)).toInt().coerceIn(165, 240)
             val targetX = offsetX.value + (throwDirX / len) * flingThrowDistancePx
             val targetY = offsetY.value + (throwDirY / len) * flingThrowDistancePx
-            launch { offsetX.animateTo(targetX, tween(260, easing = FastOutSlowInEasing)) }
-            launch { offsetY.animateTo(targetY, tween(260, easing = FastOutSlowInEasing)) }
-            launch { entranceScale.animateTo(0.72f, tween(240, easing = FastOutSlowInEasing)) }
-            entranceAlpha.animateTo(0f, tween(220, easing = FastOutSlowInEasing))
+            launch { offsetX.animateTo(targetX, tween(throwDurationMs, easing = FastOutSlowInEasing)) }
+            launch { offsetY.animateTo(targetY, tween(throwDurationMs, easing = FastOutSlowInEasing)) }
+            launch { entranceScale.animateTo(0.76f, tween(throwDurationMs - 15, easing = FastOutSlowInEasing)) }
+            entranceAlpha.animateTo(0f, tween(throwDurationMs - 25, easing = FastOutSlowInEasing))
             onDismiss()
         }
     }
 
-    // Idle holographic shimmer (modern devices with animations enabled only)
-    val idleSheen: Float
-    val idleFloat: Float
+    // Idle holographic shimmer held as State<Float>? so reads stay strictly in GPU/Draw phases (ZERO recompositions!)
+    val idleSheenState: androidx.compose.runtime.State<Float>?
+    val idleFloatState: androidx.compose.runtime.State<Float>?
     if (animLevel.allowsRichMotion && !isLightweight) {
         val infinite = rememberInfiniteTransition(label = "collector_card_holo")
-        val sheen by infinite.animateFloat(
+        idleSheenState = infinite.animateFloat(
             initialValue = -0.4f,
             targetValue = 1.6f,
             animationSpec = infiniteRepeatable(
@@ -310,7 +318,7 @@ fun SpecialDayCollectorCardOverlay(
             ),
             label = "collector_sheen"
         )
-        val floatPhase by infinite.animateFloat(
+        idleFloatState = infinite.animateFloat(
             initialValue = 0f,
             targetValue = 1f,
             animationSpec = infiniteRepeatable(
@@ -319,16 +327,51 @@ fun SpecialDayCollectorCardOverlay(
             ),
             label = "collector_float"
         )
-        idleSheen = sheen
-        idleFloat = floatPhase
     } else {
-        idleSheen = 0.55f
-        idleFloat = 0.5f
+        idleSheenState = null
+        idleFloatState = null
     }
 
-    val dragDistance = hypot(offsetX.value, offsetY.value)
-    val isPastThrowThreshold = dragDistance >= dismissDistancePx
-    val dragProgress = (dragDistance / dismissDistancePx).coerceIn(0f, 1.6f)
+    // Only flip Composition ONCE when user crosses the throw threshold — NOT on every drag pixel!
+    val isPastThrowThreshold by remember(card.holiday.cardId, dismissDistancePx) {
+        androidx.compose.runtime.derivedStateOf {
+            hypot(offsetX.value, offsetY.value) >= dismissDistancePx
+        }
+    }
+    var thresholdHapticFired by remember(card.holiday.cardId) { mutableStateOf(false) }
+    LaunchedEffect(isPastThrowThreshold, isDragging) {
+        if (isDragging && isPastThrowThreshold && !thresholdHapticFired) {
+            thresholdHapticFired = true
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        } else if (!isPastThrowThreshold) {
+            thresholdHapticFired = false
+        }
+    }
+
+    val bobAmplitudePx = with(density) { 6.dp.toPx() }
+    val cameraDistancePx = 14f * density.density
+    val rarity = card.rarity
+    val cardShape = remember { RoundedCornerShape(28.dp) }
+    val foilBorderBrush = remember(rarity) {
+        Brush.linearGradient(
+            colors = listOf(
+                rarity.primaryFoil,
+                rarity.secondaryFoil,
+                Color.White.copy(alpha = 0.92f),
+                rarity.primaryFoil,
+                rarity.secondaryFoil
+            )
+        )
+    }
+    val cardBgBrush = remember(rarity) {
+        Brush.verticalGradient(
+            colors = listOf(
+                rarity.deepBgTop,
+                rarity.deepBgMid,
+                rarity.deepBgBottom
+            )
+        )
+    }
 
     Dialog(
         onDismissRequest = { triggerAnimatedDismiss(0f, 1f) },
@@ -345,7 +388,12 @@ fun SpecialDayCollectorCardOverlay(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.78f * entranceAlpha.value))
+                // Draw-phase scrim fade reacting smoothly to entrance AND card drag-away distance
+                .drawBehind {
+                    val dist = hypot(offsetX.value, offsetY.value)
+                    val dragFade = (1f - (dist / (dismissDistancePx * 3.2f)).coerceIn(0f, 0.55f))
+                    drawRect(Color.Black.copy(alpha = 0.78f * entranceAlpha.value * dragFade))
+                }
                 .safeDrawingPadding()
                 .padding(horizontal = 20.dp, vertical = 16.dp)
                 .testTag("special_day_collector_overlay"),
@@ -372,50 +420,49 @@ fun SpecialDayCollectorCardOverlay(
                 if (card.isPreview) {
                     Surface(
                         shape = CircleShape,
-                        color = card.rarity.frameAccent.copy(alpha = 0.20f),
-                        border = BorderStroke(1.dp, card.rarity.frameAccent.copy(alpha = 0.55f))
+                        color = rarity.frameAccent.copy(alpha = 0.20f),
+                        border = BorderStroke(1.dp, rarity.frameAccent.copy(alpha = 0.55f)),
+                        modifier = Modifier.graphicsLayer { alpha = entranceAlpha.value }
                     ) {
                         Text(
                             text = "Önizleme · Herhangi bir yöne fırlatıp deneyin",
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = card.rarity.primaryFoil,
+                            color = rarity.primaryFoil,
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
                         )
                     }
                 }
 
-                // 3D Swipeable Collectible Trading Card
-                val rarity = card.rarity
-                val cardShape = RoundedCornerShape(28.dp)
+                // 3D Swipeable Collectible Trading Card (100% GPU graphicsLayer — zero recompositions per drag frame!)
                 val velocityTracker = remember(card.holiday.cardId) { VelocityTracker() }
-
-                val tiltYDeg = ((offsetX.value / dismissDistancePx) * 16f).coerceIn(-24f, 24f)
-                val tiltXDeg = ((-offsetY.value / dismissDistancePx) * 14f).coerceIn(-22f, 22f)
-                val spinZDeg = ((offsetX.value / dismissDistancePx) * 11f).coerceIn(-22f, 22f)
-                val dynamicScale = (entranceScale.value * (1f - (dragProgress * 0.08f).coerceAtMost(0.18f)))
-                    .coerceAtLeast(0.65f)
-                val idleBobPx = if (!isDragging && animLevel.allowsRichMotion && !isLightweight) {
-                    with(density) { ((idleFloat - 0.5f) * 6.dp.toPx()) }
-                } else {
-                    0f
-                }
 
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .aspectRatio(if (elderly) 0.68f else 0.72f)
                         .graphicsLayer {
-                            translationX = offsetX.value
-                            translationY = offsetY.value + idleBobPx
-                            scaleX = dynamicScale
-                            scaleY = dynamicScale
-                            rotationZ = spinZDeg
-                            if (!isLightweight) {
-                                rotationY = tiltYDeg
-                                rotationX = tiltXDeg
-                                cameraDistance = 14f * density.density
+                            val ox = offsetX.value
+                            val oy = offsetY.value
+                            val dragDist = hypot(ox, oy)
+                            val dragProg = (dragDist / dismissDistancePx).coerceIn(0f, 1.8f)
+                            val idleBobPx = if (!isDragging && idleFloatState != null) {
+                                (idleFloatState.value - 0.5f) * bobAmplitudePx
+                            } else {
+                                0f
                             }
-                            alpha = (entranceAlpha.value * (1f - ((dragProgress - 0.9f).coerceAtLeast(0f) * 0.45f)))
+                            val dynScale = (entranceScale.value * (1f - (dragProg * 0.075f).coerceAtMost(0.18f)))
+                                .coerceAtLeast(0.65f)
+                            translationX = ox
+                            translationY = oy + idleBobPx
+                            scaleX = dynScale
+                            scaleY = dynScale
+                            rotationZ = ((ox / dismissDistancePx) * 11f).coerceIn(-24f, 24f)
+                            if (!isLightweight) {
+                                rotationY = ((ox / dismissDistancePx) * 16f).coerceIn(-24f, 24f)
+                                rotationX = ((-oy / dismissDistancePx) * 14f).coerceIn(-22f, 22f)
+                                cameraDistance = cameraDistancePx
+                            }
+                            alpha = (entranceAlpha.value * (1f - ((dragProg - 0.9f).coerceAtLeast(0f) * 0.45f)))
                                 .coerceIn(0f, 1f)
                         }
                         .pointerInput(card.holiday.cardId) {
@@ -428,9 +475,11 @@ fun SpecialDayCollectorCardOverlay(
                                     if (isDismissing) return@detectDragGestures
                                     change.consume()
                                     velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                    val nextX = offsetX.value + dragAmount.x
+                                    val nextY = offsetY.value + dragAmount.y
                                     scope.launch {
-                                        offsetX.snapTo(offsetX.value + dragAmount.x)
-                                        offsetY.snapTo(offsetY.value + dragAmount.y)
+                                        offsetX.snapTo(nextX)
+                                        offsetY.snapTo(nextY)
                                     }
                                 },
                                 onDragEnd = {
@@ -439,34 +488,35 @@ fun SpecialDayCollectorCardOverlay(
                                     val velocity = velocityTracker.calculateVelocity()
                                     val speed = hypot(velocity.x, velocity.y)
                                     val dist = hypot(offsetX.value, offsetY.value)
-                                    if (dist >= dismissDistancePx || speed >= 580f) {
-                                        val dirX = if (speed >= 580f && hypot(velocity.x, velocity.y) > 1f) {
+                                    if (dist >= dismissDistancePx || speed >= 540f) {
+                                        val dirX = if (speed >= 540f && hypot(velocity.x, velocity.y) > 1f) {
                                             velocity.x
                                         } else {
                                             offsetX.value
                                         }
-                                        val dirY = if (speed >= 580f && hypot(velocity.x, velocity.y) > 1f) {
+                                        val dirY = if (speed >= 540f && hypot(velocity.x, velocity.y) > 1f) {
                                             velocity.y
                                         } else {
                                             offsetY.value
                                         }
                                         triggerAnimatedDismiss(
                                             throwDirX = if (hypot(dirX, dirY) < 1f) 1f else dirX,
-                                            throwDirY = dirY
+                                            throwDirY = dirY,
+                                            throwSpeedPxPerSec = speed
                                         )
                                     } else {
-                                        // Satisfying rubber-band spring back to center
+                                        // Crisp, elastic Pokémon-card spring back to center
                                         scope.launch {
                                             if (animLevel.allowsMotion && !isLightweight) {
                                                 launch {
                                                     offsetX.animateTo(
                                                         0f,
-                                                        spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMedium)
+                                                        spring(dampingRatio = 0.64f, stiffness = 460f)
                                                     )
                                                 }
                                                 offsetY.animateTo(
                                                     0f,
-                                                    spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMedium)
+                                                    spring(dampingRatio = 0.64f, stiffness = 460f)
                                                 )
                                             } else {
                                                 offsetX.snapTo(0f)
@@ -490,34 +540,15 @@ fun SpecialDayCollectorCardOverlay(
                     Surface(
                         shape = cardShape,
                         color = Color.Transparent,
-                        border = BorderStroke(
-                            width = 3.dp,
-                            brush = Brush.linearGradient(
-                                colors = listOf(
-                                    rarity.primaryFoil,
-                                    rarity.secondaryFoil,
-                                    Color.White.copy(alpha = 0.92f),
-                                    rarity.primaryFoil,
-                                    rarity.secondaryFoil
-                                )
-                            )
-                        ),
+                        border = BorderStroke(width = 3.dp, brush = foilBorderBrush),
                         modifier = Modifier.fillMaxSize()
                     ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .clip(cardShape)
-                                .background(
-                                    Brush.verticalGradient(
-                                        colors = listOf(
-                                            rarity.deepBgTop,
-                                            rarity.deepBgMid,
-                                            rarity.deepBgBottom
-                                        )
-                                    )
-                                )
-                                // Dynamic holographic prismatic glare reacting to touch tilt & idle shimmer
+                                .background(cardBgBrush)
+                                // Dynamic holographic prismatic glare reacting 1:1 in DrawScope
                                 .drawWithContent {
                                     drawContent()
                                     val w = size.width
@@ -526,7 +557,7 @@ fun SpecialDayCollectorCardOverlay(
                                         val foilShift = if (isDragging) {
                                             0.5f + (offsetX.value / (dismissDistancePx * 1.8f))
                                         } else {
-                                            idleSheen
+                                            idleSheenState?.value ?: 0.55f
                                         }
                                         if (foilShift in -0.35f..1.45f) {
                                             val bandW = w * 0.55f
@@ -579,7 +610,7 @@ fun SpecialDayCollectorCardOverlay(
 
                                     // Accessible 48dp touch target Close button (×) at top-right
                                     IconButton(
-                                        onClick = { triggerAnimatedDismiss(1f, -0.4f) },
+                                        onClick = { triggerAnimatedDismiss(1f, -0.4f, 1600f) },
                                         modifier = Modifier.testTag("special_day_card_close_btn")
                                     ) {
                                         Box(
@@ -614,7 +645,7 @@ fun SpecialDayCollectorCardOverlay(
                                 ) {
                                     CollectorSacredArtCanvas(
                                         rarity = rarity,
-                                        phase = idleFloat,
+                                        phaseProvider = { idleFloatState?.value ?: 0.5f },
                                         modifier = Modifier.fillMaxSize()
                                     )
                                 }
@@ -728,14 +759,21 @@ fun SpecialDayCollectorCardOverlay(
                 }
 
                 // Elderly-friendly large accessible dismiss button below card
+                val dismissBtnInteraction = remember { MutableInteractionSource() }
                 Surface(
                     shape = CircleShape,
                     color = Color.White.copy(alpha = 0.16f),
                     border = BorderStroke(1.dp, Color.White.copy(alpha = 0.34f)),
                     modifier = Modifier
                         .heightIn(min = 48.dp)
+                        .graphicsLayer { alpha = entranceAlpha.value }
+                        .vakitPressScale(dismissBtnInteraction, pressedScale = 0.95f)
                         .clip(CircleShape)
-                        .clickable { triggerAnimatedDismiss(0f, 1f) }
+                        .clickable(
+                            interactionSource = dismissBtnInteraction,
+                            indication = androidx.compose.material3.ripple(color = Color.White),
+                            onClick = { triggerAnimatedDismiss(0f, 1f, 1400f) }
+                        )
                         .testTag("special_day_card_dismiss_btn")
                 ) {
                     Row(
@@ -764,24 +802,36 @@ fun SpecialDayCollectorCardOverlay(
     }
 }
 
+private val COLLECTOR_SPARKLE_SEEDS = arrayOf(
+    floatArrayOf(0.16f, 0.24f, 0.028f),
+    floatArrayOf(0.84f, 0.22f, 0.032f),
+    floatArrayOf(0.22f, 0.78f, 0.024f),
+    floatArrayOf(0.81f, 0.76f, 0.028f),
+    floatArrayOf(0.12f, 0.52f, 0.018f),
+    floatArrayOf(0.88f, 0.48f, 0.020f)
+)
+
 @Composable
 private fun CollectorSacredArtCanvas(
     rarity: CollectorCardRarity,
-    phase: Float,
+    phaseProvider: () -> Float,
     modifier: Modifier = Modifier
 ) {
     val outerCrescent = remember { Path() }
     val innerCrescent = remember { Path() }
     val crescent = remember { Path() }
     val starPath = remember { Path() }
+    val octagramPath = remember { Path() }
 
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
         if (w <= 1f || h <= 1f) return@Canvas
+        val phase = phaseProvider()
         val cx = w * 0.5f
         val cy = h * 0.5f
         val minDim = minOf(w, h)
+        val center = Offset(cx, cy)
 
         // Deep celestial aura
         drawRect(
@@ -791,25 +841,27 @@ private fun CollectorSacredArtCanvas(
                     rarity.deepBgTop.copy(alpha = 0.92f),
                     rarity.deepBgBottom
                 ),
-                center = Offset(cx, cy),
+                center = center,
                 radius = (minDim * 0.88f).coerceAtLeast(1f)
             )
         )
 
-        // Ornamental 8-pointed Seljuk sacred geometric halo
+        // Ornamental 8-pointed Seljuk sacred geometric halo (strictly zero Path allocations per frame!)
         val starRadius = minDim * 0.37f
         val rotationAngle = (phase - 0.5f) * 8f
-        rotate(degrees = rotationAngle, pivot = Offset(cx, cy)) {
+        rotate(degrees = rotationAngle, pivot = center) {
             drawSeljukOctagram(
-                center = Offset(cx, cy),
+                path = octagramPath,
+                center = center,
                 radius = starRadius,
                 color = rarity.primaryFoil.copy(alpha = 0.34f),
                 strokeWidth = 1.6.dp.toPx()
             )
         }
-        rotate(degrees = -rotationAngle + 22.5f, pivot = Offset(cx, cy)) {
+        rotate(degrees = -rotationAngle + 22.5f, pivot = center) {
             drawSeljukOctagram(
-                center = Offset(cx, cy),
+                path = octagramPath,
+                center = center,
                 radius = starRadius * 0.78f,
                 color = rarity.secondaryFoil.copy(alpha = 0.25f),
                 strokeWidth = 1.1.dp.toPx()
@@ -820,7 +872,7 @@ private fun CollectorSacredArtCanvas(
         drawCircle(
             color = rarity.primaryFoil.copy(alpha = 0.24f),
             radius = starRadius * 1.12f,
-            center = Offset(cx, cy),
+            center = center,
             style = Stroke(width = 1.dp.toPx())
         )
 
@@ -853,20 +905,13 @@ private fun CollectorSacredArtCanvas(
         drawFourPointStar(starPath, mainStarCenter, mainStarR, Color(0xFFFFFDF4))
 
         // Scattered ambient constellation sparkles
-        val sparkles = listOf(
-            Triple(0.16f, 0.24f, 0.028f),
-            Triple(0.84f, 0.22f, 0.032f),
-            Triple(0.22f, 0.78f, 0.024f),
-            Triple(0.81f, 0.76f, 0.028f),
-            Triple(0.12f, 0.52f, 0.018f),
-            Triple(0.88f, 0.48f, 0.020f)
-        )
-        sparkles.forEachIndexed { idx, (fx, fy, fr) ->
+        for (idx in COLLECTOR_SPARKLE_SEEDS.indices) {
+            val seed = COLLECTOR_SPARKLE_SEEDS[idx]
             val twinkle = if (idx % 2 == 0) 0.55f + phase * 0.45f else 1f - phase * 0.45f
             drawFourPointStar(
                 path = starPath,
-                center = Offset(w * fx, h * fy),
-                radius = minDim * fr,
+                center = Offset(w * seed[0], h * seed[1]),
+                radius = minDim * seed[2],
                 color = rarity.primaryFoil.copy(alpha = twinkle.coerceIn(0.25f, 0.95f))
             )
         }
@@ -874,26 +919,28 @@ private fun CollectorSacredArtCanvas(
 }
 
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawSeljukOctagram(
+    path: Path,
     center: Offset,
     radius: Float,
     color: Color,
     strokeWidth: Float
 ) {
+    val stroke = Stroke(width = strokeWidth, cap = StrokeCap.Round)
     // Two overlapping rotated squares form the classic 8-pointed Anatolian Seljuk star
     for (squareIdx in 0..1) {
         val baseAngle = squareIdx * (PI / 4.0)
-        val p = Path()
+        path.reset()
         for (i in 0..3) {
             val angle = baseAngle + i * (PI / 2.0)
             val x = center.x + (cos(angle) * radius).toFloat()
             val y = center.y + (sin(angle) * radius).toFloat()
-            if (i == 0) p.moveTo(x, y) else p.lineTo(x, y)
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
         }
-        p.close()
+        path.close()
         drawPath(
-            path = p,
+            path = path,
             color = color,
-            style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+            style = stroke
         )
     }
 }
