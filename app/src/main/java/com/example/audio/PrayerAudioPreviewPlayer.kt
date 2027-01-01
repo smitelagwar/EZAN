@@ -13,6 +13,7 @@ import com.example.model.SoundCategory
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
@@ -21,17 +22,26 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * In-app sound preview player with full AudioFocus support, independent ezan volume scaling
  * (automatically restoring the user's previous stream volume when stopped), and extended
  * auditioning for built-in makam motifs and user-selected MP3 ezan recordings.
+ *
+ * All MediaPlayer setup, IPC volume calls, and resource teardown run on a single-threaded
+ * background dispatcher so UI taps never block the Main thread (zero jank / zero ANR).
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class PrayerAudioPreviewPlayer(private val context: Context) {
 
+    private val audioDispatcher = Dispatchers.IO.limitedParallelism(1)
     private val scope = CoroutineScope(
-        SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, _ -> }
+        SupervisorJob() + audioDispatcher + CoroutineExceptionHandler { _, _ -> }
     )
+
+    private val lock = Any()
+    private val playbackGen = AtomicLong(0L)
 
     private var mediaPlayer: MediaPlayer? = null
     private var focusRequest: AudioFocusRequest? = null
@@ -63,8 +73,7 @@ class PrayerAudioPreviewPlayer(private val context: Context) {
             stop()
             return
         }
-        stop()
-        if (EzanAudioFocusPlayer.isCallInProgress(context)) return
+        val gen = playbackGen.incrementAndGet()
         val option = BuiltInSounds.findById(soundId)
         val uri = Uri.parse("android.resource://${context.packageName}/${option.rawResId}")
         // Real human ezan previews play smoothly up to 24s; chimes play cleanly once (~3-5s)
@@ -73,15 +82,21 @@ class PrayerAudioPreviewPlayer(private val context: Context) {
             if (isRealEzan) 24_000L else 8_000L,
             if (fadeInDurationSeconds > 0) (fadeInDurationSeconds + 4) * 1_000L else 0L
         )
-        startPlayback(
-            uri = uri,
-            idKey = soundId,
-            useAlarmStream = useAlarmStream,
-            volumePercent = volumePercent,
-            extraRepeats = 0,
-            maxDurationMs = effectiveMaxMs,
-            fadeInDurationSeconds = fadeInDurationSeconds
-        )
+        scope.launch {
+            synchronized(lock) { stopLocked() }
+            if (playbackGen.get() != gen) return@launch
+            if (EzanAudioFocusPlayer.isCallInProgress(context)) return@launch
+            startPlayback(
+                gen = gen,
+                uri = uri,
+                idKey = soundId,
+                useAlarmStream = useAlarmStream,
+                volumePercent = volumePercent,
+                extraRepeats = 0,
+                maxDurationMs = effectiveMaxMs,
+                fadeInDurationSeconds = fadeInDurationSeconds
+            )
+        }
     }
 
     fun toggleCustomUriPreview(
@@ -94,21 +109,27 @@ class PrayerAudioPreviewPlayer(private val context: Context) {
             stop()
             return
         }
-        stop()
-        if (EzanAudioFocusPlayer.isCallInProgress(context)) return
-        val uri = runCatching { Uri.parse(uriString) }.getOrNull() ?: return
-        startPlayback(
-            uri = uri,
-            idKey = uriString,
-            useAlarmStream = useAlarmStream,
-            volumePercent = volumePercent,
-            extraRepeats = 0,
-            maxDurationMs = 30_000L,
-            fadeInDurationSeconds = fadeInDurationSeconds
-        )
+        val gen = playbackGen.incrementAndGet()
+        val uri = runCatching { Uri.parse(uriString) }.getOrNull()
+        scope.launch {
+            synchronized(lock) { stopLocked() }
+            if (uri == null || playbackGen.get() != gen) return@launch
+            if (EzanAudioFocusPlayer.isCallInProgress(context)) return@launch
+            startPlayback(
+                gen = gen,
+                uri = uri,
+                idKey = uriString,
+                useAlarmStream = useAlarmStream,
+                volumePercent = volumePercent,
+                extraRepeats = 0,
+                maxDurationMs = 30_000L,
+                fadeInDurationSeconds = fadeInDurationSeconds
+            )
+        }
     }
 
     private fun startPlayback(
+        gen: Long,
         uri: Uri,
         idKey: String,
         useAlarmStream: Boolean,
@@ -117,7 +138,9 @@ class PrayerAudioPreviewPlayer(private val context: Context) {
         maxDurationMs: Long,
         fadeInDurationSeconds: Int = 0
     ) {
-        runCatching {
+        var pendingPlayer: MediaPlayer? = null
+        val started = runCatching {
+            if (playbackGen.get() != gen) return
             val streamType = if (useAlarmStream) {
                 AudioManager.STREAM_ALARM
             } else {
@@ -131,93 +154,117 @@ class PrayerAudioPreviewPlayer(private val context: Context) {
                 .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                 .build()
 
-            val granted = requestFocus(attrs, streamType)
-            if (!granted) {
-                stop()
-                return
-            }
+            synchronized(lock) {
+                val granted = requestFocusLocked(attrs, streamType)
+                if (!granted) {
+                    stopLocked()
+                    return
+                }
 
-            val fineGain = applyPreviewVolume(streamType, volumePercent.coerceIn(1, 100))
-            val fadeInDurationMs = fadeInDurationSeconds.coerceIn(0, 20) * 1_000L
-            val initialGain = if (fadeInDurationMs > 0L) {
-                EzanAudioFocusPlayer.computeFadeInGain(0L, fadeInDurationMs, fineGain)
-            } else {
-                fineGain
-            }
-            remainingBuiltInRepeats = extraRepeats
+                val fineGain = applyPreviewVolumeLocked(streamType, volumePercent.coerceIn(1, 100))
+                val fadeInDurationMs = fadeInDurationSeconds.coerceIn(0, 20) * 1_000L
+                val initialGain = if (fadeInDurationMs > 0L) {
+                    EzanAudioFocusPlayer.computeFadeInGain(0L, fadeInDurationMs, fineGain)
+                } else {
+                    fineGain
+                }
+                remainingBuiltInRepeats = extraRepeats
 
-            val player = MediaPlayer().apply {
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-                    @Suppress("DEPRECATION")
-                    setAudioStreamType(streamType)
-                }
-                setAudioAttributes(attrs)
-                setDataSource(context, uri)
-                setVolume(initialGain, initialGain)
-                setOnCompletionListener { mp ->
-                    if (mediaPlayer !== mp) return@setOnCompletionListener
-                    if (remainingBuiltInRepeats > 0) {
-                        remainingBuiltInRepeats -= 1
-                        runCatching {
-                            mp.seekTo(0)
-                            mp.start()
-                        }.onFailure { stop() }
-                    } else {
-                        stop()
+                val player = MediaPlayer()
+                pendingPlayer = player
+                player.apply {
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                        @Suppress("DEPRECATION")
+                        setAudioStreamType(streamType)
                     }
-                }
-                setOnErrorListener { mp, _, _ ->
-                    if (mediaPlayer === mp) {
-                        stop()
-                    } else {
-                        runCatching { mp.release() }
-                    }
-                    true
-                }
-                setOnPreparedListener { mp ->
-                    if (mediaPlayer !== mp || _playingSoundId.value != idKey) {
-                        runCatching { mp.release() }
-                        return@setOnPreparedListener
-                    }
-                    runCatching {
-                        mp.start()
-                        fadeInJob?.cancel()
-                        if (fadeInDurationMs > 0L) {
-                            val startedAt = SystemClock.elapsedRealtime()
-                            fadeInJob = scope.launch {
-                                while (isActive && _playingSoundId.value == idKey && mediaPlayer === mp) {
-                                    val elapsed = SystemClock.elapsedRealtime() - startedAt
-                                    val gain = EzanAudioFocusPlayer.computeFadeInGain(
-                                        elapsed,
-                                        fadeInDurationMs,
-                                        fineGain
-                                    )
-                                    runCatching { mp.setVolume(gain, gain) }
-                                    if (elapsed >= fadeInDurationMs) break
-                                    delay(80L)
-                                }
+                    setAudioAttributes(attrs)
+                    setDataSource(context, uri)
+                    setVolume(initialGain, initialGain)
+                    setOnCompletionListener { mp ->
+                        synchronized(lock) {
+                            if (mediaPlayer !== mp) return@setOnCompletionListener
+                            if (remainingBuiltInRepeats > 0) {
+                                remainingBuiltInRepeats -= 1
+                                runCatching {
+                                    mp.seekTo(0)
+                                    mp.start()
+                                }.onFailure { stopLocked() }
+                            } else {
+                                stopLocked()
                             }
                         }
-                    }.onFailure { stop() }
+                    }
+                    setOnErrorListener { mp, _, _ ->
+                        synchronized(lock) {
+                            if (mediaPlayer === mp) {
+                                stopLocked()
+                            } else {
+                                releasePlayerSafely(mp)
+                            }
+                        }
+                        true
+                    }
+                    setOnPreparedListener { mp ->
+                        synchronized(lock) {
+                            if (mediaPlayer !== mp || _playingSoundId.value != idKey) {
+                                releasePlayerSafely(mp)
+                                return@setOnPreparedListener
+                            }
+                            runCatching {
+                                mp.start()
+                                fadeInJob?.cancel()
+                                if (fadeInDurationMs > 0L) {
+                                    val startedAt = SystemClock.elapsedRealtime()
+                                    fadeInJob = scope.launch {
+                                        while (isActive) {
+                                            val elapsed = SystemClock.elapsedRealtime() - startedAt
+                                            val gain = EzanAudioFocusPlayer.computeFadeInGain(
+                                                elapsed,
+                                                fadeInDurationMs,
+                                                fineGain
+                                            )
+                                            val stillActive = synchronized(lock) {
+                                                if (_playingSoundId.value == idKey && mediaPlayer === mp) {
+                                                    runCatching { mp.setVolume(gain, gain) }
+                                                    true
+                                                } else {
+                                                    false
+                                                }
+                                            }
+                                            if (!stillActive || elapsed >= fadeInDurationMs) break
+                                            delay(80L)
+                                        }
+                                    }
+                                }
+                            }.onFailure { stopLocked() }
+                        }
+                    }
                 }
-            }
-            mediaPlayer = player
-            _playingSoundId.value = idKey
+                mediaPlayer = player
+                pendingPlayer = null
+                _playingSoundId.value = idKey
 
-            autoStopJob?.cancel()
-            autoStopJob = scope.launch {
-                delay(maxDurationMs)
-                if (_playingSoundId.value == idKey) {
-                    stop()
+                autoStopJob?.cancel()
+                autoStopJob = scope.launch {
+                    delay(maxDurationMs)
+                    synchronized(lock) {
+                        if (_playingSoundId.value == idKey) {
+                            stopLocked()
+                        }
+                    }
                 }
+                player.prepareAsync()
             }
-            player.prepareAsync()
-        }.onFailure {
-            stop()
+            true
+        }.getOrDefault(false)
+
+        if (!started) {
+            pendingPlayer?.let { releasePlayerSafely(it) }
+            synchronized(lock) { stopLocked() }
         }
     }
 
-    private fun applyPreviewVolume(streamType: Int, volumePercent: Int): Float {
+    private fun applyPreviewVolumeLocked(streamType: Int, volumePercent: Int): Float {
         val am = audioManager ?: return (volumePercent / 100f).coerceIn(0.08f, 1.0f)
         val maxVol = runCatching { am.getStreamMaxVolume(streamType) }.getOrDefault(0)
         if (maxVol <= 0) return (volumePercent / 100f).coerceIn(0.08f, 1.0f)
@@ -241,7 +288,7 @@ class PrayerAudioPreviewPlayer(private val context: Context) {
         return 1.0f
     }
 
-    private fun restorePreviewVolume() {
+    private fun restorePreviewVolumeLocked() {
         val am = audioManager
         val stream = savedVolumeStreamType
         val prevVol = savedStreamVolumeIndex
@@ -255,7 +302,7 @@ class PrayerAudioPreviewPlayer(private val context: Context) {
         }
     }
 
-    private fun requestFocus(attrs: AudioAttributes, streamType: Int): Boolean {
+    private fun requestFocusLocked(attrs: AudioAttributes, streamType: Int): Boolean {
         val am = audioManager ?: return true
         return runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -277,7 +324,7 @@ class PrayerAudioPreviewPlayer(private val context: Context) {
         }.getOrDefault(false)
     }
 
-    private fun abandonFocus() {
+    private fun abandonFocusLocked() {
         val am = audioManager ?: return
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -290,21 +337,38 @@ class PrayerAudioPreviewPlayer(private val context: Context) {
         focusRequest = null
     }
 
-    fun stop() {
+    private fun releasePlayerSafely(player: MediaPlayer) {
+        runCatching {
+            if (player.isPlaying) {
+                player.stop()
+            }
+        }
+        runCatching { player.release() }
+    }
+
+    private fun stopLocked() {
         fadeInJob?.cancel()
         fadeInJob = null
         autoStopJob?.cancel()
         autoStopJob = null
         remainingBuiltInRepeats = 0
-        runCatching {
-            mediaPlayer?.apply {
-                if (isPlaying) stop()
-                release()
+        val existingPlayer = mediaPlayer
+        mediaPlayer = null
+        if (existingPlayer != null) {
+            releasePlayerSafely(existingPlayer)
+        }
+        restorePreviewVolumeLocked()
+        abandonFocusLocked()
+        _playingSoundId.value = null
+    }
+
+    fun stop() {
+        playbackGen.incrementAndGet()
+        _playingSoundId.value = null
+        scope.launch {
+            synchronized(lock) {
+                stopLocked()
             }
         }
-        mediaPlayer = null
-        restorePreviewVolume()
-        abandonFocus()
-        _playingSoundId.value = null
     }
 }

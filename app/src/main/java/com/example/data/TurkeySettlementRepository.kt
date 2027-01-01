@@ -14,6 +14,7 @@ import com.example.model.LocalityKind
 import com.example.model.LocalityOption
 import com.example.model.PlaceSearchResult
 import com.example.model.TurkishCity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -97,7 +98,7 @@ class TurkeySettlementRepository(
         }
 
         // 1) Fast Komoot Photon lookup (~100-180ms)
-        val photonHit = runCatching {
+        val photonHit = runCatchingCancellable {
             val features = photonApi.searchTurkeyAutocomplete(query = query, limit = 6).features.orEmpty()
             features.firstNotNullOfOrNull { feat ->
                 val coords = feat.geometry?.coordinates
@@ -117,7 +118,7 @@ class TurkeySettlementRepository(
         }
 
         // 2) Fallback to OpenStreetMap Nominatim
-        val nominatimHit = runCatching {
+        val nominatimHit = runCatchingCancellable {
             val results = nominatimApi.searchTurkeyPlaces(query = query, limit = 5)
             results.firstNotNullOfOrNull { dto ->
                 val lat = dto.lat.toDoubleOrNull()
@@ -154,7 +155,7 @@ class TurkeySettlementRepository(
             val centerItem = createCenterLocality(district)
 
             // 1) Fast offline Room cache check
-            val cached = runCatching {
+            val cached = runCatchingCancellable {
                 dao.getLocalitiesForDistrict(province.plateCode, districtNorm)
             }.getOrDefault(emptyList())
             if (cached.isNotEmpty()) {
@@ -170,7 +171,7 @@ class TurkeySettlementRepository(
             }
 
             if (fetchedEntities.isNotEmpty()) {
-                runCatching { dao.upsertLocalities(fetchedEntities) }
+                runCatchingCancellable { dao.upsertLocalities(fetchedEntities) }
             }
 
             listOf(centerItem) + sortAndMapEntities(fetchedEntities, district)
@@ -181,9 +182,9 @@ class TurkeySettlementRepository(
         district: DistrictOption,
         districtNorm: String
     ): List<TurkeyLocalityEntity> = coroutineScope {
-        val provinceDetail = runCatching {
+        val provinceDetail = runCatchingCancellable {
             turkiyeApiPrimary.getProvinceWithDistricts(province.plateCode).data
-        }.getOrNull() ?: runCatching {
+        }.getOrNull() ?: runCatchingCancellable {
             turkiyeApiFallback.getProvinceWithDistricts(province.plateCode).data
         }.getOrNull() ?: return@coroutineScope emptyList()
 
@@ -202,23 +203,23 @@ class TurkeySettlementRepository(
         val apiToUse = turkiyeApiPrimary
 
         val villagesDeferred = async {
-            runCatching { apiToUse.getVillages(districtId = targetDistrict.id, limit = 500).data.orEmpty() }
+            runCatchingCancellable { apiToUse.getVillages(districtId = targetDistrict.id, limit = 500).data.orEmpty() }
                 .getOrElse {
-                    runCatching { turkiyeApiFallback.getVillages(districtId = targetDistrict.id, limit = 500).data.orEmpty() }
+                    runCatchingCancellable { turkiyeApiFallback.getVillages(districtId = targetDistrict.id, limit = 500).data.orEmpty() }
                         .getOrDefault(emptyList())
                 }
         }
         val townsDeferred = async {
-            runCatching { apiToUse.getTowns(districtId = targetDistrict.id, limit = 250).data.orEmpty() }
+            runCatchingCancellable { apiToUse.getTowns(districtId = targetDistrict.id, limit = 250).data.orEmpty() }
                 .getOrElse {
-                    runCatching { turkiyeApiFallback.getTowns(districtId = targetDistrict.id, limit = 250).data.orEmpty() }
+                    runCatchingCancellable { turkiyeApiFallback.getTowns(districtId = targetDistrict.id, limit = 250).data.orEmpty() }
                         .getOrDefault(emptyList())
                 }
         }
         val neighborhoodsDeferred = async {
-            runCatching { apiToUse.getNeighborhoods(districtId = targetDistrict.id, limit = 500).data.orEmpty() }
+            runCatchingCancellable { apiToUse.getNeighborhoods(districtId = targetDistrict.id, limit = 500).data.orEmpty() }
                 .getOrElse {
-                    runCatching { turkiyeApiFallback.getNeighborhoods(districtId = targetDistrict.id, limit = 500).data.orEmpty() }
+                    runCatchingCancellable { turkiyeApiFallback.getNeighborhoods(districtId = targetDistrict.id, limit = 500).data.orEmpty() }
                         .getOrDefault(emptyList())
                 }
         }
@@ -278,7 +279,7 @@ class TurkeySettlementRepository(
             out body;
         """.trimIndent()
 
-        val elements = runCatching { overpassApi.query(script).elements }.getOrNull().orEmpty()
+        val elements = runCatchingCancellable { overpassApi.query(script).elements }.getOrNull().orEmpty()
         val seen = HashSet<String>()
         return elements.mapNotNull { el ->
             val rawName = el.tags?.get("name")?.trim()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
@@ -447,7 +448,7 @@ class TurkeySettlementRepository(
         // Also search any villages/beldeler/mahalleler already cached in Room!
         val firstToken = TurkishSearchMatcher.tokens(trimmed).firstOrNull().orEmpty()
         if (firstToken.length >= 2) {
-            val cachedLocs = runCatching { dao.searchCachedLocalities(firstToken) }.getOrDefault(emptyList())
+            val cachedLocs = runCatchingCancellable { dao.searchCachedLocalities(firstToken) }.getOrDefault(emptyList())
             for (loc in cachedLocs) {
                 if (provinceFilter != null && loc.plateCode != provinceFilter.plateCode) continue
                 val prov = TurkeyCitiesData.findByPlateCode(loc.plateCode)
@@ -518,11 +519,11 @@ class TurkeySettlementRepository(
         coroutineScope {
             // Engine 1: Photon (Elasticsearch ASCII-folding + instant prefix autocomplete!)
             val photonDeferred = async {
-                val res1 = runCatching {
+                val res1 = runCatchingCancellable {
                     photonApi.searchTurkeyAutocomplete(query = contextualRaw, limit = 20).features.orEmpty()
                 }.getOrDefault(emptyList())
                 val res2 = if (!contextualEnriched.equals(contextualRaw, ignoreCase = true)) {
-                    runCatching {
+                    runCatchingCancellable {
                         photonApi.searchTurkeyAutocomplete(query = contextualEnriched, limit = 15).features.orEmpty()
                     }.getOrDefault(emptyList())
                 } else {
@@ -533,7 +534,7 @@ class TurkeySettlementRepository(
 
             // Engine 2: OpenStreetMap Nominatim (great for multi-word village + district + province queries)
             val nominatimDeferred = async {
-                val res = runCatching {
+                val res = runCatchingCancellable {
                     nominatimApi.searchTurkeyPlaces(query = contextualEnriched, limit = 15)
                 }.getOrDefault(emptyList())
                 res.mapNotNull { mapNominatimPlace(it, provinceFilter, districtFilter) }
@@ -605,17 +606,17 @@ class TurkeySettlementRepository(
         val provId = detectedProvince?.plateCode
 
         val villagesDef = async {
-            runCatching {
+            runCatchingCancellable {
                 turkiyeApiPrimary.getVillages(provinceId = provId, name = trQuery, limit = 25).data.orEmpty()
             }.getOrDefault(emptyList())
         }
         val townsDef = async {
-            runCatching {
+            runCatchingCancellable {
                 turkiyeApiPrimary.getTowns(provinceId = provId, name = trQuery, limit = 15).data.orEmpty()
             }.getOrDefault(emptyList())
         }
         val neighborhoodsDef = async {
-            runCatching {
+            runCatchingCancellable {
                 turkiyeApiPrimary.getNeighborhoods(provinceId = provId, name = trQuery, limit = 20).data.orEmpty()
             }.getOrDefault(emptyList())
         }
@@ -950,6 +951,14 @@ class TurkeySettlementRepository(
                 latitude = province.latitude,
                 longitude = province.longitude
             )
+        }
+
+        private inline fun <T> runCatchingCancellable(block: () -> T): Result<T> = try {
+            Result.success(block())
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Result.failure(t)
         }
     }
 }

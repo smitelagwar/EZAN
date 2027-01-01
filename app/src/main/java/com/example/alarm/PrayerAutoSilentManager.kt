@@ -503,8 +503,9 @@ object PrayerAutoSilentManager {
         if (!PrayerNotificationHelper.hasNotificationPermission(context)) return
         runCatching {
             ensureStatusChannel(context)
-            val restoreClock = SimpleDateFormat("HH:mm", Locale.getDefault())
-                .format(Date(state.restoreAtMillis))
+            val restoreClock = SimpleDateFormat("HH:mm", Locale.getDefault()).apply {
+                timeZone = com.example.domain.DiyanetPrayerCalculator.turkeyTimeZone
+            }.format(Date(state.restoreAtMillis))
             val labelPrefix = state.activeLabel.takeIf { it.isNotBlank() }?.let { "$it · " }.orEmpty()
             val title = "Namazda Sessiz Mod Aktif"
             val body = "${labelPrefix}Saat $restoreClock itibarıyla ${state.previousModeTurkishLabel.lowercase(Locale.forLanguageTag("tr"))} moduna dönecek"

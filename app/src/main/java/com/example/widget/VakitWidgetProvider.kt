@@ -140,15 +140,16 @@ class VakitWidgetProvider : AppWidgetProvider() {
                         true
                     }.getOrDefault(false)
                     if (!updated) {
-                        // Fallback for launchers with strict Binder TransactionTooLarge limits:
-                        // deliver a single compact-scaled RemoteViews matching current widget height.
+                        // Zero-bitmap fallback for launchers with strict Binder TransactionTooLarge limits:
+                        // deliver a single pure-XML RemoteViews matching current widget height (no Bitmaps in IPC).
                         runCatching {
                             val fallbackViews = buildSingleTierViews(
                                 context = context,
                                 options = options,
                                 snapshot = snapshot,
-                                sharedSkyline = sharedSkyline,
-                                forceLightweightBitmap = true
+                                sharedSkyline = null,
+                                forceLightweightBitmap = true,
+                                omitBitmaps = true
                             )
                             appWidgetManager.updateAppWidget(widgetId, fallbackViews)
                         }
@@ -276,6 +277,36 @@ class VakitWidgetProvider : AppWidgetProvider() {
             mode = snapshot.prefs.performanceMode
         )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val minH = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0)
+            val maxH = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0)
+            // On low-RAM/lightweight devices, or when the launcher already reports a known settled size,
+            // build only the active tier + immediate neighbor tier (<=2 bitmaps instead of 4) to slash
+            // Binder IPC transaction size and memory pressure while preserving live resize smoothness.
+            if (isLightweight && (minH > 0 || maxH > 0)) {
+                return buildSingleTierViews(context, options, snapshot, sharedSkyline, true)
+            }
+            if (minH > 0 && maxH > 0 && kotlin.math.abs(maxH - minH) < 120) {
+                val primaryTier = tierForHeightDp(minH)
+                val neighborTier = when (primaryTier) {
+                    WidgetHeightTier.RIBBON -> WidgetHeightTier.COMPACT
+                    WidgetHeightTier.COMPACT -> WidgetHeightTier.MEDIUM
+                    WidgetHeightTier.MEDIUM -> WidgetHeightTier.FULL
+                    WidgetHeightTier.FULL -> WidgetHeightTier.MEDIUM
+                }
+                val sizeForTier = { t: WidgetHeightTier ->
+                    when (t) {
+                        WidgetHeightTier.RIBBON -> SizeF(280f, 56f)
+                        WidgetHeightTier.COMPACT -> SizeF(280f, 118f)
+                        WidgetHeightTier.MEDIUM -> SizeF(280f, 215f)
+                        WidgetHeightTier.FULL -> SizeF(280f, 350f)
+                    }
+                }
+                val sizeMap = mapOf(
+                    sizeForTier(primaryTier) to buildTierViews(context, primaryTier, snapshot, sharedSkyline, isLightweight),
+                    sizeForTier(neighborTier) to buildTierViews(context, neighborTier, snapshot, sharedSkyline, isLightweight)
+                )
+                return RemoteViews(sizeMap)
+            }
             val sizeMap = mapOf(
                 SizeF(280f, 56f) to buildTierViews(context, WidgetHeightTier.RIBBON, snapshot, sharedSkyline, isLightweight),
                 SizeF(280f, 118f) to buildTierViews(context, WidgetHeightTier.COMPACT, snapshot, sharedSkyline, isLightweight),
@@ -292,13 +323,14 @@ class VakitWidgetProvider : AppWidgetProvider() {
         options: Bundle,
         snapshot: WidgetSnapshot,
         sharedSkyline: Bitmap?,
-        forceLightweightBitmap: Boolean
+        forceLightweightBitmap: Boolean,
+        omitBitmaps: Boolean = false
     ): RemoteViews {
         val minHeight = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 140)
         val maxHeight = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, minHeight)
         val effectiveHeight = if (minHeight > 0) minHeight else maxHeight
         val tier = tierForHeightDp(effectiveHeight)
-        return buildTierViews(context, tier, snapshot, sharedSkyline, forceLightweightBitmap)
+        return buildTierViews(context, tier, snapshot, sharedSkyline, forceLightweightBitmap, omitBitmaps)
     }
 
     private fun buildTierViews(
@@ -306,7 +338,8 @@ class VakitWidgetProvider : AppWidgetProvider() {
         tier: WidgetHeightTier,
         snapshot: WidgetSnapshot,
         sharedSkyline: Bitmap?,
-        useLightweightBitmap: Boolean
+        useLightweightBitmap: Boolean,
+        omitBitmaps: Boolean = false
     ): RemoteViews {
         val layoutRes = when (tier) {
             WidgetHeightTier.RIBBON -> R.layout.widget_vakit_tier1_ribbon
@@ -377,25 +410,29 @@ class VakitWidgetProvider : AppWidgetProvider() {
 
         // Procedural Anatolian Twilight Atmospheric Canvas tailored to each tier
         // Modern devices keep 100% full crisp resolution; lightweight/low-RAM devices use compact scale
-        val (heroW, heroH, radius, drawArc, arcY) = when (tier) {
-            WidgetHeightTier.RIBBON -> HeroSpec(260, 64, 18f, false, 0.75f)
-            WidgetHeightTier.COMPACT -> HeroSpec(260, 76, 15f, false, 0.75f)
-            WidgetHeightTier.MEDIUM -> HeroSpec(260, 124, 16f, true, 0.80f)
-            WidgetHeightTier.FULL -> HeroSpec(260, 162, 16f, true, 0.65f)
+        if (!omitBitmaps) {
+            val (heroW, heroH, radius, drawArc, arcY) = when (tier) {
+                WidgetHeightTier.RIBBON -> HeroSpec(260, 64, 18f, false, 0.75f)
+                WidgetHeightTier.COMPACT -> HeroSpec(260, 76, 15f, false, 0.75f)
+                WidgetHeightTier.MEDIUM -> HeroSpec(260, 124, 16f, true, 0.80f)
+                WidgetHeightTier.FULL -> HeroSpec(260, 162, 16f, true, 0.65f)
+            }
+            val heroBitmap = WidgetAtmosphereRenderer.renderHeroBackground(
+                context = context,
+                period = snapshot.countdown.currentPeriod,
+                progress = snapshot.countdown.periodProgress,
+                widthPx = heroW,
+                heightPx = heroH,
+                cornerRadiusPx = radius,
+                drawCelestialArc = drawArc,
+                arcVerticalFraction = arcY,
+                lightweightMode = useLightweightBitmap,
+                predecodedSkyline = sharedSkyline
+            )
+            views.setImageViewBitmap(R.id.widget_hero_bg, heroBitmap)
+        } else {
+            views.setInt(R.id.widget_hero_bg, "setBackgroundColor", 0xFF0E2924.toInt())
         }
-        val heroBitmap = WidgetAtmosphereRenderer.renderHeroBackground(
-            context = context,
-            period = snapshot.countdown.currentPeriod,
-            progress = snapshot.countdown.periodProgress,
-            widthPx = heroW,
-            heightPx = heroH,
-            cornerRadiusPx = radius,
-            drawCelestialArc = drawArc,
-            arcVerticalFraction = arcY,
-            lightweightMode = useLightweightBitmap,
-            predecodedSkyline = sharedSkyline
-        )
-        views.setImageViewBitmap(R.id.widget_hero_bg, heroBitmap)
 
         // Tier-specific bindings
         val accentColor = WidgetAtmosphereRenderer.accentColorFor(snapshot.countdown.currentPeriod)
@@ -404,20 +441,24 @@ class VakitWidgetProvider : AppWidgetProvider() {
         when (tier) {
             WidgetHeightTier.RIBBON -> {
                 views.setTextViewText(R.id.widget_countdown_caption, "$nextName vaktine")
-                val barBmp = WidgetAtmosphereRenderer.renderProgressBarBitmap(
-                    period = snapshot.countdown.currentPeriod,
-                    progress = snapshot.countdown.periodProgress
-                )
-                views.setImageViewBitmap(R.id.widget_progress_bar_img, barBmp)
+                if (!omitBitmaps) {
+                    val barBmp = WidgetAtmosphereRenderer.renderProgressBarBitmap(
+                        period = snapshot.countdown.currentPeriod,
+                        progress = snapshot.countdown.periodProgress
+                    )
+                    views.setImageViewBitmap(R.id.widget_progress_bar_img, barBmp)
+                }
             }
 
             WidgetHeightTier.COMPACT -> {
                 views.setTextViewText(R.id.widget_date_compact, compactDate)
-                val barBmp = WidgetAtmosphereRenderer.renderProgressBarBitmap(
-                    period = snapshot.countdown.currentPeriod,
-                    progress = snapshot.countdown.periodProgress
-                )
-                views.setImageViewBitmap(R.id.widget_progress_bar_img, barBmp)
+                if (!omitBitmaps) {
+                    val barBmp = WidgetAtmosphereRenderer.renderProgressBarBitmap(
+                        period = snapshot.countdown.currentPeriod,
+                        progress = snapshot.countdown.periodProgress
+                    )
+                    views.setImageViewBitmap(R.id.widget_progress_bar_img, barBmp)
+                }
                 bindCompactCells(views, snapshot, hasIcons = false)
             }
 
@@ -665,15 +706,15 @@ class VakitWidgetProvider : AppWidgetProvider() {
             style: VakitWidgetStyle = VakitWidgetStyle.ADAPTIVE
         ): Boolean {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
-            val manager = AppWidgetManager.getInstance(context)
-            if (!manager.isRequestPinAppWidgetSupported) return false
-            val providerClass = when (style) {
-                VakitWidgetStyle.ADAPTIVE -> VakitWidgetProvider::class.java
-                VakitWidgetStyle.MINI_2X1 -> VakitMiniWidgetProvider::class.java
-                VakitWidgetStyle.GLASS_MINIMAL -> VakitGlassWidgetProvider::class.java
-            }
-            val provider = ComponentName(context, providerClass)
             return runCatching {
+                val manager = AppWidgetManager.getInstance(context)
+                if (!manager.isRequestPinAppWidgetSupported) return@runCatching false
+                val providerClass = when (style) {
+                    VakitWidgetStyle.ADAPTIVE -> VakitWidgetProvider::class.java
+                    VakitWidgetStyle.MINI_2X1 -> VakitMiniWidgetProvider::class.java
+                    VakitWidgetStyle.GLASS_MINIMAL -> VakitGlassWidgetProvider::class.java
+                }
+                val provider = ComponentName(context, providerClass)
                 manager.requestPinAppWidget(provider, null, null)
             }.getOrDefault(false)
         }

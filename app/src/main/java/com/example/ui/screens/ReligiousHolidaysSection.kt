@@ -224,14 +224,14 @@ private fun NextHolidaySpotlightCard(holiday: ReligiousHoliday) {
         }
     }
 
-    // Serene continuous ambient motion (breathing aura, pulsing live dot, traveling sheen)
-    // Allocated strictly on modern devices when animations are enabled — zero idle Choreographer cost otherwise!
-    val effectiveBreath: Float
-    val effectiveBeacon: Float
-    val effectiveSheen: Float
+    // Serene continuous ambient motion kept strictly as State<Float> and read ONLY in drawBehind/Canvas
+    // so NextHolidaySpotlightCard incurs ZERO per-frame recompositions (0 vs 60–120/sec).
+    val breathState: androidx.compose.runtime.State<Float>?
+    val beaconState: androidx.compose.runtime.State<Float>?
+    val sheenState: androidx.compose.runtime.State<Float>?
     if (allowRichMotion) {
         val infinite = rememberInfiniteTransition(label = "nearest_holiday_ambient")
-        val breathPhase by infinite.animateFloat(
+        breathState = infinite.animateFloat(
             initialValue = 0f,
             targetValue = 1f,
             animationSpec = infiniteRepeatable(
@@ -240,7 +240,7 @@ private fun NextHolidaySpotlightCard(holiday: ReligiousHoliday) {
             ),
             label = "holiday_breath"
         )
-        val beaconPhase by infinite.animateFloat(
+        beaconState = infinite.animateFloat(
             initialValue = 0f,
             targetValue = 1f,
             animationSpec = infiniteRepeatable(
@@ -249,7 +249,7 @@ private fun NextHolidaySpotlightCard(holiday: ReligiousHoliday) {
             ),
             label = "holiday_beacon"
         )
-        val sheenPhase by infinite.animateFloat(
+        sheenState = infinite.animateFloat(
             initialValue = -0.35f,
             targetValue = 1.65f,
             animationSpec = infiniteRepeatable(
@@ -258,13 +258,10 @@ private fun NextHolidaySpotlightCard(holiday: ReligiousHoliday) {
             ),
             label = "holiday_sheen"
         )
-        effectiveBreath = breathPhase
-        effectiveBeacon = beaconPhase
-        effectiveSheen = sheenPhase
     } else {
-        effectiveBreath = 0.55f
-        effectiveBeacon = 0f
-        effectiveSheen = -1f
+        breathState = null
+        beaconState = null
+        sheenState = null
     }
 
     // Distinct Warm Amber / Champagne Gold signature palette (intentionally separate from emerald chrome)
@@ -273,30 +270,28 @@ private fun NextHolidaySpotlightCard(holiday: ReligiousHoliday) {
     val titleColor = if (isDark) Color(0xFFFFF8E8) else Color(0xFF2B1D06)
     val dateColor = if (isDark) Color(0xFFE7D0A1) else Color(0xFF70511C)
     val descColor = if (isDark) Color(0xFFCBBBA0) else Color(0xFF6B5836)
-    val cardGradientColors = if (isDark) {
-        listOf(
-            Color(0xFF251D0F),
-            Color(0xFF1A140B),
-            Color(0xFF13100A)
-        )
-    } else {
-        listOf(
-            Color(0xFFFFFCF3),
-            Color(0xFFFAF0D8),
-            Color(0xFFF4E4BE)
-        )
+    val cardGradientColors = remember(isDark) {
+        if (isDark) {
+            listOf(
+                Color(0xFF251D0F),
+                Color(0xFF1A140B),
+                Color(0xFF13100A)
+            )
+        } else {
+            listOf(
+                Color(0xFFFFFCF3),
+                Color(0xFFFAF0D8),
+                Color(0xFFF4E4BE)
+            )
+        }
     }
-    val borderAlpha = if (isDark) {
-        0.34f + effectiveBreath * 0.28f
-    } else {
-        0.36f + effectiveBreath * 0.24f
+    val staticBorderAlpha = if (isDark) 0.46f else 0.48f
+    val medallionBg = remember(isDark, goldAccent) {
+        goldAccent.copy(alpha = if (isDark) 0.15f else 0.125f)
     }
-    val medallionBg = if (isDark) {
-        goldAccent.copy(alpha = 0.13f + effectiveBreath * 0.04f)
-    } else {
-        goldAccent.copy(alpha = 0.11f + effectiveBreath * 0.03f)
+    val medallionBorder = remember(isDark, goldAccent) {
+        goldAccent.copy(alpha = if (isDark) 0.42f else 0.34f)
     }
-    val medallionBorder = goldAccent.copy(alpha = if (isDark) 0.42f else 0.34f)
 
     val statusBadgeText = when (holiday.daysRemaining) {
         0 -> stringResource(R.string.holidays_today_badge)
@@ -313,7 +308,7 @@ private fun NextHolidaySpotlightCard(holiday: ReligiousHoliday) {
         }
     }
     val animatedProximity by animateFloatAsState(
-        targetValue = if (entranceProgress.value > 0.25f) targetProximity else 0f,
+        targetValue = targetProximity,
         animationSpec = tween(durationMillis = if (allowMotion) 750 else 0, easing = FastOutSlowInEasing),
         label = "holiday_proximity_bar"
     )
@@ -327,7 +322,7 @@ private fun NextHolidaySpotlightCard(holiday: ReligiousHoliday) {
     Surface(
         shape = cardShape,
         color = Color.Transparent,
-        border = BorderStroke(1.15.dp, goldAccent.copy(alpha = borderAlpha)),
+        border = BorderStroke(1.15.dp, goldAccent.copy(alpha = staticBorderAlpha)),
         modifier = Modifier
             .fillMaxWidth()
             .graphicsLayer {
@@ -349,6 +344,9 @@ private fun NextHolidaySpotlightCard(holiday: ReligiousHoliday) {
                     val w = size.width
                     val h = size.height
                     if (w <= 1f || h <= 1f) return@drawBehind
+
+                    val effectiveBreath = breathState?.value ?: 0.55f
+                    val effectiveSheen = sheenState?.value ?: -1f
 
                     // 1) Breathing warm golden sanctuary halo emanating softly from top-right
                     val haloCenter = Offset(w * 0.86f, h * 0.22f)
@@ -467,11 +465,12 @@ private fun NextHolidaySpotlightCard(holiday: ReligiousHoliday) {
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(7.dp)
                         ) {
-                            // Pulsing Golden Beacon Dot
+                            // Pulsing Golden Beacon Dot (state read strictly inside Canvas draw phase)
                             Canvas(modifier = Modifier.size(10.dp)) {
                                 val c = Offset(size.width * 0.5f, size.height * 0.5f)
                                 val baseR = 3.dp.toPx()
                                 if (allowMotion) {
+                                    val effectiveBeacon = beaconState?.value ?: 0f
                                     val pulseR = baseR + 4.5.dp.toPx() * effectiveBeacon
                                     val pulseA = (1f - effectiveBeacon).coerceIn(0f, 1f) * 0.68f
                                     drawCircle(
@@ -652,9 +651,10 @@ private fun NextHolidaySpotlightCard(holiday: ReligiousHoliday) {
                             cornerRadius = radius
                         )
                         // Subtle glowing tip dot at the leading edge
+                        val tipBreath = breathState?.value ?: 0.5f
                         drawCircle(
                             color = goldBright,
-                            radius = (2.1f + effectiveBreath * 0.5f).dp.toPx(),
+                            radius = (2.1f + tipBreath * 0.5f).dp.toPx(),
                             center = Offset(fillW.coerceAtMost(size.width - 2.dp.toPx()), h * 0.5f)
                         )
                     }

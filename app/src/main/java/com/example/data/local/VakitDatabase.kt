@@ -107,6 +107,12 @@ interface PrayerTimeDao {
     suspend fun getByDate(locationKey: String, dateIso: String): CachedPrayerTimeEntity?
 
     @Query(
+        "SELECT dateIso FROM cached_prayer_times " +
+            "WHERE cityId = :locationKey AND dateIso LIKE :yearMonthPrefix || '%' AND source = 'diyanet_official'"
+    )
+    suspend fun getOfficialDateIsosForMonth(locationKey: String, yearMonthPrefix: String): List<String>
+
+    @Query(
         "SELECT COUNT(*) FROM cached_prayer_times " +
             "WHERE cityId = :locationKey AND dateIso >= :fromDateIso AND isOnlineSynced = 1"
     )

@@ -53,12 +53,23 @@ object AppBrightnessController {
         }
     }
 
-    fun readMirror(context: Context): BrightnessMirror {
+    @Volatile
+    private var cachedMirror: BrightnessMirror? = null
+
+    fun warmup(context: Context) {
+        runCatching { readMirrorFromDisk(context) }
+    }
+
+    private fun readMirrorFromDisk(context: Context): BrightnessMirror {
         val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val enabled = sp.getBoolean(KEY_ENABLED, false)
         val percent = sp.getInt(KEY_PERCENT, UserPreferences.APP_BRIGHTNESS_DEFAULT)
             .coerceIn(UserPreferences.APP_BRIGHTNESS_MIN, UserPreferences.APP_BRIGHTNESS_MAX)
-        return BrightnessMirror(enabled = enabled, percent = percent)
+        return BrightnessMirror(enabled = enabled, percent = percent).also { cachedMirror = it }
+    }
+
+    fun readMirror(context: Context): BrightnessMirror {
+        return cachedMirror ?: readMirrorFromDisk(context)
     }
 
     fun writeMirror(context: Context, enabled: Boolean, percent: Int) {
@@ -66,6 +77,7 @@ object AppBrightnessController {
             UserPreferences.APP_BRIGHTNESS_MIN,
             UserPreferences.APP_BRIGHTNESS_MAX
         )
+        cachedMirror = BrightnessMirror(enabled = enabled, percent = clamped)
         runCatching {
             context.applicationContext
                 .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -77,6 +89,7 @@ object AppBrightnessController {
     }
 
     fun clearMirror(context: Context) {
+        cachedMirror = BrightnessMirror(enabled = false, percent = UserPreferences.APP_BRIGHTNESS_DEFAULT)
         runCatching {
             context.applicationContext
                 .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)

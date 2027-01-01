@@ -50,6 +50,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -485,6 +486,75 @@ internal fun PermissionsStepContent(
                         colors = iosSwitchColors(),
                         modifier = Modifier.testTag("oobe_alarm_clock_switch")
                     )
+                }
+            }
+
+            // Aggressive OEM (Xiaomi MIUI/HyperOS, Samsung, Huawei, Oppo, Vivo) critical shortcut card
+            val oemProfile = remember { com.example.alarm.BatteryHealthHelper.detectCurrentOemProfile() }
+            if (oemProfile.isAggressiveOem) {
+                val quickSteps = remember(oemProfile) {
+                    oemProfile.actionSteps.filter {
+                        it.actionType == com.example.alarm.OemStepActionType.AUTOSTART ||
+                            it.actionType == com.example.alarm.OemStepActionType.LOCK_SCREEN_POPUP
+                    }
+                }
+                if (quickSteps.isNotEmpty()) {
+                    IosGroupedCard {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "${oemProfile.displayName} İçin Önerilen",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    letterSpacing = 0.2.sp
+                                ),
+                                color = VakitBrandColors.EmeraldEnd
+                            )
+                            Text(
+                                text = "Vakit geldiğinde tam ekran alarmın kesintisiz açılması için aşağıdaki cihaz izinlerini açın.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = VakitBrandColors.TextSecondary
+                            )
+                            quickSteps.forEach { step ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Text(
+                                        text = step.title,
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            fontWeight = FontWeight.Medium
+                                        ),
+                                        color = VakitBrandColors.TextPrimary,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    TextButton(
+                                        onClick = {
+                                            com.example.alarm.BatteryHealthHelper.openOemStepSetting(
+                                                context = context,
+                                                brand = oemProfile.brand,
+                                                actionType = step.actionType
+                                            )
+                                        },
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("oobe_oem_${step.id}_btn")
+                                    ) {
+                                        Text(
+                                            text = step.buttonLabel ?: "Aç",
+                                            color = VakitBrandColors.EmeraldEnd,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

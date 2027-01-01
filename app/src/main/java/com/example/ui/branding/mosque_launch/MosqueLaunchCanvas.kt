@@ -1,10 +1,12 @@
 package com.example.ui.branding.mosque_launch
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -36,6 +38,18 @@ private data class LaunchStarSeed(
 )
 
 private val DAWN_RAY_ANGLES_DEG = floatArrayOf(-128f, -106f, -86f, -66f, -44f)
+private val DAWN_RAY_COS1 = FloatArray(DAWN_RAY_ANGLES_DEG.size) { i ->
+    cos((DAWN_RAY_ANGLES_DEG[i] - 7.5f) * PI / 180.0).toFloat()
+}
+private val DAWN_RAY_SIN1 = FloatArray(DAWN_RAY_ANGLES_DEG.size) { i ->
+    sin((DAWN_RAY_ANGLES_DEG[i] - 7.5f) * PI / 180.0).toFloat()
+}
+private val DAWN_RAY_COS2 = FloatArray(DAWN_RAY_ANGLES_DEG.size) { i ->
+    cos((DAWN_RAY_ANGLES_DEG[i] + 7.5f) * PI / 180.0).toFloat()
+}
+private val DAWN_RAY_SIN2 = FloatArray(DAWN_RAY_ANGLES_DEG.size) { i ->
+    sin((DAWN_RAY_ANGLES_DEG[i] + 7.5f) * PI / 180.0).toFloat()
+}
 private val DOME_RIB_TARGETS = floatArrayOf(53f, 66f, 76f)
 private val DRUM_WINDOW_XS = floatArrayOf(46.5f, 55.5f, 64.5f, 73.0f)
 
@@ -81,116 +95,124 @@ fun MosqueLaunchBackdropCanvas(
         )
     }
 
-    Canvas(
+    Spacer(
         modifier = modifier
             .fillMaxSize()
             .testTag("mosque_launch_backdrop_canvas")
-    ) {
-        val w = size.width
-        val h = size.height
-        if (w <= 1f || h <= 1f) return@Canvas
-        val frame = frameProvider()
-        val minDim = minOf(w, h)
-        val focal = Offset(w * 0.5f, h * focalCenterYFraction)
+            .drawWithCache {
+                val w = size.width
+                val h = size.height
+                val minDim = minOf(w, h).coerceAtLeast(1f)
+                val focal = Offset(w * 0.5f, h * focalCenterYFraction)
+                val outerR = (minDim * 0.80f).coerceAtLeast(1f)
+                val innerR = (minDim * 0.47f).coerceAtLeast(1f)
+                val innerCenter = Offset(focal.x, focal.y + minDim * 0.03f)
+                val rayOrigin = Offset(focal.x, focal.y + minDim * 0.06f)
+                val rayLen = (minDim * 0.92f).coerceAtLeast(1f)
 
-        // 1. Deep architectural sky canopy gradient (cached per palette)
-        drawRect(brush = skyBrush)
+                val secondaryAlpha = if (paletteSpec.isLightSurface) 0.07f else 0.19f
+                val coreAlpha = if (paletteSpec.isLightSurface) 0.14f else 0.27f
+                val rayPeakAlpha = if (paletteSpec.isLightSurface) 0.055f else 0.085f
 
-        // 2. Volumetric dawn halo behind the mosque / #26 mark
-        val glow = frame.dawnGlowIntensity.coerceIn(0f, 1f)
-        if (glow > 0.01f) {
-            val outerR = (minDim * (0.76f + 0.05f * glow)).coerceAtLeast(1f)
-            val secondaryAlpha = if (paletteSpec.isLightSurface) 0.07f else 0.19f
-            drawCircle(
-                brush = Brush.radialGradient(
+                // Build size-dependent radial Brushes ONCE per layout size (zero per-frame allocations)
+                val outerGlowBrush = Brush.radialGradient(
                     colors = listOf(
-                        paletteSpec.dawnSecondaryGlow.copy(alpha = secondaryAlpha * glow),
+                        paletteSpec.dawnSecondaryGlow.copy(alpha = secondaryAlpha),
                         Color.Transparent
                     ),
                     center = focal,
                     radius = outerR
-                ),
-                radius = outerR,
-                center = focal
-            )
-
-            val innerR = (minDim * (0.44f + 0.04f * frame.lightSlitIntensity)).coerceAtLeast(1f)
-            val coreAlpha = if (paletteSpec.isLightSurface) 0.14f else 0.27f
-            val innerCenter = Offset(focal.x, focal.y + minDim * 0.03f)
-            drawCircle(
-                brush = Brush.radialGradient(
+                )
+                val innerGlowBrush = Brush.radialGradient(
                     colors = listOf(
-                        paletteSpec.dawnCoreGlow.copy(alpha = coreAlpha * glow),
-                        paletteSpec.dawnCoreGlow.copy(alpha = coreAlpha * 0.32f * glow),
+                        paletteSpec.dawnCoreGlow.copy(alpha = coreAlpha),
+                        paletteSpec.dawnCoreGlow.copy(alpha = coreAlpha * 0.32f),
                         Color.Transparent
                     ),
                     center = innerCenter,
                     radius = innerR
-                ),
-                radius = innerR,
-                center = innerCenter
-            )
-        }
-
-        if (isLightweight) return@Canvas
-
-        // 3. Soft radiating dawn light shafts fanning gently from behind the dome
-        val rayAlphaBase = (if (paletteSpec.isLightSurface) 0.055f else 0.085f) * glow *
-            (1f - 0.55f * frame.sealLockProgress)
-        if (rayAlphaBase > 0.005f) {
-            val rayOrigin = Offset(focal.x, focal.y + minDim * 0.06f)
-            val rayLen = minDim * 0.92f
-            val rayBrush = Brush.radialGradient(
-                colors = listOf(
-                    paletteSpec.dawnCoreGlow.copy(alpha = rayAlphaBase),
-                    Color.Transparent
-                ),
-                center = rayOrigin,
-                radius = rayLen
-            )
-            val spreadDeg = 7.5f
-            for (angleDeg in DAWN_RAY_ANGLES_DEG) {
-                val a1 = (angleDeg - spreadDeg) * PI / 180.0
-                val a2 = (angleDeg + spreadDeg) * PI / 180.0
-                rayPath.reset()
-                rayPath.moveTo(rayOrigin.x, rayOrigin.y)
-                rayPath.lineTo(
-                    rayOrigin.x + cos(a1).toFloat() * rayLen,
-                    rayOrigin.y + sin(a1).toFloat() * rayLen
                 )
-                rayPath.lineTo(
-                    rayOrigin.x + cos(a2).toFloat() * rayLen,
-                    rayOrigin.y + sin(a2).toFloat() * rayLen
+                val rayBrush = Brush.radialGradient(
+                    colors = listOf(
+                        paletteSpec.dawnCoreGlow.copy(alpha = rayPeakAlpha),
+                        Color.Transparent
+                    ),
+                    center = rayOrigin,
+                    radius = rayLen
                 )
-                rayPath.close()
-                drawPath(path = rayPath, brush = rayBrush)
-            }
-        }
+                val strokePx = 0.85.dp.toPx()
 
-        // 4. Celestial starfield (twinkling) during dawn acts
-        val celAlpha = frame.celestialAlpha.coerceIn(0f, 1f)
-        if (celAlpha > 0.01f) {
-            val strokePx = 0.85.dp.toPx()
-            for (s in stars) {
-                val twinkle = ((sin((frame.progress * 9.0 + s.phase) * 2.0 * PI) + 1.0) * 0.5).toFloat()
-                val a = (0.20f + 0.62f * twinkle) * celAlpha * if (paletteSpec.isLightSurface) 0.45f else 1f
-                val cx = w * s.xFrac
-                val cy = h * s.yFrac
-                val r = s.radiusDp.dp.toPx() * (0.85f + 0.25f * twinkle)
-                drawCircle(
-                    color = paletteSpec.starColor.copy(alpha = a),
-                    radius = r,
-                    center = Offset(cx, cy)
-                )
-                if (s.hasFlare) {
-                    val fl = r * (2.6f + 1.2f * twinkle)
-                    val flareColor = paletteSpec.starColor.copy(alpha = a * 0.62f)
-                    drawLine(flareColor, Offset(cx - fl, cy), Offset(cx + fl, cy), strokePx)
-                    drawLine(flareColor, Offset(cx, cy - fl), Offset(cx, cy + fl), strokePx)
+                onDrawBehind {
+                    if (w <= 1f || h <= 1f) return@onDrawBehind
+                    val frame = frameProvider()
+
+                    // 1. Deep architectural sky canopy gradient (cached per palette)
+                    drawRect(brush = skyBrush)
+
+                    // 2. Volumetric dawn halo behind the mosque / #26 mark (pure alpha modulation)
+                    val glow = frame.dawnGlowIntensity.coerceIn(0f, 1f)
+                    if (glow > 0.01f) {
+                        drawCircle(
+                            brush = outerGlowBrush,
+                            radius = outerR,
+                            center = focal,
+                            alpha = glow
+                        )
+                        drawCircle(
+                            brush = innerGlowBrush,
+                            radius = innerR,
+                            center = innerCenter,
+                            alpha = glow
+                        )
+                    }
+
+                    if (isLightweight) return@onDrawBehind
+
+                    // 3. Soft radiating dawn light shafts fanning gently from behind the dome
+                    val rayAlphaFactor = (glow * (1f - 0.55f * frame.sealLockProgress)).coerceIn(0f, 1f)
+                    if (rayAlphaFactor > 0.02f) {
+                        for (i in DAWN_RAY_ANGLES_DEG.indices) {
+                            rayPath.reset()
+                            rayPath.moveTo(rayOrigin.x, rayOrigin.y)
+                            rayPath.lineTo(
+                                rayOrigin.x + DAWN_RAY_COS1[i] * rayLen,
+                                rayOrigin.y + DAWN_RAY_SIN1[i] * rayLen
+                            )
+                            rayPath.lineTo(
+                                rayOrigin.x + DAWN_RAY_COS2[i] * rayLen,
+                                rayOrigin.y + DAWN_RAY_SIN2[i] * rayLen
+                            )
+                            rayPath.close()
+                            drawPath(path = rayPath, brush = rayBrush, alpha = rayAlphaFactor)
+                        }
+                    }
+
+                    // 4. Celestial starfield (twinkling) during dawn acts
+                    val celAlpha = frame.celestialAlpha.coerceIn(0f, 1f)
+                    if (celAlpha > 0.01f) {
+                        val lightScale = if (paletteSpec.isLightSurface) 0.45f else 1f
+                        for (s in stars) {
+                            val twinkle = ((sin((frame.progress * 9.0 + s.phase) * 2.0 * PI) + 1.0) * 0.5).toFloat()
+                            val a = (0.20f + 0.62f * twinkle) * celAlpha * lightScale
+                            val cx = w * s.xFrac
+                            val cy = h * s.yFrac
+                            val r = s.radiusDp.dp.toPx() * (0.85f + 0.25f * twinkle)
+                            drawCircle(
+                                color = paletteSpec.starColor.copy(alpha = a),
+                                radius = r,
+                                center = Offset(cx, cy)
+                            )
+                            if (s.hasFlare) {
+                                val fl = r * (2.6f + 1.2f * twinkle)
+                                val flareColor = paletteSpec.starColor.copy(alpha = a * 0.62f)
+                                drawLine(flareColor, Offset(cx - fl, cy), Offset(cx + fl, cy), strokePx)
+                                drawLine(flareColor, Offset(cx, cy - fl), Offset(cx, cy + fl), strokePx)
+                            }
+                        }
+                    }
                 }
             }
-        }
-    }
+    )
 }
 
 /**

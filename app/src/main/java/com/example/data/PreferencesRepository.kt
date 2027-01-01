@@ -3,6 +3,7 @@ package com.example.data
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.doublePreferencesKey
@@ -24,6 +25,7 @@ import com.example.model.PrayerType
 import com.example.model.ThemeMode
 import com.example.model.TurkishCity
 import com.example.model.UserPreferences
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
@@ -240,11 +242,28 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun getSnapshot(): UserPreferences = preferencesFlow.first()
 
+    /**
+     * Disk-full & I/O-safe DataStore write wrapper: prevents unhandled IOException (ENOSPC)
+     * from crashing UI toggles, alarm receivers, or widgets on storage-constrained devices.
+     */
+    private suspend inline fun safeEdit(
+        crossinline transform: (MutablePreferences) -> Unit
+    ): Boolean = try {
+        context.vakitDataStore.edit { transform(it) }
+        true
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (_: IOException) {
+        false
+    } catch (_: Throwable) {
+        false
+    }
+
     suspend fun saveSelectedLocation(
         city: TurkishCity,
         markSetupComplete: Boolean = true
     ) {
-        context.vakitDataStore.edit { prefs ->
+        safeEdit { prefs ->
             prefs[keySelectedCity] = city.id
             prefs[keySelectedProvinceName] = city.province
             prefs[keySelectedDistrictName] = city.district?.takeIf { it.isNotBlank() } ?: city.province
@@ -260,22 +279,22 @@ class PreferencesRepository(private val context: Context) {
     }
 
     suspend fun markSetupCompleted() {
-        context.vakitDataStore.edit { prefs ->
+        safeEdit { prefs ->
             prefs[keySetupComplete] = true
         }
     }
 
     suspend fun setThemeMode(mode: ThemeMode) {
-        context.vakitDataStore.edit { it[keyThemeMode] = mode.key }
+        safeEdit { it[keyThemeMode] = mode.key }
     }
 
     suspend fun setElderlyReadingMode(enabled: Boolean) {
-        context.vakitDataStore.edit { it[keyElderlyReadingMode] = enabled }
+        safeEdit { it[keyElderlyReadingMode] = enabled }
     }
 
     suspend fun setAppBrightnessEnabled(enabled: Boolean) {
         var resolvedPercent = UserPreferences.APP_BRIGHTNESS_DEFAULT
-        context.vakitDataStore.edit { prefs ->
+        safeEdit { prefs ->
             prefs[keyAppBrightnessEnabled] = enabled
             resolvedPercent = (prefs[keyAppBrightnessPercent] ?: UserPreferences.APP_BRIGHTNESS_DEFAULT).coerceIn(
                 UserPreferences.APP_BRIGHTNESS_MIN,
@@ -291,7 +310,7 @@ class PreferencesRepository(private val context: Context) {
             UserPreferences.APP_BRIGHTNESS_MAX
         )
         var isEnabled = true
-        context.vakitDataStore.edit { prefs ->
+        safeEdit { prefs ->
             prefs[keyAppBrightnessPercent] = clamped
             isEnabled = prefs[keyAppBrightnessEnabled] ?: true
             if (prefs[keyAppBrightnessEnabled] == null) {
@@ -303,80 +322,80 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setEzanVolumePercent(percent: Int) {
         val clamped = percent.coerceIn(UserPreferences.EZAN_VOLUME_MIN, UserPreferences.EZAN_VOLUME_MAX)
-        context.vakitDataStore.edit { it[keyEzanVolumePercent] = clamped }
+        safeEdit { it[keyEzanVolumePercent] = clamped }
     }
 
     suspend fun setFadeInEzanEnabled(enabled: Boolean) {
-        context.vakitDataStore.edit { it[keyFadeInEzanEnabled] = enabled }
+        safeEdit { it[keyFadeInEzanEnabled] = enabled }
     }
 
     suspend fun setFadeInDurationSeconds(seconds: Int) {
         val valid = if (seconds in UserPreferences.FADE_IN_DURATION_OPTIONS) seconds else 8
-        context.vakitDataStore.edit {
+        safeEdit {
             it[keyFadeInEzanEnabled] = true
             it[keyFadeInDurationSeconds] = valid
         }
     }
 
     suspend fun setFadeInImsakOnly(imsakOnly: Boolean) {
-        context.vakitDataStore.edit { it[keyFadeInImsakOnly] = imsakOnly }
+        safeEdit { it[keyFadeInImsakOnly] = imsakOnly }
     }
 
     suspend fun setUseAlarmAudioStream(enabled: Boolean) {
-        context.vakitDataStore.edit { it[keyAlarmAudioStream] = enabled }
+        safeEdit { it[keyAlarmAudioStream] = enabled }
     }
 
     suspend fun setUseAlarmClockForPrayers(enabled: Boolean) {
-        context.vakitDataStore.edit { it[keyUseAlarmClock] = enabled }
+        safeEdit { it[keyUseAlarmClock] = enabled }
     }
 
     suspend fun setPauseEzanDuringCall(enabled: Boolean) {
-        context.vakitDataStore.edit { it[keyPauseEzanDuringCall] = enabled }
+        safeEdit { it[keyPauseEzanDuringCall] = enabled }
     }
 
     suspend fun setSilenceEzanOnFlip(enabled: Boolean) {
-        context.vakitDataStore.edit { it[keySilenceEzanOnFlip] = enabled }
+        safeEdit { it[keySilenceEzanOnFlip] = enabled }
     }
 
     suspend fun setSilenceEzanOnVolumeKey(enabled: Boolean) {
-        context.vakitDataStore.edit { it[keySilenceEzanOnVolumeKey] = enabled }
+        safeEdit { it[keySilenceEzanOnVolumeKey] = enabled }
     }
 
     suspend fun setSilenceEzanOnPowerKey(enabled: Boolean) {
-        context.vakitDataStore.edit { it[keySilenceEzanOnPowerKey] = enabled }
+        safeEdit { it[keySilenceEzanOnPowerKey] = enabled }
     }
 
     suspend fun setBackgroundAutoRefreshEnabled(enabled: Boolean) {
-        context.vakitDataStore.edit { it[keyBackgroundAutoRefresh] = enabled }
+        safeEdit { it[keyBackgroundAutoRefresh] = enabled }
     }
 
     suspend fun setTravelAutoLocationEnabled(enabled: Boolean) {
-        context.vakitDataStore.edit { it[keyTravelAutoLocationEnabled] = enabled }
+        safeEdit { it[keyTravelAutoLocationEnabled] = enabled }
     }
 
     suspend fun recordTravelLocationCheck(epochMillis: Long = System.currentTimeMillis()) {
-        context.vakitDataStore.edit { it[keyLastTravelLocationCheckMillis] = epochMillis }
+        safeEdit { it[keyLastTravelLocationCheckMillis] = epochMillis }
     }
 
     suspend fun recordBackgroundSyncTimestamp(timestampMillis: Long = System.currentTimeMillis()) {
-        context.vakitDataStore.edit { it[keyLastBackgroundSyncMillis] = timestampMillis }
+        safeEdit { it[keyLastBackgroundSyncMillis] = timestampMillis }
     }
 
     suspend fun setTemkinOffsetMinutes(minutes: Int) {
-        context.vakitDataStore.edit { it[keyTemkinOffset] = minutes.coerceIn(-10, 10) }
+        safeEdit { it[keyTemkinOffset] = minutes.coerceIn(-10, 10) }
     }
 
     suspend fun setAutoSilentEnabled(enabled: Boolean) {
-        context.vakitDataStore.edit { it[keyAutoSilentEnabled] = enabled }
+        safeEdit { it[keyAutoSilentEnabled] = enabled }
     }
 
     suspend fun setAutoSilentDurationMinutes(minutes: Int) {
         val valid = if (minutes in UserPreferences.AUTO_SILENT_DURATIONS) minutes else 15
-        context.vakitDataStore.edit { it[keyAutoSilentDuration] = valid }
+        safeEdit { it[keyAutoSilentDuration] = valid }
     }
 
     suspend fun setPreReminderEnabled(enabled: Boolean) {
-        context.vakitDataStore.edit { prefs ->
+        safeEdit { prefs ->
             prefs[keyPreReminderEnabled] = enabled
             if (enabled) {
                 val fallback = (prefs[keyDefaultPreReminderMinutes] ?: 15).let { mins ->
@@ -396,7 +415,7 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun applyPreReminderToAllPrayers(minutes: Int) {
         val valid = if (minutes in UserPreferences.PRE_REMINDER_OPTIONS) minutes else 15
-        context.vakitDataStore.edit { prefs ->
+        safeEdit { prefs ->
             prefs[keyPreReminderEnabled] = true
             prefs[keyDefaultPreReminderMinutes] = valid
             for (type in PrayerType.entries) {
@@ -407,7 +426,7 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun applyPreReminderModeToAllPrayers(mode: AlertMode) {
         val safeMode = if (mode == AlertMode.SILENT) AlertMode.VIBRATE else mode
-        context.vakitDataStore.edit { prefs ->
+        safeEdit { prefs ->
             for (type in PrayerType.entries) {
                 prefs[preModeKey(type)] = safeMode.key
             }
@@ -415,7 +434,7 @@ class PreferencesRepository(private val context: Context) {
     }
 
     suspend fun applyPreReminderSoundToAllPrayers(soundId: String) {
-        context.vakitDataStore.edit { prefs ->
+        safeEdit { prefs ->
             for (type in PrayerType.entries) {
                 prefs[preModeKey(type)] = AlertMode.SOUND.key
                 prefs[preSoundKey(type)] = soundId
@@ -424,7 +443,7 @@ class PreferencesRepository(private val context: Context) {
     }
 
     suspend fun toggleSinglePrayerPreReminder(type: PrayerType, enabled: Boolean) {
-        context.vakitDataStore.edit { prefs ->
+        safeEdit { prefs ->
             if (enabled) {
                 val fallback = (prefs[keyDefaultPreReminderMinutes] ?: 15).let { mins ->
                     if (mins in UserPreferences.PRE_REMINDER_OPTIONS) mins else 15
@@ -446,82 +465,82 @@ class PreferencesRepository(private val context: Context) {
     }
 
     suspend fun setPrayerOnTimeMode(type: PrayerType, mode: AlertMode) {
-        context.vakitDataStore.edit { prefs ->
+        safeEdit { prefs ->
             prefs[modeKey(type)] = mode.key
         }
     }
 
     suspend fun setFridayReminderEnabled(enabled: Boolean) {
-        context.vakitDataStore.edit { it[keyFridayReminderEnabled] = enabled }
+        safeEdit { it[keyFridayReminderEnabled] = enabled }
     }
 
     suspend fun setFridayReminderMinutes(minutes: Int) {
         val valid = if (minutes in UserPreferences.FRIDAY_REMINDER_OPTIONS) minutes else 15
-        context.vakitDataStore.edit { prefs ->
+        safeEdit { prefs ->
             prefs[keyFridayReminderEnabled] = true
             prefs[keyFridayReminderMinutes] = valid
         }
     }
 
     suspend fun setFridayMuteOgleOnTime(enabled: Boolean) {
-        context.vakitDataStore.edit { it[keyFridayMuteOgleOnTime] = enabled }
+        safeEdit { it[keyFridayMuteOgleOnTime] = enabled }
     }
 
     suspend fun setFridayReminderMode(mode: AlertMode) {
         val safeMode = if (mode == AlertMode.SILENT) AlertMode.VIBRATE else mode
-        context.vakitDataStore.edit { it[keyFridayReminderMode] = safeMode.key }
+        safeEdit { it[keyFridayReminderMode] = safeMode.key }
     }
 
     suspend fun setFridayReminderSoundId(soundId: String) {
-        context.vakitDataStore.edit { prefs ->
+        safeEdit { prefs ->
             prefs[keyFridayReminderMode] = AlertMode.SOUND.key
             prefs[keyFridayReminderSoundId] = soundId
         }
     }
 
     suspend fun setFridayAutoSilentEnabled(enabled: Boolean) {
-        context.vakitDataStore.edit { it[keyFridayAutoSilentEnabled] = enabled }
+        safeEdit { it[keyFridayAutoSilentEnabled] = enabled }
     }
 
     suspend fun setFridayAutoSilentDurationMinutes(minutes: Int) {
         val valid = if (minutes in UserPreferences.FRIDAY_SILENT_DURATIONS) minutes else 45
-        context.vakitDataStore.edit { it[keyFridayAutoSilentDuration] = valid }
+        safeEdit { it[keyFridayAutoSilentDuration] = valid }
     }
 
     suspend fun setLiveCountdownNotificationEnabled(enabled: Boolean) {
-        context.vakitDataStore.edit { it[keyLiveCountdownNotification] = enabled }
+        safeEdit { it[keyLiveCountdownNotification] = enabled }
     }
 
     suspend fun setLiveNotificationStyle(style: LiveNotificationStyle) {
-        context.vakitDataStore.edit { it[keyLiveNotificationStyle] = style.key }
+        safeEdit { it[keyLiveNotificationStyle] = style.key }
     }
 
     suspend fun setLiveNotificationPromotedEnabled(enabled: Boolean) {
-        context.vakitDataStore.edit { it[keyLiveNotificationPromoted] = enabled }
+        safeEdit { it[keyLiveNotificationPromoted] = enabled }
     }
 
     suspend fun setLiveNotificationPinToTop(enabled: Boolean) {
-        context.vakitDataStore.edit { it[keyLiveNotificationPinToTop] = enabled }
+        safeEdit { it[keyLiveNotificationPinToTop] = enabled }
     }
 
     suspend fun setLiveNotificationShowCity(enabled: Boolean) {
-        context.vakitDataStore.edit { it[keyLiveNotificationShowCity] = enabled }
+        safeEdit { it[keyLiveNotificationShowCity] = enabled }
     }
 
     suspend fun setLiveNotificationShowNextTime(enabled: Boolean) {
-        context.vakitDataStore.edit { it[keyLiveNotificationShowNextTime] = enabled }
+        safeEdit { it[keyLiveNotificationShowNextTime] = enabled }
     }
 
     suspend fun setLiveNotificationShowQuickActions(enabled: Boolean) {
-        context.vakitDataStore.edit { it[keyLiveNotificationShowQuickActions] = enabled }
+        safeEdit { it[keyLiveNotificationShowQuickActions] = enabled }
     }
 
     suspend fun setLiveNotificationShowOnLockScreen(enabled: Boolean) {
-        context.vakitDataStore.edit { it[keyLiveNotificationShowOnLockScreen] = enabled }
+        safeEdit { it[keyLiveNotificationShowOnLockScreen] = enabled }
     }
 
     suspend fun setMutedUntilDateIso(dateIso: String?) {
-        context.vakitDataStore.edit { prefs ->
+        safeEdit { prefs ->
             prefs.remove(keyMutedUntilEpochMillis)
             if (dateIso.isNullOrBlank()) {
                 prefs.remove(keyMutedUntilDateIso)
@@ -532,7 +551,7 @@ class PreferencesRepository(private val context: Context) {
     }
 
     suspend fun setMutedUntilEpochMillis(epochMillis: Long) {
-        context.vakitDataStore.edit { prefs ->
+        safeEdit { prefs ->
             prefs.remove(keyMutedUntilDateIso)
             if (epochMillis <= 0L) {
                 prefs.remove(keyMutedUntilEpochMillis)
@@ -543,7 +562,7 @@ class PreferencesRepository(private val context: Context) {
     }
 
     suspend fun setPrayerSkippedToday(type: PrayerType, todayIso: String, skipped: Boolean) {
-        context.vakitDataStore.edit { prefs ->
+        safeEdit { prefs ->
             val existingDate = prefs[keySkippedPrayersDateIso]
             val currentSet = if (existingDate == todayIso) {
                 prefs[keySkippedPrayersCsv]
@@ -570,7 +589,7 @@ class PreferencesRepository(private val context: Context) {
     }
 
     suspend fun clearAllTemporaryMutes() {
-        context.vakitDataStore.edit { prefs ->
+        safeEdit { prefs ->
             prefs.remove(keyMutedUntilDateIso)
             prefs.remove(keyMutedUntilEpochMillis)
             prefs.remove(keySkippedPrayersDateIso)
@@ -579,33 +598,33 @@ class PreferencesRepository(private val context: Context) {
     }
 
     suspend fun setFastingViewMode(mode: FastingViewMode) {
-        context.vakitDataStore.edit { it[keyFastingViewMode] = mode.key }
+        safeEdit { it[keyFastingViewMode] = mode.key }
     }
 
     suspend fun setSahurAlarmEnabled(enabled: Boolean) {
-        context.vakitDataStore.edit { it[keySahurAlarmEnabled] = enabled }
+        safeEdit { it[keySahurAlarmEnabled] = enabled }
     }
 
     suspend fun setSahurAlarmMinutesBeforeImsak(minutes: Int) {
         val valid = if (minutes in UserPreferences.SAHUR_ALARM_OPTIONS) minutes else 45
-        context.vakitDataStore.edit { prefs ->
+        safeEdit { prefs ->
             prefs[keySahurAlarmEnabled] = true
             prefs[keySahurAlarmMinutes] = valid
         }
     }
 
     suspend fun setSahurAlarmSoundId(soundId: String) {
-        context.vakitDataStore.edit { it[keySahurAlarmSoundId] = soundId }
+        safeEdit { it[keySahurAlarmSoundId] = soundId }
     }
 
     suspend fun setAnimationLevel(level: AnimationLevel) {
-        context.vakitDataStore.edit { it[keyAnimationLevel] = level.key }
+        safeEdit { it[keyAnimationLevel] = level.key }
     }
 
     suspend fun updatePrayerAlert(config: PrayerAlertConfig) {
         val type = config.prayerType
         val safePreMode = if (config.preReminderMode == AlertMode.SILENT) AlertMode.SOUND else config.preReminderMode
-        context.vakitDataStore.edit { prefs ->
+        safeEdit { prefs ->
             prefs[modeKey(type)] = config.alertMode.key
             prefs[soundKey(type)] = config.soundId
             prefs[customUriKey(type)] = config.customRingtoneUri.orEmpty()
@@ -632,7 +651,7 @@ class PreferencesRepository(private val context: Context) {
         customUri: String? = null,
         customName: String? = null
     ) {
-        context.vakitDataStore.edit { prefs ->
+        safeEdit { prefs ->
             for (type in PrayerType.entries) {
                 prefs[soundKey(type)] = soundId
                 prefs[customUriKey(type)] = customUri.orEmpty()
@@ -642,7 +661,7 @@ class PreferencesRepository(private val context: Context) {
     }
 
     suspend fun resetAllCustomAudioToDefaultMakam() {
-        context.vakitDataStore.edit { prefs ->
+        safeEdit { prefs ->
             for (type in PrayerType.entries) {
                 prefs[soundKey(type)] = type.defaultSoundId
                 prefs[customUriKey(type)] = ""
@@ -652,37 +671,37 @@ class PreferencesRepository(private val context: Context) {
     }
 
     suspend fun setFullScreenSilenceEnabled(enabled: Boolean) {
-        context.vakitDataStore.edit { prefs ->
+        safeEdit { prefs ->
             prefs[keyFullScreenSilence] = enabled
         }
     }
 
     suspend fun setPerformanceMode(mode: PerformanceMode) {
-        context.vakitDataStore.edit { prefs ->
+        safeEdit { prefs ->
             prefs[keyPerformanceMode] = mode.key
         }
     }
 
     suspend fun setLaunchSplashSpeed(speed: LaunchSplashSpeed) {
-        context.vakitDataStore.edit { prefs ->
+        safeEdit { prefs ->
             prefs[keyLaunchSplashSpeed] = speed.key
         }
     }
 
     suspend fun setLaunchSplashPalette(palette: LaunchSplashPalette) {
-        context.vakitDataStore.edit { prefs ->
+        safeEdit { prefs ->
             prefs[keyLaunchSplashPalette] = palette.key
         }
     }
 
     suspend fun setShowHomeDaySwitcher(enabled: Boolean) {
-        context.vakitDataStore.edit { prefs ->
+        safeEdit { prefs ->
             prefs[keyShowHomeDaySwitcher] = enabled
         }
     }
 
     suspend fun setSpecialDayCardsEnabled(enabled: Boolean) {
-        context.vakitDataStore.edit { prefs ->
+        safeEdit { prefs ->
             prefs[keySpecialDayCardsEnabled] = enabled
         }
     }
@@ -690,7 +709,7 @@ class PreferencesRepository(private val context: Context) {
     suspend fun markSpecialDayCardSeen(cardId: String) {
         val clean = cardId.trim()
         if (clean.isEmpty()) return
-        context.vakitDataStore.edit { prefs ->
+        safeEdit { prefs ->
             val current = prefs[keySeenSpecialDayCardsCsv]
                 ?.split("|")
                 ?.map { it.trim() }
@@ -704,7 +723,7 @@ class PreferencesRepository(private val context: Context) {
     }
 
     suspend fun clearSeenSpecialDayCards() {
-        context.vakitDataStore.edit { prefs ->
+        safeEdit { prefs ->
             prefs[keySeenSpecialDayCardsCsv] = ""
         }
     }
@@ -712,7 +731,7 @@ class PreferencesRepository(private val context: Context) {
     suspend fun toggleCompletedOemStep(stepId: String, completed: Boolean) {
         val clean = stepId.trim()
         if (clean.isEmpty()) return
-        context.vakitDataStore.edit { prefs ->
+        safeEdit { prefs ->
             val current = prefs[keyCompletedOemStepsCsv]
                 ?.split("|")
                 ?.map { it.trim() }
@@ -725,7 +744,7 @@ class PreferencesRepository(private val context: Context) {
     }
 
     suspend fun resetAllToDefaults() {
-        context.vakitDataStore.edit { prefs ->
+        safeEdit { prefs ->
             prefs.clear()
         }
         com.example.ui.util.AppBrightnessController.clearMirror(context)

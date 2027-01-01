@@ -132,6 +132,7 @@ fun VakitFluidBottomNavBar(
 
     // Single source of truth for indicator position (0f .. items.lastIndex.toFloat())
     val indicatorAnim = remember { Animatable(safeSelectedIndex.toFloat()) }
+    val scrubFractionState = remember { mutableFloatStateOf(safeSelectedIndex.toFloat()) }
     var isScrubbing by remember { mutableStateOf(false) }
     var hoveredIndex by remember { mutableIntStateOf(safeSelectedIndex) }
     var lastHoverDirection by remember { mutableIntStateOf(1) }
@@ -280,6 +281,7 @@ fun VakitFluidBottomNavBar(
                         fun enterScrubMode(currentX: Float) {
                             if (engagedScrub) return
                             engagedScrub = true
+                            scrubFractionState.floatValue = xToRawFraction(currentX)
                             isScrubbing = true
                             val idx = xToClampedIndex(currentX)
                             if (idx != hoveredIndex) {
@@ -288,9 +290,6 @@ fun VakitFluidBottomNavBar(
                             }
                             activeIndex = idx
                             view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                            scope.launch {
-                                indicatorAnim.snapTo(xToRawFraction(currentX))
-                            }
                         }
 
                         val longPressJob: Job = scope.launch {
@@ -319,7 +318,11 @@ fun VakitFluidBottomNavBar(
                                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                                     }
 
+                                    val releaseStart = if (wasScrubbing) scrubFractionState.floatValue else indicatorAnim.value
                                     scope.launch {
+                                        if (wasScrubbing) {
+                                            indicatorAnim.snapTo(releaseStart)
+                                        }
                                         if (!animLevel.allowsMotion) {
                                             indicatorAnim.snapTo(target.toFloat())
                                         } else {
@@ -345,8 +348,7 @@ fun VakitFluidBottomNavBar(
 
                                 if (engagedScrub) {
                                     change.consume()
-                                    val frac = xToRawFraction(currentX)
-                                    scope.launch { indicatorAnim.snapTo(frac) }
+                                    scrubFractionState.floatValue = xToRawFraction(currentX)
 
                                     val newIndex = xToClampedIndex(currentX)
                                     if (newIndex != activeIndex) {
@@ -360,10 +362,12 @@ fun VakitFluidBottomNavBar(
                         } finally {
                             longPressJob.cancel()
                             if (isScrubbing) {
+                                val cancelStart = scrubFractionState.floatValue
                                 isScrubbing = false
                                 val settleTarget = currentSelectedIndex
                                 hoveredIndex = settleTarget
                                 scope.launch {
+                                    indicatorAnim.snapTo(cancelStart)
                                     indicatorAnim.animateTo(
                                         targetValue = settleTarget.toFloat(),
                                         animationSpec = spring(
@@ -410,7 +414,8 @@ fun VakitFluidBottomNavBar(
                             .width(slotWidthDp)
                             .fillMaxHeight()
                             .graphicsLayer {
-                                translationX = indicatorAnim.value * slotWidthPx
+                                val pos = if (isScrubbing) scrubFractionState.floatValue else indicatorAnim.value
+                                translationX = pos * slotWidthPx
                                 scaleX = lensScaleXState.value
                                 scaleY = lensScaleYState.value
                             }
@@ -567,7 +572,8 @@ fun VakitFluidBottomNavBar(
                     .zIndex(2f)
                     .graphicsLayer {
                         val progress = titleCalloutProgressState.value
-                        val clampedFrac = indicatorAnim.value.coerceIn(-0.12f, items.lastIndex + 0.12f)
+                        val activeFrac = if (isScrubbing) scrubFractionState.floatValue else indicatorAnim.value
+                        val clampedFrac = activeFrac.coerceIn(-0.12f, items.lastIndex + 0.12f)
                         val centerXFromStart = horizontalInsetPx + (clampedFrac + 0.5f) * slotWidth
                         val rawOffsetX = centerXFromStart - (barWidthPx / 2f)
                         translationX = rawOffsetX.coerceIn(-maxEdgeOffset, maxEdgeOffset)

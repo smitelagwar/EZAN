@@ -5,6 +5,7 @@ import android.media.RingtoneManager
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Log
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -60,11 +61,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Calendar
 
+@Immutable
 data class LiveTickerState(
     val countdown: NextPrayerCountdown,
     val fastingCountdown: FastingCountdown?
 )
 
+@Immutable
 data class VakitUiState(
     val isPreferencesLoaded: Boolean = false,
     val selectedCity: TurkishCity = TurkeyCitiesData.defaultCity,
@@ -198,6 +201,8 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
     private var countdownTickerJob: Job? = null
     private var sideEffectsJob: Job? = null
     private var deviceCompatJob: Job? = null
+    private var cachedArrivalKey: String? = null
+    private var cachedArrivalEpochs: Map<PrayerType, Long> = emptyMap()
 
     private val sharedCompassFlow: Flow<CompassReading> by lazy {
         container.qiblaCompassManager.observeAzimuth()
@@ -701,23 +706,104 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
         if (todayTimes.dateIso != todayIso) return
         val nowMillis = now.timeInMillis
 
-        fun triggerMillisForHhMm(hhmm: String): Long {
-            val parts = hhmm.take(5).split(":")
-            val h = parts.getOrNull(0)?.toIntOrNull() ?: return 0L
-            val m = parts.getOrNull(1)?.toIntOrNull() ?: return 0L
-            return (now.clone() as Calendar).apply {
-                set(Calendar.HOUR_OF_DAY, h)
-                set(Calendar.MINUTE, m)
-                set(Calendar.SECOND, 0)
-                set(Calendar.MILLISECOND, 0)
-            }.timeInMillis
+        // Cache parsed trigger epochs once per (dateIso + 6 prayer strings) so the 1-second ticker
+        // allocates ZERO Calendar clones and performs ZERO string splits on normal ticks.
+        val arrivalKey = "$todayIso|${todayTimes.imsak}|${todayTimes.gunes}|${todayTimes.ogle}|" +
+            "${todayTimes.ikindi}|${todayTimes.aksam}|${todayTimes.yatsi}"
+        val epochByPrayer = if (cachedArrivalKey == arrivalKey && cachedArrivalEpochs.isNotEmpty()) {
+            cachedArrivalEpochs
+        } else {
+            val cal = now.clone() as Calendar
+            val parsed = java.util.EnumMap<PrayerType, Long>(PrayerType::class.java)
+            for (type in PrayerType.entries) {
+                val hhmm = todayTimes.timeFor(type)
+                val colonIdx = hhmm.indexOf(':')
+                if (colonIdx > 0 && hhmm.length >= colonIdx + 3) {
+                    val h = hhmm.substring(0, colonIdx).toIntOrNull()
+                    val m = hhmm.substring(colonIdx + 1, colonIdx + 3).toIntOrNull()
+                    if (h != null && m != null) {
+                        cal.set(Calendar.HOUR_OF_DAY, h)
+                        cal.set(Calendar.MINUTE, m)
+                        cal.set(Calendar.SECOND, 0)
+                        cal.set(Calendar.MILLISECOND, 0)
+                        parsed[type] = cal.timeInMillis
+                    }
+                }
+            }
+            cachedArrivalKey = arrivalKey
+            cachedArrivalEpochs = parsed
+            parsed
+        }
+
+        val cityKey = state.selectedCity.cacheKey
+
+        suspend fun dispatchForegroundAlert(
+            type: PrayerType,
+            prayerTimeStr: String,
+            isReminder: Boolean,
+            reminderMinutes: Int,
+            isFridayReminder: Boolean,
+            isSahurAlarm: Boolean,
+            firedKey: String
+        ) {
+            withContext(Dispatchers.IO) {
+                val dispatchConfig = com.example.alarm.PrayerAlarmReceiver.resolveDispatchConfig(
+                    prefs = prefs,
+                    prayerType = type,
+                    isReminder = isReminder,
+                    isFridayReminder = isFridayReminder,
+                    isSahurAlarm = isSahurAlarm
+                )
+                val fadeInSec = prefs.effectiveFadeInSecondsFor(
+                    prayerType = type,
+                    isPreReminder = isReminder && !isSahurAlarm,
+                    isSahurAlarm = isSahurAlarm
+                )
+                PrayerNotificationHelper.showPrayerNotification(
+                    context = app,
+                    prayerType = type,
+                    cityName = state.selectedCity.displayName,
+                    prayerTime = prayerTimeStr,
+                    config = dispatchConfig,
+                    useAlarmStream = prefs.useAlarmAudioStream,
+                    isPreReminder = isReminder,
+                    reminderMinutes = reminderMinutes,
+                    isFridaySpecial = isFridayReminder,
+                    isSahurAlarm = isSahurAlarm,
+                    pauseDuringCall = prefs.pauseEzanDuringCall,
+                    silenceOnFlip = prefs.silenceEzanOnFlip,
+                    silenceOnVolumeKey = prefs.silenceEzanOnVolumeKey,
+                    silenceOnPowerKey = prefs.silenceEzanOnPowerKey,
+                    ezanVolumePercent = prefs.ezanVolumePercent,
+                    fullScreenSilenceEnabled = prefs.fullScreenSilenceEnabled,
+                    fadeInDurationSeconds = fadeInSec
+                )
+                PrayerAlarmScheduler.scheduleUpcomingAlarms(
+                    context = app,
+                    prefs = prefs,
+                    today = todayTimes,
+                    tomorrow = state.tomorrowTimes,
+                    forceReschedule = true,
+                    nowCalOverride = now,
+                    justFiredKey = firedKey
+                )
+                LiveCountdownNotificationHelper.syncNotification(
+                    context = app,
+                    prefs = prefs,
+                    today = todayTimes,
+                    tomorrow = state.tomorrowTimes,
+                    now = now
+                )
+                com.example.widget.VakitWidgetProvider.requestUpdateAll(app)
+            }
         }
 
         for (type in PrayerType.entries) {
             val config = prefs.alertConfigs[type] ?: continue
             val prayerTimeStr = todayTimes.timeFor(type)
-            val mainTriggerMillis = triggerMillisForHhMm(prayerTimeStr)
+            val mainTriggerMillis = epochByPrayer[type] ?: continue
             if (mainTriggerMillis <= 0L) continue
+            val scopeTag = "$cityKey|$prayerTimeStr"
 
             // 1) Main on-time prayer catch-up (2s..45s after prayer entered during active session)
             val mainElapsedMs = nowMillis - mainTriggerMillis
@@ -735,55 +821,19 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                         now = now
                     )
                 val firedKey = PrayerAlarmScheduler.buildFiredKey(type, false, false, false)
-                if (!suppressed && com.example.alarm.PrayerAlarmReceiver.tryClaimDispatch(todayIso, firedKey, nowMillis, app)) {
-                    withContext(Dispatchers.IO) {
-                        val dispatchConfig = com.example.alarm.PrayerAlarmReceiver.resolveDispatchConfig(
-                            prefs = prefs,
-                            prayerType = type,
-                            isReminder = false,
-                            isFridayReminder = false,
-                            isSahurAlarm = false
-                        )
-                        val fadeInSec = prefs.effectiveFadeInSecondsFor(
-                            prayerType = type,
-                            isPreReminder = false,
-                            isSahurAlarm = false
-                        )
-                        PrayerNotificationHelper.showPrayerNotification(
-                            context = app,
-                            prayerType = type,
-                            cityName = state.selectedCity.displayName,
-                            prayerTime = prayerTimeStr,
-                            config = dispatchConfig,
-                            useAlarmStream = prefs.useAlarmAudioStream,
-                            isPreReminder = false,
-                            reminderMinutes = 0,
-                            pauseDuringCall = prefs.pauseEzanDuringCall,
-                            silenceOnFlip = prefs.silenceEzanOnFlip,
-                            silenceOnVolumeKey = prefs.silenceEzanOnVolumeKey,
-                            silenceOnPowerKey = prefs.silenceEzanOnPowerKey,
-                            ezanVolumePercent = prefs.ezanVolumePercent,
-                            fullScreenSilenceEnabled = prefs.fullScreenSilenceEnabled,
-                            fadeInDurationSeconds = fadeInSec
-                        )
-                        PrayerAlarmScheduler.scheduleUpcomingAlarms(
-                            context = app,
-                            prefs = prefs,
-                            today = todayTimes,
-                            tomorrow = state.tomorrowTimes,
-                            forceReschedule = true,
-                            nowCalOverride = now,
-                            justFiredKey = firedKey
-                        )
-                        LiveCountdownNotificationHelper.syncNotification(
-                            context = app,
-                            prefs = prefs,
-                            today = todayTimes,
-                            tomorrow = state.tomorrowTimes,
-                            now = now
-                        )
-                        com.example.widget.VakitWidgetProvider.requestUpdateAll(app)
-                    }
+                if (!suppressed && com.example.alarm.PrayerAlarmReceiver.tryClaimDispatch(
+                        todayIso, firedKey, nowMillis, app, scopeTag
+                    )
+                ) {
+                    dispatchForegroundAlert(
+                        type = type,
+                        prayerTimeStr = prayerTimeStr,
+                        isReminder = false,
+                        reminderMinutes = 0,
+                        isFridayReminder = false,
+                        isSahurAlarm = false,
+                        firedKey = firedKey
+                    )
                     return
                 }
             }
@@ -805,42 +855,94 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                             now = now
                         )
                     val firedKey = PrayerAlarmScheduler.buildFiredKey(type, true, false, false)
-                    if (!suppressed && com.example.alarm.PrayerAlarmReceiver.tryClaimDispatch(todayIso, firedKey, nowMillis, app)) {
-                        withContext(Dispatchers.IO) {
-                            val dispatchConfig = com.example.alarm.PrayerAlarmReceiver.resolveDispatchConfig(
-                                prefs = prefs,
-                                prayerType = type,
-                                isReminder = true,
-                                isFridayReminder = false,
-                                isSahurAlarm = false
-                            )
-                            PrayerNotificationHelper.showPrayerNotification(
-                                context = app,
-                                prayerType = type,
-                                cityName = state.selectedCity.displayName,
-                                prayerTime = prayerTimeStr,
-                                config = dispatchConfig,
-                                useAlarmStream = prefs.useAlarmAudioStream,
-                                isPreReminder = true,
-                                reminderMinutes = config.preReminderMinutes,
-                                pauseDuringCall = prefs.pauseEzanDuringCall,
-                                silenceOnFlip = prefs.silenceEzanOnFlip,
-                                silenceOnVolumeKey = prefs.silenceEzanOnVolumeKey,
-                                silenceOnPowerKey = prefs.silenceEzanOnPowerKey,
-                                ezanVolumePercent = prefs.ezanVolumePercent,
-                                fullScreenSilenceEnabled = prefs.fullScreenSilenceEnabled,
-                                fadeInDurationSeconds = 0
-                            )
-                            PrayerAlarmScheduler.scheduleUpcomingAlarms(
-                                context = app,
-                                prefs = prefs,
-                                today = todayTimes,
-                                tomorrow = state.tomorrowTimes,
-                                forceReschedule = true,
-                                nowCalOverride = now,
-                                justFiredKey = firedKey
-                            )
-                        }
+                    if (!suppressed && com.example.alarm.PrayerAlarmReceiver.tryClaimDispatch(
+                            todayIso, firedKey, nowMillis, app, scopeTag
+                        )
+                    ) {
+                        dispatchForegroundAlert(
+                            type = type,
+                            prayerTimeStr = prayerTimeStr,
+                            isReminder = true,
+                            reminderMinutes = config.preReminderMinutes,
+                            isFridayReminder = false,
+                            isSahurAlarm = false,
+                            firedKey = firedKey
+                        )
+                        return
+                    }
+                }
+            }
+        }
+
+        // 3) Friday special reminder foreground catch-up
+        if (prefs.fridayReminderEnabled &&
+            prefs.fridayReminderMode != AlertMode.SILENT &&
+            now.get(Calendar.DAY_OF_WEEK) == Calendar.FRIDAY
+        ) {
+            val ogleTriggerMillis = epochByPrayer[PrayerType.OGLE] ?: 0L
+            if (ogleTriggerMillis > 0L) {
+                val friMins = prefs.fridayReminderMinutes.coerceIn(5, 90)
+                val friTriggerMillis = ogleTriggerMillis - friMins * 60_000L
+                val friElapsedMs = nowMillis - friTriggerMillis
+                if (friElapsedMs in 2_000L..45_000L &&
+                    foregroundSessionStartedMillis <= friTriggerMillis + 1_500L
+                ) {
+                    val suppressed = prefs.isPrayerSuppressedAt(
+                        PrayerType.OGLE, todayIso, friTriggerMillis, todayIso
+                    )
+                    val firedKey = PrayerAlarmScheduler.buildFiredKey(
+                        PrayerType.OGLE, isReminder = true, isFridayReminder = true, isSahurAlarm = false
+                    )
+                    val ogleTime = todayTimes.ogle
+                    if (!suppressed && com.example.alarm.PrayerAlarmReceiver.tryClaimDispatch(
+                            todayIso, firedKey, nowMillis, app, "$cityKey|$ogleTime"
+                        )
+                    ) {
+                        dispatchForegroundAlert(
+                            type = PrayerType.OGLE,
+                            prayerTimeStr = ogleTime,
+                            isReminder = true,
+                            reminderMinutes = friMins,
+                            isFridayReminder = true,
+                            isSahurAlarm = false,
+                            firedKey = firedKey
+                        )
+                        return
+                    }
+                }
+            }
+        }
+
+        // 4) Sahur alarm foreground catch-up
+        if (prefs.sahurAlarmEnabled && prefs.isFastingViewActive(state.isRamadanToday)) {
+            val imsakTriggerMillis = epochByPrayer[PrayerType.IMSAK] ?: 0L
+            if (imsakTriggerMillis > 0L) {
+                val sahurMins = prefs.sahurAlarmMinutesBeforeImsak.coerceIn(15, 120)
+                val sahurTriggerMillis = imsakTriggerMillis - sahurMins * 60_000L
+                val sahurElapsedMs = nowMillis - sahurTriggerMillis
+                if (sahurElapsedMs in 2_000L..45_000L &&
+                    foregroundSessionStartedMillis <= sahurTriggerMillis + 1_500L
+                ) {
+                    val suppressed = prefs.isPrayerSuppressedAt(
+                        PrayerType.IMSAK, todayIso, sahurTriggerMillis, todayIso
+                    )
+                    val firedKey = PrayerAlarmScheduler.buildFiredKey(
+                        PrayerType.IMSAK, isReminder = true, isFridayReminder = false, isSahurAlarm = true
+                    )
+                    val imsakTime = todayTimes.imsak
+                    if (!suppressed && com.example.alarm.PrayerAlarmReceiver.tryClaimDispatch(
+                            todayIso, firedKey, nowMillis, app, "$cityKey|$imsakTime"
+                        )
+                    ) {
+                        dispatchForegroundAlert(
+                            type = PrayerType.IMSAK,
+                            prayerTimeStr = imsakTime,
+                            isReminder = true,
+                            reminderMinutes = sahurMins,
+                            isFridayReminder = false,
+                            isSahurAlarm = true,
+                            firedKey = firedKey
+                        )
                         return
                     }
                 }
@@ -1545,14 +1647,17 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
         liveSearchJob?.cancel()
         annualSyncJob?.cancel()
         EzanAudioFocusPlayer.stop()
-        LiveCountdownNotificationHelper.cancel(app)
-        PrayerAutoSilentManager.restorePreviousState(app)
         PrayerAlarmScheduler.invalidateScheduleCache()
         lastAutoSyncedCacheKey = null
         lastWidgetFingerprint = null
         viewModelScope.launch {
-            container.prayerRepository.clearAllPrayerCache()
-            container.preferencesRepository.resetAllToDefaults()
+            val freshRuntime = withContext(Dispatchers.IO) {
+                LiveCountdownNotificationHelper.cancel(app)
+                PrayerAutoSilentManager.restorePreviousState(app)
+                container.prayerRepository.clearAllPrayerCache()
+                container.preferencesRepository.resetAllToDefaults()
+                PrayerAutoSilentManager.getRuntimeState(app)
+            }
             _uiState.update {
                 it.copy(
                     isSyncingAnnual = false,
@@ -1570,7 +1675,7 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                     placeSearchQuery = "",
                     placeSearchResults = emptyList(),
                     isSearchingPlaces = false,
-                    autoSilentRuntime = PrayerAutoSilentManager.getRuntimeState(app),
+                    autoSilentRuntime = freshRuntime,
                     statusMessage = null
                 )
             }
@@ -1752,13 +1857,18 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                             }
                         }
 
+                        val resolvedDistrictName = matchedDistrict?.name ?: resolvedDistrict ?: result.province.province
+                        val normalizedDistrict = com.example.data.TurkishSearchMatcher.normalize(resolvedDistrictName)
+                        val normalizedProvince = com.example.data.TurkishSearchMatcher.normalize(result.province.province)
+                        val isProvinceCenter = normalizedDistrict == "merkez" || normalizedDistrict == normalizedProvince
                         val updatedCity = result.province.copy(
-                            district = matchedDistrict?.name ?: resolvedDistrict ?: result.province.province,
+                            district = resolvedDistrictName,
                             locality = result.localityName,
                             latitude = result.latitude,
                             longitude = result.longitude,
                             diyanetSehirId = matchedDistrict?.sehirId ?: result.province.diyanetSehirId,
-                            diyanetIlceId = matchedDistrict?.ilceId ?: result.province.diyanetIlceId
+                            diyanetIlceId = matchedDistrict?.ilceId
+                                ?: if (isProvinceCenter) result.province.diyanetIlceId else null
                         )
 
                         container.preferencesRepository.saveSelectedLocation(
@@ -2124,11 +2234,12 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
 
     fun applySystemRingtone(uri: Uri?, targetPrayer: PrayerType?) {
         if (uri == null) return
-        val title = runCatching {
-            RingtoneManager.getRingtone(app, uri)?.getTitle(app)
-        }.getOrNull()?.takeIf { it.isNotBlank() } ?: "Özel Telefon Sesi"
-
         viewModelScope.launch {
+            val title = withContext(Dispatchers.IO) {
+                runCatching {
+                    RingtoneManager.getRingtone(app, uri)?.getTitle(app)
+                }.getOrNull()?.takeIf { it.isNotBlank() } ?: "Özel Telefon Sesi"
+            }
             if (targetPrayer == null) {
                 container.preferencesRepository.applySoundToAllPrayers(
                     soundId = "custom",
@@ -2155,8 +2266,10 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
 
     fun applyCustomAudioFile(uri: Uri?, targetPrayer: PrayerType?) {
         if (uri == null) return
-        val displayTitle = resolveAudioFileDisplayName(uri)
         viewModelScope.launch {
+            val displayTitle = withContext(Dispatchers.IO) {
+                resolveAudioFileDisplayName(uri)
+            }
             if (targetPrayer == null) {
                 container.preferencesRepository.applySoundToAllPrayers(
                     soundId = "custom_audio",
@@ -2518,18 +2631,22 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             container.preferencesRepository.setAutoSilentEnabled(enabled)
             if (!enabled) {
-                PrayerAutoSilentManager.cancelDeferredSilentAlarm(app)
-                val activeBefore = PrayerAutoSilentManager.getRuntimeState(app)
-                val shouldRestore = activeBefore.isActive &&
-                    (!activeBefore.isFridaySilent || !_uiState.value.preferences.fridayAutoSilentEnabled)
-                val restored = if (shouldRestore) {
-                    PrayerAutoSilentManager.restorePreviousState(app)
-                } else {
-                    null
+                val fridayEnabled = _uiState.value.preferences.fridayAutoSilentEnabled
+                val (restored, runtimeAfter) = withContext(Dispatchers.IO) {
+                    PrayerAutoSilentManager.cancelDeferredSilentAlarm(app)
+                    val activeBefore = PrayerAutoSilentManager.getRuntimeState(app)
+                    val shouldRestore = activeBefore.isActive &&
+                        (!activeBefore.isFridaySilent || !fridayEnabled)
+                    val restoredState = if (shouldRestore) {
+                        PrayerAutoSilentManager.restorePreviousState(app)
+                    } else {
+                        null
+                    }
+                    restoredState to PrayerAutoSilentManager.getRuntimeState(app)
                 }
                 _uiState.update {
                     it.copy(
-                        autoSilentRuntime = PrayerAutoSilentManager.getRuntimeState(app),
+                        autoSilentRuntime = runtimeAfter,
                         statusMessage = if (restored != null) {
                             "Otomatik sessiz kapatıldı · Telefon ${restored.previousModeTurkishLabel} moduna döndürüldü"
                         } else {
@@ -2539,7 +2656,9 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                 }
             } else {
                 val dur = _uiState.value.preferences.autoSilentDurationMinutes
-                val hasPolicy = PrayerAutoSilentManager.hasNotificationPolicyAccess(app)
+                val hasPolicy = withContext(Dispatchers.IO) {
+                    PrayerAutoSilentManager.hasNotificationPolicyAccess(app)
+                }
                 _uiState.update {
                     it.copy(
                         hasDndPolicyAccess = hasPolicy,
@@ -2702,21 +2821,27 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             container.preferencesRepository.setFridayAutoSilentEnabled(enabled)
             val dur = _uiState.value.preferences.fridayAutoSilentDurationMinutes
-            val hasPolicy = PrayerAutoSilentManager.hasNotificationPolicyAccess(app)
+            val autoSilentOn = _uiState.value.preferences.autoSilentEnabled
+            val hasPolicy = withContext(Dispatchers.IO) {
+                PrayerAutoSilentManager.hasNotificationPolicyAccess(app)
+            }
             if (!enabled) {
-                PrayerAutoSilentManager.cancelDeferredSilentAlarm(app)
-                val activeBefore = PrayerAutoSilentManager.getRuntimeState(app)
-                val shouldRestore = activeBefore.isActive &&
-                    (activeBefore.isFridaySilent || !_uiState.value.preferences.autoSilentEnabled)
-                val restored = if (shouldRestore) {
-                    PrayerAutoSilentManager.restorePreviousState(app)
-                } else {
-                    null
+                val (restored, runtimeAfter) = withContext(Dispatchers.IO) {
+                    PrayerAutoSilentManager.cancelDeferredSilentAlarm(app)
+                    val activeBefore = PrayerAutoSilentManager.getRuntimeState(app)
+                    val shouldRestore = activeBefore.isActive &&
+                        (activeBefore.isFridaySilent || !autoSilentOn)
+                    val restoredState = if (shouldRestore) {
+                        PrayerAutoSilentManager.restorePreviousState(app)
+                    } else {
+                        null
+                    }
+                    restoredState to PrayerAutoSilentManager.getRuntimeState(app)
                 }
                 _uiState.update {
                     it.copy(
                         hasDndPolicyAccess = hasPolicy,
-                        autoSilentRuntime = PrayerAutoSilentManager.getRuntimeState(app),
+                        autoSilentRuntime = runtimeAfter,
                         statusMessage = if (restored != null) {
                             "Cuma sessiz modu kapatıldı · Telefon ${restored.previousModeTurkishLabel} moduna döndürüldü"
                         } else {
@@ -2750,83 +2875,104 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
 
     fun triggerAutoSilentNowForTest() {
         val dur = _uiState.value.preferences.autoSilentDurationMinutes
-        val hasPolicy = PrayerAutoSilentManager.hasNotificationPolicyAccess(app)
-        val ok = PrayerAutoSilentManager.activateAutoSilent(
-            context = app,
-            durationMinutes = dur,
-            label = "Manuel deneme"
-        )
-        val runtime = PrayerAutoSilentManager.getRuntimeState(app)
-        _uiState.update {
-            it.copy(
-                hasDndPolicyAccess = hasPolicy,
-                autoSilentRuntime = runtime,
-                statusMessage = if (ok) {
-                    "Telefon $dur dk sessize alındı · Önceki mod (${runtime.previousModeTurkishLabel}) kaydedildi"
-                } else {
-                    "Sessize alınamadı · Lütfen Rahatsız Etme izni verin"
-                }
-            )
+        viewModelScope.launch {
+            val (hasPolicy, ok, runtime) = withContext(Dispatchers.IO) {
+                val policy = PrayerAutoSilentManager.hasNotificationPolicyAccess(app)
+                val activated = PrayerAutoSilentManager.activateAutoSilent(
+                    context = app,
+                    durationMinutes = dur,
+                    label = "Manuel deneme"
+                )
+                Triple(policy, activated, PrayerAutoSilentManager.getRuntimeState(app))
+            }
+            _uiState.update {
+                it.copy(
+                    hasDndPolicyAccess = hasPolicy,
+                    autoSilentRuntime = runtime,
+                    statusMessage = if (ok) {
+                        "Telefon $dur dk sessize alındı · Önceki mod (${runtime.previousModeTurkishLabel}) kaydedildi"
+                    } else {
+                        "Sessize alınamadı · Lütfen Rahatsız Etme izni verin"
+                    }
+                )
+            }
         }
     }
 
     fun restorePhoneRingerNow() {
-        val restored = PrayerAutoSilentManager.restorePreviousState(app)
-        _uiState.update {
-            it.copy(
-                autoSilentRuntime = PrayerAutoSilentManager.getRuntimeState(app),
-                statusMessage = if (restored != null) {
-                    "Telefon önceki haline (${restored.previousModeTurkishLabel}) döndürüldü"
-                } else {
-                    "Telefon zaten normal modda"
-                }
-            )
+        viewModelScope.launch {
+            val (restored, runtime) = withContext(Dispatchers.IO) {
+                val restoredState = PrayerAutoSilentManager.restorePreviousState(app)
+                restoredState to PrayerAutoSilentManager.getRuntimeState(app)
+            }
+            _uiState.update {
+                it.copy(
+                    autoSilentRuntime = runtime,
+                    statusMessage = if (restored != null) {
+                        "Telefon önceki haline (${restored.previousModeTurkishLabel}) döndürüldü"
+                    } else {
+                        "Telefon zaten normal modda"
+                    }
+                )
+            }
         }
     }
 
     fun sendTestNotification(): Boolean {
         stopAudioPreview()
+        val hasPerm = PrayerNotificationHelper.hasNotificationPermission(app)
+        if (!hasPerm) {
+            _uiState.update {
+                it.copy(statusMessage = "Önce bildirim izni vermeniz gerekiyor")
+            }
+            return false
+        }
         val state = _uiState.value
         val next = state.countdown.nextPrayer
         val config = state.preferences.alertConfigs[next] ?: PrayerAlertConfig(next)
-        val sent = PrayerNotificationHelper.showPrayerNotification(
-            context = app,
-            prayerType = next,
-            cityName = state.selectedCity.displayName,
-            prayerTime = state.todayTimes.timeFor(next),
-            config = config,
-            useAlarmStream = state.preferences.useAlarmAudioStream,
-            isPreReminder = false,
-            isTest = true,
-            pauseDuringCall = state.preferences.pauseEzanDuringCall,
-            silenceOnFlip = state.preferences.silenceEzanOnFlip,
-            silenceOnVolumeKey = state.preferences.silenceEzanOnVolumeKey,
-            silenceOnPowerKey = state.preferences.silenceEzanOnPowerKey,
-            ezanVolumePercent = state.preferences.ezanVolumePercent,
-            fullScreenSilenceEnabled = state.preferences.fullScreenSilenceEnabled,
-            fadeInDurationSeconds = if (state.preferences.fadeInEzanEnabled) {
-                state.preferences.fadeInDurationSeconds
-            } else {
-                0
+        viewModelScope.launch {
+            val (sent, callActive, ringerMutedWithoutAlarmStream) = withContext(Dispatchers.IO) {
+                val posted = PrayerNotificationHelper.showPrayerNotification(
+                    context = app,
+                    prayerType = next,
+                    cityName = state.selectedCity.displayName,
+                    prayerTime = state.todayTimes.timeFor(next),
+                    config = config,
+                    useAlarmStream = state.preferences.useAlarmAudioStream,
+                    isPreReminder = false,
+                    isTest = true,
+                    pauseDuringCall = state.preferences.pauseEzanDuringCall,
+                    silenceOnFlip = state.preferences.silenceEzanOnFlip,
+                    silenceOnVolumeKey = state.preferences.silenceEzanOnVolumeKey,
+                    silenceOnPowerKey = state.preferences.silenceEzanOnPowerKey,
+                    ezanVolumePercent = state.preferences.ezanVolumePercent,
+                    fullScreenSilenceEnabled = state.preferences.fullScreenSilenceEnabled,
+                    fadeInDurationSeconds = if (state.preferences.fadeInEzanEnabled) {
+                        state.preferences.fadeInDurationSeconds
+                    } else {
+                        0
+                    }
+                )
+                val am = app.getSystemService(android.media.AudioManager::class.java)
+                val inCall = state.preferences.pauseEzanDuringCall && EzanAudioFocusPlayer.isCallInProgress(app)
+                val muted = !state.preferences.useAlarmAudioStream &&
+                    am != null &&
+                    am.ringerMode != android.media.AudioManager.RINGER_MODE_NORMAL
+                Triple(posted, inCall, muted)
             }
-        )
-        val am = app.getSystemService(android.media.AudioManager::class.java)
-        val callActive = state.preferences.pauseEzanDuringCall && EzanAudioFocusPlayer.isCallInProgress(app)
-        val ringerMutedWithoutAlarmStream = !state.preferences.useAlarmAudioStream &&
-            am != null &&
-            am.ringerMode != android.media.AudioManager.RINGER_MODE_NORMAL
-        _uiState.update {
-            it.copy(
-                statusMessage = when {
-                    !sent -> "Önce bildirim izni vermeniz gerekiyor"
-                    callActive -> "Test bildirimi sessiz gönderildi (Aktif arama algılandı)"
-                    ringerMutedWithoutAlarmStream ->
-                        "Test bildirimi gönderildi (Telefon sessiz/titreşimde · Susturma Seçenekleri'nden \"Telefon Sessizdeyken de Çal\"ı açın)"
-                    else -> "Test bildirimi gönderildi (${config.effectiveSoundLabel})"
-                }
-            )
+            _uiState.update {
+                it.copy(
+                    statusMessage = when {
+                        !sent -> "Önce bildirim izni vermeniz gerekiyor"
+                        callActive -> "Test bildirimi sessiz gönderildi (Aktif arama algılandı)"
+                        ringerMutedWithoutAlarmStream ->
+                            "Test bildirimi gönderildi (Telefon sessiz/titreşimde · Susturma Seçenekleri'nden \"Telefon Sessizdeyken de Çal\"ı açın)"
+                        else -> "Test bildirimi gönderildi (${config.effectiveSoundLabel})"
+                    }
+                )
+            }
         }
-        return sent
+        return true
     }
 
     fun previewSilenceScreen() {
@@ -2850,23 +2996,27 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
             silenceOnPowerKeyEnabled = state.preferences.silenceEzanOnPowerKey,
             fadeInDurationSeconds = fadeSecs
         )
-        val result = EzanAudioFocusPlayer.play(
-            context = app,
-            soundUri = soundUri,
-            useAlarmStream = state.preferences.useAlarmAudioStream,
-            pauseDuringCall = state.preferences.pauseEzanDuringCall,
-            silenceOnFlip = state.preferences.silenceEzanOnFlip,
-            silenceOnVolumeKey = state.preferences.silenceEzanOnVolumeKey,
-            silenceOnPowerKey = state.preferences.silenceEzanOnPowerKey,
-            volumePercent = state.preferences.ezanVolumePercent,
-            playbackInfo = playbackInfo,
-            bypassRingerSilent = true,
-            fadeInDurationSeconds = fadeSecs,
-            minimumDurationMs = EzanAudioFocusPlayer.resolveMinimumAlarmDurationMs(isTest = true)
-        )
-        if (result == com.example.audio.EzanPlaybackStartResult.SUPPRESSED_FOR_CALL) {
-            _uiState.update {
-                it.copy(statusMessage = "Aktif telefon görüşmesi nedeniyle Sustur önizlemesi duraklatıldı")
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                EzanAudioFocusPlayer.play(
+                    context = app,
+                    soundUri = soundUri,
+                    useAlarmStream = state.preferences.useAlarmAudioStream,
+                    pauseDuringCall = state.preferences.pauseEzanDuringCall,
+                    silenceOnFlip = state.preferences.silenceEzanOnFlip,
+                    silenceOnVolumeKey = state.preferences.silenceEzanOnVolumeKey,
+                    silenceOnPowerKey = state.preferences.silenceEzanOnPowerKey,
+                    volumePercent = state.preferences.ezanVolumePercent,
+                    playbackInfo = playbackInfo,
+                    bypassRingerSilent = true,
+                    fadeInDurationSeconds = fadeSecs,
+                    minimumDurationMs = EzanAudioFocusPlayer.resolveMinimumAlarmDurationMs(isTest = true)
+                )
+            }
+            if (result == com.example.audio.EzanPlaybackStartResult.SUPPRESSED_FOR_CALL) {
+                _uiState.update {
+                    it.copy(statusMessage = "Aktif telefon görüşmesi nedeniyle Sustur önizlemesi duraklatıldı")
+                }
             }
         }
     }

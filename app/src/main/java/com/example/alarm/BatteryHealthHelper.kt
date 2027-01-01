@@ -286,7 +286,8 @@ object BatteryHealthHelper {
         val pm = context.packageManager
         for (intent in oemCandidates) {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            val resolvable = runCatching { pm.resolveActivity(intent, 0) != null }.getOrDefault(false)
+            val isExplicitComponent = intent.component != null
+            val resolvable = isExplicitComponent || runCatching { pm.resolveActivity(intent, 0) != null }.getOrDefault(false)
             if (resolvable) {
                 val launched = runCatching {
                     context.startActivity(intent)

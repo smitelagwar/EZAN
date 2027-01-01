@@ -11,9 +11,12 @@ import com.example.alarm.LiveCountdownNotificationHelper
 import com.example.alarm.OemBatteryBrand
 import com.example.alarm.OemStepActionType
 import com.example.alarm.PrayerAlarmReceiver
+import com.example.alarm.PrayerAlarmScheduler
+import com.example.data.PrayerRepository
 import com.example.data.TurkeyCitiesData
 import com.example.data.TurkeyDistrictsCatalog
 import com.example.data.remote.SharedHttpClient
+import com.example.domain.DiyanetPrayerCalculator
 import com.example.model.DailyPrayerTimes
 import com.example.model.LiveNotificationStyle
 import com.example.model.PrayerType
@@ -21,6 +24,7 @@ import com.example.model.UserPreferences
 import com.example.sensor.QiblaCompassManager
 import com.example.ui.screens.computeSafeSignedQiblaDiff
 import com.example.util.DevicePerformanceProfile
+import com.example.widget.VakitWidgetProvider
 import com.example.widget.WidgetAtmosphereRenderer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -293,6 +297,61 @@ class StabilityAndPerformanceRegressionTest {
         val popupStep = xiaomi.actionSteps.firstOrNull { it.id == "xiaomi_lockscreen_popup" }
         assertNotNull("Xiaomi guide must include lock-screen/popup permission step", popupStep)
         assertEquals(OemStepActionType.LOCK_SCREEN_POPUP, popupStep!!.actionType)
+    }
+
+    @Test
+    fun `DiyanetPrayerCalculator handles NaN and Infinity coordinates without crashing roundToInt`() {
+        val bearing = DiyanetPrayerCalculator.calculateQiblaBearing(Double.NaN, Double.POSITIVE_INFINITY)
+        assertTrue(bearing.isFinite())
+        assertEquals(0, DiyanetPrayerCalculator.distanceToKaabaKm(Double.NaN, 29.0))
+        assertEquals(0, DiyanetPrayerCalculator.distanceToKaabaKm(41.0, Double.NEGATIVE_INFINITY))
+        assertEquals("K", DiyanetPrayerCalculator.cardinalDirectionTurkish(Double.NaN))
+        assertEquals("K", DiyanetPrayerCalculator.cardinalDirectionTurkish(Double.POSITIVE_INFINITY))
+    }
+
+    @Test
+    fun `PrayerAlarmScheduler triggerMillisFor rejects malformed times instead of scheduling midnight`() {
+        val baseCal = Calendar.getInstance(TimeZone.getTimeZone("Europe/Istanbul")).apply {
+            set(2027, Calendar.JANUARY, 1, 0, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        assertEquals(0L, PrayerAlarmScheduler.triggerMillisFor(baseCal, "--:--"))
+        assertEquals(0L, PrayerAlarmScheduler.triggerMillisFor(baseCal, ""))
+        assertEquals(0L, PrayerAlarmScheduler.triggerMillisFor(baseCal, "25:99"))
+        assertEquals(0L, PrayerAlarmScheduler.triggerMillisFor(baseCal, "12:60"))
+
+        val valid5 = PrayerAlarmScheduler.triggerMillisFor(baseCal, "05:12")
+        val valid4 = PrayerAlarmScheduler.triggerMillisFor(baseCal, "5:12")
+        assertTrue(valid5 > baseCal.timeInMillis)
+        assertEquals(valid5, valid4)
+    }
+
+    @Test
+    fun `PrayerRepository sanitizeTime formats single-digit hours and falls back on malformed API strings`() {
+        val app = context as VakitApplication
+        val repo: PrayerRepository = app.container.prayerRepository
+        assertEquals("05:12", repo.sanitizeTime("5:12", "06:00"))
+        assertEquals("05:12", repo.sanitizeTime("05:12 (+03)", "06:00"))
+        assertEquals("17:55", repo.sanitizeTime("17:55", "18:00"))
+        assertEquals("06:48", repo.sanitizeTime("--:--", "06:48"))
+        assertEquals("06:48", repo.sanitizeTime("", "06:48"))
+        assertEquals("19:22", repo.sanitizeTime("25:99", "19:22"))
+    }
+
+    @Test
+    fun `widget progress bar and pin helper handle edge dimensions and unsupported launchers safely`() {
+        val bar = WidgetAtmosphereRenderer.renderProgressBarBitmap(
+            period = PrayerType.OGLE,
+            progress = 0.5f,
+            widthPx = 10,
+            heightPx = 2
+        )
+        assertNotNull(bar)
+        assertTrue(bar.width >= 80 && bar.height >= 6)
+        bar.recycle()
+
+        // Must never throw even in Robolectric / OEM launchers without pin support
+        VakitWidgetProvider.requestPinWidget(context)
     }
 
     private fun sampleDay(iso: String) = DailyPrayerTimes(

@@ -760,7 +760,8 @@ fun InteractiveTurkeyMap(
                         drawCircle(color = dotColor.copy(alpha = landmarkFade), radius = r, center = pt)
 
                         val textY = if (anchor.labelBelow) pt.y + labelGapPx + 7.5.dp.toPx() else pt.y - labelGapPx
-                        val textX = (pt.x + anchor.offsetXDp.dp.toPx()).coerceIn(26.dp.toPx(), w - 26.dp.toPx())
+                        val padX = 26.dp.toPx().coerceAtMost(w * 0.5f)
+                        val textX = (pt.x + anchor.offsetXDp.dp.toPx()).coerceIn(padX, w - padX)
                         drawContext.canvas.nativeCanvas.drawText(anchor.name, textX, textY, landmarkHaloPaint)
                         drawContext.canvas.nativeCanvas.drawText(anchor.name, textX, textY, landmarkFillPaint)
                     }

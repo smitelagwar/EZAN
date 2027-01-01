@@ -375,29 +375,32 @@ private fun QiblaAnimatedDialHost(
     proximityZone: QiblaProximityZone,
     isAligned: Boolean
 ) {
-    val reading = readingState.value
-    val safeAzimuth = if (reading.azimuthDegrees.isFinite()) reading.azimuthDegrees else 0f
-    var continuousDialAngle by remember { mutableFloatStateOf(0f) }
-    val targetDialAngle = if (reading.isSensorAvailable) -safeAzimuth else 0f
-    LaunchedEffect(targetDialAngle) {
-        val currentMod = ((continuousDialAngle % 360f) + 360f) % 360f
-        val targetMod = ((targetDialAngle % 360f) + 360f) % 360f
-        var delta = targetMod - currentMod
-        if (delta > 180f) delta -= 360f
-        if (delta < -180f) delta += 360f
-        if (delta.isFinite()) {
-            continuousDialAngle += delta
+    val dialAnimatable = remember { androidx.compose.animation.core.Animatable(0f) }
+
+    // Single long-lived coroutine tracking shortest-path compass angle without restarting 30x/sec
+    LaunchedEffect(Unit) {
+        var continuousDialAngle = 0f
+        androidx.compose.runtime.snapshotFlow {
+            val r = readingState.value
+            if (r.isSensorAvailable && r.azimuthDegrees.isFinite()) -r.azimuthDegrees else 0f
+        }.collect { targetDialAngle ->
+            val currentMod = ((continuousDialAngle % 360f) + 360f) % 360f
+            val targetMod = ((targetDialAngle % 360f) + 360f) % 360f
+            var delta = targetMod - currentMod
+            if (delta > 180f) delta -= 360f
+            if (delta < -180f) delta += 360f
+            if (delta.isFinite() && kotlin.math.abs(delta) > 0.12f) {
+                continuousDialAngle += delta
+                dialAnimatable.animateTo(
+                    targetValue = continuousDialAngle,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessLow
+                    )
+                )
+            }
         }
     }
-
-    val animatedDialAngleState = animateFloatAsState(
-        targetValue = continuousDialAngle,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessLow
-        ),
-        label = "compass_dial"
-    )
 
     val ringAccent by animateColorAsState(
         targetValue = when {
@@ -410,7 +413,7 @@ private fun QiblaAnimatedDialHost(
 
     QiblaCompassDial(
         dialAngleProvider = {
-            val v = animatedDialAngleState.value
+            val v = dialAnimatable.value
             if (v.isFinite()) v else 0f
         },
         qiblaBearing = qiblaBearing,
@@ -533,6 +536,20 @@ private fun QiblaCompassDial(
         val northColor = MaterialTheme.colorScheme.tertiary
         val topPointerPath = remember { Path() }
         val needlePath = remember { Path() }
+        // Precompute 36 dial tick cos/sin unit vectors once (zero per-frame trig allocations)
+        val tickUnitVectors = remember {
+            Array(36) { idx ->
+                val deg = idx * 10
+                val rad = Math.toRadians((deg - 90).toDouble())
+                FloatArray(2) { i -> if (i == 0) cos(rad).toFloat() else sin(rad).toFloat() }
+            }
+        }
+        val glowColors = remember(primaryColor, isAligned) {
+            listOf(primaryColor.copy(alpha = if (isAligned) 0.24f else 0.12f), Color.Transparent)
+        }
+        val dialBodyColors = remember(surfaceElevated, surfaceColor) {
+            listOf(surfaceElevated, surfaceColor)
+        }
 
         Canvas(modifier = Modifier.fillMaxSize()) {
             val radius = size.minDimension / 2f - 10.dp.toPx()
@@ -541,16 +558,14 @@ private fun QiblaCompassDial(
 
             // Outer alignment or proximity atmospheric glow
             if (isAligned || proximityZone == QiblaProximityZone.VERY_CLOSE) {
+                val glowR = radius + 12.dp.toPx()
                 drawCircle(
                     brush = Brush.radialGradient(
-                        colors = listOf(
-                            primaryColor.copy(alpha = if (isAligned) 0.24f else 0.12f),
-                            Color.Transparent
-                        ),
+                        colors = glowColors,
                         center = center,
-                        radius = radius + 12.dp.toPx()
+                        radius = glowR
                     ),
-                    radius = radius + 12.dp.toPx(),
+                    radius = glowR,
                     center = center
                 )
             }
@@ -558,7 +573,7 @@ private fun QiblaCompassDial(
             // Dial body with gentle depth gradient
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(surfaceElevated, surfaceColor),
+                    colors = dialBodyColors,
                     center = center,
                     radius = radius
                 ),
@@ -581,33 +596,36 @@ private fun QiblaCompassDial(
             drawPath(topPointerPath, color = ringAccent)
 
             // Rotating compass rose + Qibla needle (read inside Canvas for zero recomposition)
+            val outerR = radius - 8.dp.toPx()
+            val majorInnerR = radius - 22.dp.toPx()
+            val midInnerR = radius - 16.dp.toPx()
+            val minorInnerR = radius - 12.dp.toPx()
+            val majorStroke = 2.5.dp.toPx()
+            val minorStroke = 1.2.dp.toPx()
+
             rotate(degrees = dialAngleProvider(), pivot = center) {
-                for (deg in 0 until 360 step 10) {
+                for (idx in 0 until 36) {
+                    val deg = idx * 10
                     val isMajor = deg % 90 == 0
                     val isMid = deg % 30 == 0
-                    val rad = Math.toRadians((deg - 90).toDouble())
-                    val outerR = radius - 8.dp.toPx()
                     val innerR = when {
-                        isMajor -> radius - 22.dp.toPx()
-                        isMid -> radius - 16.dp.toPx()
-                        else -> radius - 12.dp.toPx()
+                        isMajor -> majorInnerR
+                        isMid -> midInnerR
+                        else -> minorInnerR
                     }
                     val tickColor = when {
                         deg == 0 -> northColor
                         isMajor -> primaryColor
                         else -> outlineColor
                     }
+                    val vec = tickUnitVectors[idx]
+                    val cx = vec[0]
+                    val sy = vec[1]
                     drawLine(
                         color = tickColor,
-                        start = Offset(
-                            center.x + (innerR * cos(rad)).toFloat(),
-                            center.y + (innerR * sin(rad)).toFloat()
-                        ),
-                        end = Offset(
-                            center.x + (outerR * cos(rad)).toFloat(),
-                            center.y + (outerR * sin(rad)).toFloat()
-                        ),
-                        strokeWidth = if (isMajor) 2.5.dp.toPx() else 1.2.dp.toPx(),
+                        start = Offset(center.x + innerR * cx, center.y + innerR * sy),
+                        end = Offset(center.x + outerR * cx, center.y + outerR * sy),
+                        strokeWidth = if (isMajor) majorStroke else minorStroke,
                         cap = StrokeCap.Round
                     )
                 }

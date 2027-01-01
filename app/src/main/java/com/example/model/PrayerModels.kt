@@ -1,6 +1,7 @@
 package com.example.model
 
 import androidx.annotation.RawRes
+import androidx.compose.runtime.Immutable
 import com.example.R
 
 enum class PrayerType(
@@ -174,6 +175,7 @@ enum class PrayerDataSource(val key: String, val shortLabel: String) {
     }
 }
 
+@Immutable
 data class CacheDiagnostics(
     val totalUpcomingDays: Int = 0,
     val officialDiyanetDays: Int = 0,
@@ -183,6 +185,7 @@ data class CacheDiagnostics(
     val lastSyncedAtMillis: Long = 0L
 )
 
+@Immutable
 data class AnnualSyncProgress(
     val isRunning: Boolean = false,
     val completedSteps: Int = 0,
@@ -199,6 +202,7 @@ enum class SoundCategory(val label: String) {
     EZAN("Gerçek Ezan Kayıtları (İsteğe Bağlı)")
 }
 
+@Immutable
 data class SoundOption(
     val id: String,
     val title: String,
@@ -282,6 +286,7 @@ object BuiltInSounds {
     }
 }
 
+@Immutable
 data class TurkishCity(
     val id: String,
     val plateCode: Int,
@@ -333,6 +338,7 @@ data class TurkishCity(
         }
 }
 
+@Immutable
 data class DistrictOption(
     val ilceId: String?,
     val sehirId: String?,
@@ -352,6 +358,7 @@ enum class LocalityKind(val key: String, val badgeLabel: String) {
     }
 }
 
+@Immutable
 data class LocalityOption(
     val id: String,
     val name: String,
@@ -361,6 +368,7 @@ data class LocalityOption(
     val longitude: Double? = null
 )
 
+@Immutable
 data class PlaceSearchResult(
     val id: String,
     val title: String,
@@ -375,6 +383,7 @@ data class PlaceSearchResult(
     val isDistrictDrilldown: Boolean = false
 )
 
+@Immutable
 data class DailyPrayerTimes(
     val dateIso: String,
     val cityId: String,
@@ -408,6 +417,7 @@ data class DailyPrayerTimes(
     )
 }
 
+@Immutable
 data class PrayerAlertConfig(
     val prayerType: PrayerType,
     val alertMode: AlertMode = prayerType.defaultAlertMode,
@@ -466,6 +476,7 @@ data class PrayerAlertConfig(
     }
 }
 
+@Immutable
 data class UserPreferences(
     val hasCompletedSetup: Boolean = false,
     val selectedCityId: String = "34-istanbul",
@@ -652,6 +663,7 @@ data class UserPreferences(
     }
 }
 
+@Immutable
 data class ReligiousHoliday(
     val name: String,
     val hijriDisplay: String,
@@ -664,6 +676,7 @@ data class ReligiousHoliday(
         get() = "${name.trim()}_${gregorianIso.trim()}"
 }
 
+@Immutable
 data class NextPrayerCountdown(
     val currentPeriod: PrayerType,
     val nextPrayer: PrayerType,
@@ -686,6 +699,7 @@ data class NextPrayerCountdown(
         )
 }
 
+@Immutable
 data class FastingCountdown(
     val isIftarTarget: Boolean,
     val targetTitle: String,

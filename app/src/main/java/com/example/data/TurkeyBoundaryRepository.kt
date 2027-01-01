@@ -43,6 +43,7 @@ object TurkeyBoundaryRepository {
     private const val LEGACY_DIR_NAME = "vakit_boundaries_v1"
     private const val ADM1_FILE = "adm1_provinces.bin"
     private const val USER_AGENT = "EzanVaktiTR/1.2 (com.aistudio.ezanvakti.qrmztx; Android)"
+    private const val MAX_BOUNDARY_RESPONSE_BYTES = 4 * 1024 * 1024 // 4 MB safety cap against OOM
 
     private const val GEOBOUNDARIES_ADM1_META = "https://www.geoboundaries.org/api/current/gbOpen/TUR/ADM1/"
     private const val FALLBACK_PROVINCES_GEOJSON =
@@ -132,6 +133,14 @@ object TurkeyBoundaryRepository {
 
     fun peekDistrictBoundaries(plateCode: Int): List<AdminBoundaryFeature> =
         synchronized(districtLru) { districtLru.get(plateCode).orEmpty() }
+
+    /** Evicts in-memory boundary LRU caches under system memory pressure (disk cache stays intact). */
+    fun clearMemoryCaches() {
+        synchronized(hdProvinceLru) { hdProvinceLru.evictAll() }
+        synchronized(districtLru) { districtLru.evictAll() }
+        synchronized(subLocalityLru) { subLocalityLru.evictAll() }
+        synchronized(localityLru) { localityLru.evictAll() }
+    }
 
     /**
      * Zero-latency (< 0.05 ms) synchronous RAM lookup for a specific district boundary polygon.
@@ -227,16 +236,17 @@ object TurkeyBoundaryRepository {
         province: TurkishCity
     ): List<AdminBoundaryFeature> = withContext(Dispatchers.IO) {
         val plate = province.plateCode
-        synchronized(districtLru) {
-            districtLru.get(plate)?.takeIf { it.isNotEmpty() }?.let { cachedMem ->
-                // Warm HD province cache from disk if available
-                if (synchronized(hdProvinceLru) { hdProvinceLru.get(plate) } == null) {
-                    BoundaryGeometryCodec.readFeaturesFromFile(adm1HdFile(context, plate))?.firstOrNull()?.let { hd ->
-                        synchronized(hdProvinceLru) { hdProvinceLru.put(plate, hd) }
-                    }
+        val cachedMem = synchronized(districtLru) {
+            districtLru.get(plate)?.takeIf { it.isNotEmpty() }
+        }
+        if (cachedMem != null) {
+            // Warm HD province cache from disk outside districtLru lock so UI peekDistrictBoundaries never blocks on I/O
+            if (synchronized(hdProvinceLru) { hdProvinceLru.get(plate) } == null) {
+                BoundaryGeometryCodec.readFeaturesFromFile(adm1HdFile(context, plate))?.firstOrNull()?.let { hd ->
+                    synchronized(hdProvinceLru) { hdProvinceLru.put(plate, hd) }
                 }
-                return@withContext cachedMem
             }
+            return@withContext cachedMem
         }
 
         val lock = provinceDistrictLocks.getOrPut(plate) { Mutex() }
@@ -671,7 +681,24 @@ object TurkeyBoundaryRepository {
                 .build()
             getClient().newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@use null
-                resp.body?.string()?.takeIf { it.isNotBlank() }
+                val body = resp.body ?: return@use null
+                val declaredLen = body.contentLength()
+                if (declaredLen > MAX_BOUNDARY_RESPONSE_BYTES) return@use null
+                val out = java.io.ByteArrayOutputStream(
+                    if (declaredLen in 1..MAX_BOUNDARY_RESPONSE_BYTES) declaredLen.toInt() else 32 * 1024
+                )
+                val buf = ByteArray(16 * 1024)
+                var total = 0
+                body.byteStream().use { input ->
+                    while (true) {
+                        val read = input.read(buf)
+                        if (read < 0) break
+                        total += read
+                        if (total > MAX_BOUNDARY_RESPONSE_BYTES) return@use null
+                        out.write(buf, 0, read)
+                    }
+                }
+                out.toString(Charsets.UTF_8.name()).takeIf { it.isNotBlank() }
             }
         }.getOrNull()
     }

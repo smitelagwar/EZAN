@@ -23,12 +23,17 @@ class PrayerAutoSilentReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action) {
             PrayerAutoSilentManager.ACTION_RESTORE_RINGER -> {
+                val pendingResult = goAsync()
                 val wl = acquireShortWakeLock(context, "vakit:auto_silent_restore", 6_000L)
-                try {
-                    runCatching { PrayerAutoSilentManager.cancelDeferredSilentAlarm(context) }
-                    runCatching { PrayerAutoSilentManager.restorePreviousState(context) }
-                } finally {
-                    releaseWakeLockSafely(wl)
+                val appContext = context.applicationContext
+                CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, _ -> }).launch {
+                    try {
+                        runCatching { PrayerAutoSilentManager.cancelDeferredSilentAlarm(appContext) }
+                        runCatching { PrayerAutoSilentManager.restorePreviousState(appContext) }
+                    } finally {
+                        releaseWakeLockSafely(wl)
+                        runCatching { pendingResult.finish() }
+                    }
                 }
             }
 
@@ -147,6 +152,8 @@ class PrayerAutoSilentReceiver : BroadcastReceiver() {
                                 dayOfMonth = tomorrow.get(Calendar.DAY_OF_MONTH),
                                 temkinOffsetMinutes = prefs.temkinOffsetMinutes
                             )
+                            val arrivedTooEarly = scheduledTriggerMillis > 0L &&
+                                (now.timeInMillis - scheduledTriggerMillis) < -MAX_AUTO_SILENT_EARLY_START_MS
                             PrayerAlarmScheduler.scheduleUpcomingAlarms(
                                 context = context,
                                 prefs = prefs,
@@ -154,7 +161,7 @@ class PrayerAutoSilentReceiver : BroadcastReceiver() {
                                 tomorrow = tomorrowTimes,
                                 forceReschedule = true,
                                 nowCalOverride = now,
-                                justFiredSilentKey = firedSilentKey
+                                justFiredSilentKey = if (arrivedTooEarly) null else firedSilentKey
                             )
                         }
                     } catch (_: Throwable) {

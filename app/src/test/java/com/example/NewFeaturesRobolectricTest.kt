@@ -80,12 +80,13 @@ class NewFeaturesRobolectricTest {
             }
         }
 
+        val expectedTotal = xiaomiProfile.actionSteps.size
         composeTestRule.onNodeWithTag("oem_background_guide_card").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("oem_guide_progress_badge", useUnmergedTree = true).assertTextContains("0/3")
+        composeTestRule.onNodeWithTag("oem_guide_progress_badge", useUnmergedTree = true).assertTextContains("0/$expectedTotal")
         composeTestRule.onNodeWithTag("oem_step_check_xiaomi_autostart").performClick()
         composeTestRule.waitForIdle()
         assertTrue("xiaomi_autostart" in completedSteps)
-        composeTestRule.onNodeWithTag("oem_guide_progress_badge", useUnmergedTree = true).assertTextContains("1/3")
+        composeTestRule.onNodeWithTag("oem_guide_progress_badge", useUnmergedTree = true).assertTextContains("1/$expectedTotal")
 
         // Switch brand chip to Samsung
         composeTestRule.onNodeWithTag("oem_brand_chip_samsung").performClick()

@@ -274,9 +274,20 @@ class CityLocationResolver(private val context: Context) {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             suspendCancellableCoroutine { cont ->
                 runCatching {
-                    geocoder.getFromLocation(latitude, longitude, 1) { addresses ->
-                        if (cont.isActive) cont.resume(addresses.firstOrNull())
-                    }
+                    geocoder.getFromLocation(
+                        latitude,
+                        longitude,
+                        1,
+                        object : Geocoder.GeocodeListener {
+                            override fun onGeocode(addresses: MutableList<Address>) {
+                                if (cont.isActive) cont.resume(addresses.firstOrNull())
+                            }
+
+                            override fun onError(errorMessage: String?) {
+                                if (cont.isActive) cont.resume(null)
+                            }
+                        }
+                    )
                 }.onFailure {
                     if (cont.isActive) cont.resume(null)
                 }

@@ -54,7 +54,7 @@ class VakitQuickSettingsTileService : TileService() {
                 now.get(Calendar.DAY_OF_MONTH)
             )
             val prefs = app.container.preferencesRepository.getSnapshot()
-            val currentlyMuted = prefs.isGloballyMuted(todayIso)
+            val currentlyMuted = prefs.isGloballyMuted(todayIso, now.timeInMillis)
             if (currentlyMuted) {
                 app.container.preferencesRepository.clearAllTemporaryMutes()
             } else {
@@ -110,7 +110,7 @@ class VakitQuickSettingsTileService : TileService() {
     }
 
     private fun refreshTileState() {
-        val tile = qsTile ?: return
+        if (qsTile == null) return
         val app = applicationContext as? VakitApplication ?: return
         scope.launch {
             runCatching {
@@ -160,18 +160,19 @@ class VakitQuickSettingsTileService : TileService() {
             } else {
                 countdown.nextPrayer.turkishName
             }
-            val muted = prefs.isGloballyMuted(todayIso)
+            val muted = prefs.isGloballyMuted(todayIso, now.timeInMillis)
+            val activeTile = qsTile ?: return@runCatching
 
-            tile.state = if (muted) Tile.STATE_INACTIVE else Tile.STATE_ACTIVE
-            tile.label = if (muted) "Bugün Sessiz" else "Ezan Açık"
+            activeTile.state = if (muted) Tile.STATE_INACTIVE else Tile.STATE_ACTIVE
+            activeTile.label = if (muted) "Bugün Sessiz" else "Ezan Açık"
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                tile.subtitle = if (muted) {
+                activeTile.subtitle = if (muted) {
                     "Sesi açmak için dokun"
                 } else {
                     "$nextLabel · ${countdown.nextPrayerTime}"
                 }
             }
-            runCatching { tile.updateTile() }
+            runCatching { activeTile.updateTile() }
             }
         }
     }

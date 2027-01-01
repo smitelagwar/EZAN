@@ -399,22 +399,27 @@ object DiyanetPrayerCalculator {
     }
 
     fun calculateQiblaBearing(latitude: Double, longitude: Double): Double {
+        if (!latitude.isFinite() || !longitude.isFinite()) return 151.0
         val phi1 = Math.toRadians(latitude)
         val phi2 = Math.toRadians(KAABA_LAT)
         val dLambda = Math.toRadians(KAABA_LON - longitude)
         val y = sin(dLambda)
         val x = cos(phi1) * tan(phi2) - sin(phi1) * cos(dLambda)
-        return (Math.toDegrees(atan2(y, x)) + 360.0) % 360.0
+        val bearing = (Math.toDegrees(atan2(y, x)) + 360.0) % 360.0
+        return if (bearing.isFinite()) bearing else 151.0
     }
 
     fun distanceToKaabaKm(latitude: Double, longitude: Double): Int {
-        return TurkeyCitiesData.haversineKm(latitude, longitude, KAABA_LAT, KAABA_LON).roundToInt()
+        if (!latitude.isFinite() || !longitude.isFinite()) return 0
+        val dist = TurkeyCitiesData.haversineKm(latitude, longitude, KAABA_LAT, KAABA_LON)
+        return if (dist.isFinite()) dist.roundToInt().coerceAtLeast(0) else 0
     }
 
     fun cardinalDirectionTurkish(degrees: Double): String {
+        if (!degrees.isFinite()) return "K"
         val normalized = ((degrees % 360.0) + 360.0) % 360.0
         val dirs = arrayOf("K", "KD", "D", "GD", "G", "GB", "B", "KB")
-        val idx = ((normalized + 22.5) / 45.0).toInt() % 8
+        val idx = (((normalized + 22.5) / 45.0).toInt() % 8).coerceIn(0, 7)
         return dirs[idx]
     }
 
@@ -562,7 +567,7 @@ object DiyanetPrayerCalculator {
         }
         val alignmentTime = bestAlignmentMinute?.let { formatMinutes(it) }
 
-        val absRel = abs(relFromSun).roundToInt()
+        val absRel = if (relFromSun.isFinite()) abs(relFromSun).roundToInt() else 0
         val (title, detail) = when {
             !isVisible -> {
                 val extra = if (alignmentTime != null) {
@@ -753,8 +758,9 @@ object DiyanetPrayerCalculator {
     }
 
     private fun toRoundedMinutes(hours: Double): Int {
+        if (!hours.isFinite()) return 0
         val normalized = fixHour(hours)
-        return (normalized * 60.0).roundToInt()
+        return if (normalized.isFinite()) (normalized * 60.0).roundToInt() else 0
     }
 
     private fun formatMinutes(totalMinutes: Int): String {

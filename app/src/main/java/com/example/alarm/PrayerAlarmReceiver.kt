@@ -32,13 +32,15 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
                 ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "vakit:alarm_dispatch")
                 ?.apply {
                     setReferenceCounted(false)
-                    acquire(18_000L)
+                    acquire(12_000L)
                 }
         }.getOrNull()
 
         val app = context.applicationContext as? VakitApplication
+        val isMuteExpiredReschedule = intent.action == PrayerAlarmScheduler.ACTION_MUTE_EXPIRED_RESCHEDULE
         val prayerType = PrayerType.fromKey(intent.getStringExtra(PrayerAlarmScheduler.EXTRA_PRAYER_KEY))
         val cityNameExtra = intent.getStringExtra(PrayerAlarmScheduler.EXTRA_CITY_NAME)
+        val cityCacheKeyExtra = intent.getStringExtra(PrayerAlarmScheduler.EXTRA_CITY_CACHE_KEY)
         val prayerTimeExtra = intent.getStringExtra(PrayerAlarmScheduler.EXTRA_PRAYER_TIME).orEmpty()
         val isReminder = intent.getBooleanExtra(PrayerAlarmScheduler.EXTRA_IS_REMINDER, false)
         val isFridayReminder = intent.getBooleanExtra(PrayerAlarmScheduler.EXTRA_IS_FRIDAY_REMINDER, false)
@@ -54,9 +56,56 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
                 PrayerAutoSilentManager.reconcileOnBootOrResume(context)
                 if (app != null) {
                     val container = app.container
-                    val prefs = container.preferencesRepository.getSnapshot()
-                    val city = prefs.resolveSelectedCity(TurkeyCitiesData.findById(prefs.selectedCityId))
+                    var prefs = container.preferencesRepository.getSnapshot()
                     val now = DiyanetPrayerCalculator.nowInTurkey()
+
+                    // Handle timed mute expiry: clear expired mute and immediately re-arm remaining alarms
+                    if (isMuteExpiredReschedule) {
+                        if (prefs.mutedUntilEpochMillis > 0L && now.timeInMillis >= prefs.mutedUntilEpochMillis) {
+                            container.preferencesRepository.setMutedUntilEpochMillis(0L)
+                            prefs = prefs.copy(mutedUntilEpochMillis = 0L)
+                        }
+                        val city = prefs.resolveSelectedCity(TurkeyCitiesData.findById(prefs.selectedCityId))
+                        val tomorrow = (now.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 1) }
+                        val todayTimes = container.prayerRepository.getDayImmediate(
+                            city = city,
+                            year = now.get(Calendar.YEAR),
+                            month1Based = now.get(Calendar.MONTH) + 1,
+                            dayOfMonth = now.get(Calendar.DAY_OF_MONTH),
+                            temkinOffsetMinutes = prefs.temkinOffsetMinutes
+                        )
+                        val tomorrowTimes = container.prayerRepository.getDayImmediate(
+                            city = city,
+                            year = tomorrow.get(Calendar.YEAR),
+                            month1Based = tomorrow.get(Calendar.MONTH) + 1,
+                            dayOfMonth = tomorrow.get(Calendar.DAY_OF_MONTH),
+                            temkinOffsetMinutes = prefs.temkinOffsetMinutes
+                        )
+                        PrayerAlarmScheduler.invalidateScheduleCache()
+                        PrayerAlarmScheduler.scheduleUpcomingAlarms(
+                            context = context,
+                            prefs = prefs,
+                            today = todayTimes,
+                            tomorrow = tomorrowTimes,
+                            forceReschedule = true,
+                            nowCalOverride = now
+                        )
+                        LiveCountdownNotificationHelper.syncNotification(
+                            context = context,
+                            prefs = prefs,
+                            today = todayTimes,
+                            tomorrow = tomorrowTimes,
+                            now = now
+                        )
+                        com.example.shortcuts.AppShortcutManager.syncDynamicShortcuts(
+                            context = context,
+                            isMutedToday = prefs.isGloballyMuted(todayTimes.dateIso, now.timeInMillis)
+                        )
+                        com.example.widget.VakitWidgetProvider.requestUpdateAll(context)
+                        return@launch
+                    }
+
+                    val city = prefs.resolveSelectedCity(TurkeyCitiesData.findById(prefs.selectedCityId))
                     val todayIso = DiyanetPrayerCalculator.formatIsoDate(
                         now.get(Calendar.YEAR),
                         now.get(Calendar.MONTH) + 1,
@@ -127,69 +176,92 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
                         scheduledTriggerMillisExtra > 0L -> scheduledTriggerMillisExtra
                         else -> liveExpectedTriggerMillis
                     }
-                    val deliveryDecision = evaluateDeliveryFreshness(
-                        scheduledTriggerMillis = expectedTriggerMillis,
-                        nowMillis = now.timeInMillis,
-                        isPreOrFridayReminder = isReminder || isFridayReminder,
-                        prayerMainTriggerMillis = todayPrayerMainMillis
-                    )
+                    val isStaleCityAlarm = !cityCacheKeyExtra.isNullOrBlank() &&
+                        cityCacheKeyExtra != city.cacheKey
+
+                    val canExactAlarms = PrayerAlarmScheduler.canScheduleExactAlarms(context)
+                    val lateGraceMs = if (canExactAlarms) MAX_LATE_GRACE_MS else MAX_INEXACT_LATE_GRACE_MS
+                    val deliveryDecision = if (isStaleCityAlarm) {
+                        AlarmDeliveryDecision.SKIP_STALE_EARLY
+                    } else {
+                        evaluateDeliveryFreshness(
+                            scheduledTriggerMillis = expectedTriggerMillis,
+                            nowMillis = now.timeInMillis,
+                            isPreOrFridayReminder = isReminder || isFridayReminder,
+                            prayerMainTriggerMillis = todayPrayerMainMillis,
+                            maxLateGraceMs = lateGraceMs
+                        )
+                    }
 
                     if (deliveryDecision == AlarmDeliveryDecision.FIRE_ON_TIME &&
                         !isSuppressed &&
-                        !suppressedForFriday &&
-                        tryClaimDispatch(todayIso, firedKey, now.timeInMillis, context)
+                        !suppressedForFriday
                     ) {
-                        // If Android/OEM AlarmManager delivered the broadcast a couple seconds early
-                        // (e.g. 18:54:57 for 18:55:00), wait cleanly for the exact minute boundary so
-                        // ezan never starts inside the previous minute.
+                        // If Android/OEM AlarmManager delivered the broadcast slightly early
+                        // (e.g. 18:54:57 for 18:55:00), wait cleanly (capped at 3s to stay well
+                        // inside the 10s BroadcastReceiver ANR window) before ringing.
                         val earlyWaitMs = if (expectedTriggerMillis > 0L) {
                             expectedTriggerMillis - System.currentTimeMillis()
                         } else {
                             0L
                         }
-                        if (earlyWaitMs in 100L..MAX_EARLY_GRACE_MS) {
+                        if (earlyWaitMs in 100L..MAX_RECEIVER_EARLY_WAIT_MS) {
                             delay(earlyWaitMs)
                         }
 
-                        val dispatchConfig = resolveDispatchConfig(
-                            prefs = prefs,
-                            prayerType = prayerType,
-                            isReminder = isReminder,
-                            isFridayReminder = isFridayReminder,
-                            isSahurAlarm = isSahurAlarm
+                        val effectiveNow = DiyanetPrayerCalculator.nowInTurkey()
+                        val effectiveTodayIso = DiyanetPrayerCalculator.formatIsoDate(
+                            effectiveNow.get(Calendar.YEAR),
+                            effectiveNow.get(Calendar.MONTH) + 1,
+                            effectiveNow.get(Calendar.DAY_OF_MONTH)
                         )
+                        val dispatchScopeTag = "${city.cacheKey}|$resolvedPrayerTime"
+                        if (tryClaimDispatch(
+                                dateIso = effectiveTodayIso,
+                                firedKey = firedKey,
+                                nowMillis = effectiveNow.timeInMillis,
+                                context = context,
+                                scopeTag = dispatchScopeTag
+                            )
+                        ) {
+                            val dispatchConfig = resolveDispatchConfig(
+                                prefs = prefs,
+                                prayerType = prayerType,
+                                isReminder = isReminder,
+                                isFridayReminder = isFridayReminder,
+                                isSahurAlarm = isSahurAlarm
+                            )
 
-                        val fadeInSeconds = prefs.effectiveFadeInSecondsFor(
-                            prayerType = prayerType,
-                            isPreReminder = isReminder || isFridayReminder,
-                            isSahurAlarm = isSahurAlarm
-                        )
+                            val fadeInSeconds = prefs.effectiveFadeInSecondsFor(
+                                prayerType = prayerType,
+                                isPreReminder = isReminder || isFridayReminder,
+                                isSahurAlarm = isSahurAlarm
+                            )
 
-                        PrayerNotificationHelper.showPrayerNotification(
-                            context = context,
-                            prayerType = prayerType,
-                            cityName = cityNameExtra ?: city.displayName,
-                            prayerTime = resolvedPrayerTime,
-                            config = dispatchConfig,
-                            useAlarmStream = prefs.useAlarmAudioStream || isSahurAlarm,
-                            isPreReminder = isReminder,
-                            reminderMinutes = reminderMinutes,
-                            isFridaySpecial = isFridayReminder,
-                            isSahurAlarm = isSahurAlarm,
-                            pauseDuringCall = prefs.pauseEzanDuringCall,
-                            silenceOnFlip = prefs.silenceEzanOnFlip,
-                            silenceOnVolumeKey = prefs.silenceEzanOnVolumeKey,
-                            silenceOnPowerKey = prefs.silenceEzanOnPowerKey,
-                            ezanVolumePercent = prefs.ezanVolumePercent,
-                            fullScreenSilenceEnabled = prefs.fullScreenSilenceEnabled,
-                            fadeInDurationSeconds = fadeInSeconds
-                        )
+                            PrayerNotificationHelper.showPrayerNotification(
+                                context = context,
+                                prayerType = prayerType,
+                                cityName = city.displayName,
+                                prayerTime = resolvedPrayerTime,
+                                config = dispatchConfig,
+                                useAlarmStream = prefs.useAlarmAudioStream || isSahurAlarm,
+                                isPreReminder = isReminder,
+                                reminderMinutes = reminderMinutes,
+                                isFridaySpecial = isFridayReminder,
+                                isSahurAlarm = isSahurAlarm,
+                                pauseDuringCall = prefs.pauseEzanDuringCall,
+                                silenceOnFlip = prefs.silenceEzanOnFlip,
+                                silenceOnVolumeKey = prefs.silenceEzanOnVolumeKey,
+                                silenceOnPowerKey = prefs.silenceEzanOnPowerKey,
+                                ezanVolumePercent = prefs.ezanVolumePercent,
+                                fullScreenSilenceEnabled = prefs.fullScreenSilenceEnabled,
+                                fadeInDurationSeconds = fadeInSeconds
+                            )
+                        }
                     }
 
-                    // Always chain-schedule next upcoming alarms & sync live countdown/widgets even if
-                    // a delayed/early alarm was safely suppressed. When suppressed EARLY (e.g. stale
-                    // 18:54 alarm vs official 18:55), pass justFiredKey = null so the exact 18:55
-                    // alarm is immediately re-armed instead of skipped until tomorrow.
+                    // Always chain-schedule next upcoming alarms & sync live countdown/widgets
+                    // using the refreshed post-delay clock so live notifications never stick on "1 dk".
                     val rescheduleNow = DiyanetPrayerCalculator.nowInTurkey()
                     PrayerAlarmScheduler.scheduleUpcomingAlarms(
                         context = context,
@@ -209,7 +281,7 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
                         prefs = prefs,
                         today = todayTimes,
                         tomorrow = tomorrowTimes,
-                        now = now
+                        now = rescheduleNow
                     )
                     com.example.widget.VakitWidgetProvider.requestUpdateAll(context)
                 }
@@ -229,27 +301,30 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
         private const val DISPATCH_LEDGER_PREFS = "vakit_alarm_dispatch_ledger"
         private const val DISPATCH_DEDUP_WINDOW_MS = 10 * 60_000L
         const val MAX_LATE_GRACE_MS = 2 * 60_000L
+        const val MAX_INEXACT_LATE_GRACE_MS = 15 * 60_000L
         const val MAX_EARLY_GRACE_MS = 5_000L
+        private const val MAX_RECEIVER_EARLY_WAIT_MS = 3_000L
 
         private val dispatchedLock = Any()
         private val dispatchedTimestamps = HashMap<String, Long>()
 
         /**
          * Determines whether a received prayer alarm is still fresh enough to play audio / notify.
-         * - Rejects alarms delayed beyond [MAX_LATE_GRACE_MS] (2 min) by Android Doze, inexact alarm
-         *   batching, or OEM battery savers so a 15:08 prayer never blasts at 15:12 claiming "şimdi".
+         * - Rejects alarms delayed beyond [maxLateGraceMs] (2 min when exact alarms are enabled,
+         *   15 min when Android 14+ falls back to inexact Doze-batched alarms).
          * - Rejects pre-reminders / Friday reminders if the target prayer has already started.
-         * - Rejects far-early clock-rewind anomalies (> 2 min before scheduled trigger).
+         * - Rejects early anomalies (> 5 s before scheduled trigger) so 55-minute ezan never rings at 54.
          */
         fun evaluateDeliveryFreshness(
             scheduledTriggerMillis: Long,
             nowMillis: Long,
             isPreOrFridayReminder: Boolean = false,
-            prayerMainTriggerMillis: Long = 0L
+            prayerMainTriggerMillis: Long = 0L,
+            maxLateGraceMs: Long = MAX_LATE_GRACE_MS
         ): AlarmDeliveryDecision {
             if (scheduledTriggerMillis <= 0L) return AlarmDeliveryDecision.FIRE_ON_TIME
             val delayMs = nowMillis - scheduledTriggerMillis
-            if (delayMs > MAX_LATE_GRACE_MS) {
+            if (delayMs > maxLateGraceMs) {
                 return AlarmDeliveryDecision.SKIP_STALE_LATE
             }
             if (delayMs < -MAX_EARLY_GRACE_MS) {
@@ -286,9 +361,14 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
             dateIso: String,
             firedKey: String,
             nowMillis: Long,
-            context: Context? = null
+            context: Context? = null,
+            scopeTag: String = ""
         ): Boolean {
-            val compoundKey = "$dateIso|$firedKey"
+            val compoundKey = if (scopeTag.isBlank()) {
+                "$dateIso|$firedKey"
+            } else {
+                "$dateIso|$firedKey|$scopeTag"
+            }
             synchronized(dispatchedLock) {
                 val memPrev = dispatchedTimestamps[compoundKey]
                 if (memPrev != null && (nowMillis - memPrev) in 0L..DISPATCH_DEDUP_WINDOW_MS) {

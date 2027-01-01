@@ -16,6 +16,7 @@ class EzanStopReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != ACTION_STOP_EZAN) return
         EzanAudioFocusPlayer.stop(EzanStopReason.USER_BUTTON)
+        EzanPlaybackService.onPlaybackStopped(context, EzanStopReason.USER_BUTTON)
         val notifId = intent.getIntExtra(EXTRA_NOTIFICATION_ID, -1)
         if (notifId >= 0) {
             runCatching { NotificationManagerCompat.from(context).cancel(notifId) }

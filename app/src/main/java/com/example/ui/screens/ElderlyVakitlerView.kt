@@ -57,6 +57,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.model.AlertMode
+import com.example.model.FastingCountdown
+import com.example.model.NextPrayerCountdown
 import com.example.model.PrayerAlertConfig
 import com.example.model.PrayerType
 import com.example.ui.LiveTickerState
@@ -256,36 +258,6 @@ private fun ElderlyHeroCard(
     green: Color,
     onOpenCityPicker: () -> Unit
 ) {
-    val ticker = if (liveTickerFlow != null) {
-        liveTickerFlow.collectAsStateWithLifecycle().value
-    } else {
-        null
-    }
-    val countdown = ticker?.countdown ?: state.countdown
-    val fasting = if (ticker != null) ticker.fastingCountdown else state.fastingCountdown
-    val showFasting = state.isFastingViewActive && fasting != null
-
-    val targetCaption = if (showFasting && fasting != null) {
-        if (fasting.isIftarTarget) "İFTARA KALAN SÜRE" else "SAHURA KALAN SÜRE"
-    } else {
-        "SIRADAKİ VAKİT"
-    }
-    val targetTitleAndTime = if (showFasting && fasting != null) {
-        "${fasting.targetTitle} · ${fasting.targetTime}"
-    } else {
-        "${countdown.nextPrayer.turkishName} · ${countdown.nextPrayerTime}"
-    }
-    val countdownText = if (showFasting && fasting != null) {
-        fasting.formattedCountdown
-    } else {
-        countdown.formattedCountdown
-    }
-    val progress = if (showFasting && fasting != null) {
-        fasting.periodProgress.coerceIn(0f, 1f)
-    } else {
-        countdown.periodProgress.coerceIn(0f, 1f)
-    }
-
     Surface(
         shape = RoundedCornerShape(24.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
@@ -341,63 +313,14 @@ private fun ElderlyHeroCard(
                 }
             }
 
-            // Giant High-Contrast Next Prayer + Countdown Block
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(green.copy(alpha = 0.13f))
-                    .padding(horizontal = 16.dp, vertical = 16.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    text = targetCaption,
-                    style = MaterialTheme.typography.labelLarge.copy(
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.8.sp
-                    ),
-                    color = green
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = targetTitleAndTime,
-                    style = MaterialTheme.typography.headlineSmall.copy(
-                        fontSize = 26.sp,
-                        fontWeight = FontWeight.ExtraBold
-                    ),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = countdownText,
-                    style = TabularTimeStyle.copy(
-                        fontSize = 44.sp,
-                        lineHeight = 50.sp,
-                        fontWeight = FontWeight.ExtraBold
-                    ),
-                    color = green,
-                    maxLines = 1
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(10.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(progress.coerceAtLeast(0.03f))
-                            .height(10.dp)
-                            .clip(CircleShape)
-                            .background(green)
-                    )
-                }
-            }
+            // Isolated 1-second recomposition scope for countdown digits & bar only
+            ElderlyLiveCountdownBlock(
+                fallbackCountdown = state.countdown,
+                fallbackFasting = state.fastingCountdown,
+                isFastingViewActive = state.isFastingViewActive,
+                liveTickerFlow = liveTickerFlow,
+                green = green
+            )
 
             // Honest banner when any global temporary mute is active
             if (state.isGloballyMuted) {
@@ -437,6 +360,78 @@ private fun ElderlyHeroCard(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ElderlyLiveCountdownBlock(
+    fallbackCountdown: NextPrayerCountdown,
+    fallbackFasting: FastingCountdown?,
+    isFastingViewActive: Boolean,
+    liveTickerFlow: StateFlow<LiveTickerState>?,
+    green: Color
+) {
+    val ticker = liveTickerFlow?.collectAsStateWithLifecycle()?.value
+    val countdown = ticker?.countdown ?: fallbackCountdown
+    val fasting = ticker?.fastingCountdown ?: fallbackFasting
+
+    val showFastingTarget = isFastingViewActive && fasting != null
+    val headline = if (showFastingTarget && fasting != null) {
+        "${fasting.targetDative} kalan süre · ${fasting.targetTime}"
+    } else {
+        "${countdown.nextPrayer.turkishDative} kalan süre · ${countdown.nextPrayerTime}"
+    }
+    val formattedRemaining = if (showFastingTarget && fasting != null) {
+        fasting.formattedCountdown
+    } else {
+        countdown.formattedCountdown
+    }
+    val progressFraction = (
+        if (showFastingTarget && fasting != null) fasting.periodProgress else countdown.periodProgress
+        ).coerceIn(0f, 1f)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("elderly_countdown_block"),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = headline,
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Bold
+            ),
+            color = green,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = formattedRemaining,
+            style = TabularTimeStyle.copy(
+                fontSize = 44.sp,
+                lineHeight = 48.sp,
+                fontWeight = FontWeight.ExtraBold
+            ),
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            modifier = Modifier.testTag("elderly_countdown_digits")
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(8.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(progressFraction.coerceAtLeast(0.02f))
+                    .height(8.dp)
+                    .clip(CircleShape)
+                    .background(green)
+            )
         }
     }
 }

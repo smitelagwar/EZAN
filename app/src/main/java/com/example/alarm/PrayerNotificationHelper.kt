@@ -92,7 +92,7 @@ object PrayerNotificationHelper {
         fullScreenSilenceEnabled: Boolean = true,
         fadeInDurationSeconds: Int = 0
     ): Boolean {
-        if (!hasNotificationPermission(context)) return false
+        val hasNotifPerm = hasNotificationPermission(context)
         if (config.alertMode == AlertMode.SILENT && !isTest && !isSahurAlarm) return false
 
         val effectiveMode = if ((isTest || isSahurAlarm) && config.alertMode == AlertMode.SILENT) {
@@ -195,6 +195,12 @@ object PrayerNotificationHelper {
             playbackResult == EzanPlaybackStartResult.SUPPRESSED_FOR_CALL
 
         val playbackStarted = playbackResult == EzanPlaybackStartResult.STARTED
+
+        // Even if Android 13+ POST_NOTIFICATIONS is revoked, sound has already started above so the
+        // user still hears the ezan; only skip posting the status-bar notification.
+        if (!hasNotifPerm) {
+            return playbackStarted
+        }
 
         val presentationMode = AlertPresentationPolicy.resolve(
             playbackStarted = playbackStarted,
@@ -340,10 +346,23 @@ object PrayerNotificationHelper {
         }
 
         return runCatching {
+            val builtNotification = builder.build()
             if (presentationMode == AlertPresentationMode.LOCK_SCREEN_FULL_SCREEN) {
                 wakeScreenBrieflyIfOff(context)
             }
-            NotificationManagerCompat.from(context).notify(notificationId, builder.build())
+            // Promote active ezan/chime playback to a mediaPlayback Foreground Service so Android 12–16
+            // Cached App Freezer and MIUI/HyperOS never freeze/kill audio mid-playback.
+            val promotedAsFgs = if (playbackStarted && !suppressedForCall) {
+                EzanPlaybackService.promoteWithNotification(context, notificationId, builtNotification)
+            } else {
+                false
+            }
+            if (!promotedAsFgs) {
+                NotificationManagerCompat.from(context).notify(notificationId, builtNotification)
+            } else {
+                // Also post once via NotificationManagerCompat so fullScreenIntent & heads-up trigger reliably on OEM ROMs
+                runCatching { NotificationManagerCompat.from(context).notify(notificationId, builtNotification) }
+            }
             if (presentationMode == AlertPresentationMode.LOCK_SCREEN_FULL_SCREEN) {
                 runCatching { context.startActivity(alertScreenIntent) }
             }
@@ -356,6 +375,7 @@ object PrayerNotificationHelper {
         runCatching {
             val pm = context.getSystemService(PowerManager::class.java) ?: return
             if (!pm.isInteractive) {
+                EzanAudioFocusPlayer.notifyBriefScreenWake(4_000L)
                 val wakeLock = pm.newWakeLock(
                     PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
                     "vakit:alarm_screen_wake"

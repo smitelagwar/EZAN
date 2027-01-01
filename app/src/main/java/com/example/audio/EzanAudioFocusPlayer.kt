@@ -164,6 +164,14 @@ object EzanAudioFocusPlayer {
     private var activeSilenceOnVolumeKey: Boolean = true
     private var activeSilenceOnPowerKey: Boolean = true
     private var powerKeyMonitorArmedAtElapsedMs: Long = 0L
+    private var powerKeyForceArmedForTest: Boolean = false
+    private var screenWasInteractiveAtStart: Boolean = true
+    @Volatile
+    private var suppressScreenOffUntilElapsedMs: Long = 0L
+    @Volatile
+    var isAlertActivityKeepingScreenOn: Boolean = false
+    private var pausedByTransientFocus: Boolean = false
+    private var transientResumeFallbackJob: Job? = null
     private var playbackStartedElapsedMs: Long = 0L
     private var activeMinimumDurationMs: Long = 0L
     private var activeRepeatGapMs: Long = DEFAULT_CHIME_REPEAT_GAP_MS
@@ -175,6 +183,14 @@ object EzanAudioFocusPlayer {
     private var savedVolumeStreamType: Int? = null
     private var savedStreamVolumeIndex: Int? = null
     private val flipDetector = FlipToSilenceDetector()
+
+    /**
+     * Marks a temporary OS screen-wake timeout (e.g. 4s wakeScreenBrieflyIfOff) so its natural
+     * expiration ACTION_SCREEN_OFF broadcast is never misread as a deliberate Power Key press.
+     */
+    fun notifyBriefScreenWake(durationMs: Long) {
+        suppressScreenOffUntilElapsedMs = SystemClock.elapsedRealtime() + durationMs + 1_500L
+    }
 
     private val _isPlaying = MutableStateFlow(false)
     val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
@@ -196,16 +212,71 @@ object EzanAudioFocusPlayer {
 
     private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
         when (focusChange) {
-            AudioManager.AUDIOFOCUS_LOSS,
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+            AudioManager.AUDIOFOCUS_LOSS -> {
                 val am = audioManagerRef
                 val callActive = am != null && isCallAudioMode(am.mode)
                 if (activePauseDuringCall || callActive) {
                     stop(EzanStopReason.PHONE_CALL_OR_FOCUS_LOSS)
                 }
             }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                val am = audioManagerRef
+                val callActive = am != null && isCallAudioMode(am.mode)
+                // Stop immediately on real phone/VoIP calls (or unit tests with null AudioManager).
+                // On real devices when no phone call is active (e.g. Maps voice prompt or short alert),
+                // pause cleanly and resume on AUDIOFOCUS_GAIN instead of killing the ezan permanently.
+                if (am == null || callActive) {
+                    if (activePauseDuringCall || callActive) {
+                        stop(EzanStopReason.PHONE_CALL_OR_FOCUS_LOSS)
+                    }
+                } else {
+                    synchronized(lock) {
+                        val mp = mediaPlayer
+                        if (mp != null && _isPlaying.value && !pausedByTransientFocus) {
+                            runCatching {
+                                if (mp.isPlaying) {
+                                    mp.pause()
+                                }
+                            }
+                            pausedByTransientFocus = true
+                            _isPlaying.value = false
+                            transientResumeFallbackJob?.cancel()
+                            transientResumeFallbackJob = scope.launch {
+                                delay(12_000L)
+                                resumeFromTransientFocus()
+                            }
+                        }
+                    }
+                }
+            }
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                resumeFromTransientFocus()
+            }
             // Ignore AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK (e.g., incoming message notification ping)
             // so a brief system chime never aborts an active prayer alert.
+        }
+    }
+
+    private fun resumeFromTransientFocus() {
+        synchronized(lock) {
+            if (!pausedByTransientFocus) return
+            pausedByTransientFocus = false
+            transientResumeFallbackJob?.cancel()
+            transientResumeFallbackJob = null
+            val am = audioManagerRef
+            if (am != null && activePauseDuringCall && isCallAudioMode(am.mode)) {
+                stopLocked(EzanStopReason.PHONE_CALL_OR_FOCUS_LOSS)
+                return
+            }
+            val mp = mediaPlayer
+            if (mp != null && _activePlayback.value != null) {
+                runCatching {
+                    mp.start()
+                    _isPlaying.value = true
+                }.onFailure {
+                    stopLocked(EzanStopReason.COMPLETED_NATURALLY)
+                }
+            }
         }
     }
 
@@ -363,12 +434,12 @@ object EzanAudioFocusPlayer {
         synchronized(lock) {
             stopLocked(EzanStopReason.REPLACED_OR_RESET)
 
-            val effectiveStream = if (allowOverSilentRinger) {
+            var effectiveStream = if (allowOverSilentRinger) {
                 AudioManager.STREAM_ALARM
             } else {
                 AudioManager.STREAM_NOTIFICATION
             }
-            val attrs = AudioAttributes.Builder()
+            var attrs = AudioAttributes.Builder()
                 .setUsage(
                     if (allowOverSilentRinger) AudioAttributes.USAGE_ALARM
                     else AudioAttributes.USAGE_NOTIFICATION
@@ -376,26 +447,46 @@ object EzanAudioFocusPlayer {
                 .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                 .build()
 
-            // Request transient audio focus as a best-effort pause hint to music/video apps.
-            // NEVER treat a denied/delayed focus request from a background BroadcastReceiver
-            // (common on Android 12+ / MIUI / HyperOS) as an active phone call — real call state
-            // is strictly determined by isCallAudioMode(am.mode).
-            runCatching { requestTransientFocusLocked(am, attrs, allowOverSilentRinger) }
-
             appContextRef = appContext
             audioManagerRef = am
             activePauseDuringCall = pauseDuringCall
             activeSilenceOnFlip = silenceOnFlip
             activeSilenceOnVolumeKey = silenceOnVolumeKey
             activeSilenceOnPowerKey = silenceOnPowerKey
+            screenWasInteractiveAtStart = runCatching {
+                appContext.getSystemService(PowerManager::class.java)?.isInteractive ?: true
+            }.getOrDefault(true)
 
             val clampedPercent = volumePercent.coerceIn(1, 100)
-            val playerFineGain = applyIndependentEzanVolumeLocked(
+            var playerFineGain = applyIndependentEzanVolumeLocked(
                 am = am,
                 streamType = effectiveStream,
                 volumePercent = clampedPercent,
                 bypassRingerSilent = allowOverSilentRinger
             )
+            // If DND blocked setStreamVolume on STREAM_NOTIFICATION while hardware volume is 0,
+            // fall back to STREAM_ALARM so the ezan is not silently lost.
+            if (effectiveStream == AudioManager.STREAM_NOTIFICATION &&
+                runCatching { am.getStreamVolume(effectiveStream) }.getOrDefault(1) == 0
+            ) {
+                effectiveStream = AudioManager.STREAM_ALARM
+                attrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+                playerFineGain = applyIndependentEzanVolumeLocked(
+                    am = am,
+                    streamType = effectiveStream,
+                    volumePercent = clampedPercent,
+                    bypassRingerSilent = true
+                )
+            }
+
+            // Request transient audio focus as a best-effort pause hint to music/video apps.
+            // NEVER treat a denied/delayed focus request from a background BroadcastReceiver
+            // (common on Android 12+ / MIUI / HyperOS) as an active phone call — real call state
+            // is strictly determined by isCallAudioMode(am.mode).
+            runCatching { requestTransientFocusLocked(am, attrs, effectiveStream == AudioManager.STREAM_ALARM) }
             val safeFadeInSec = fadeInDurationSeconds.coerceIn(0, 20)
             val fadeInDurationMs = safeFadeInSec * 1_000L
             val initialGain = if (fadeInDurationMs > 0L) {
@@ -406,9 +497,12 @@ object EzanAudioFocusPlayer {
             val safeMinimumDurationMs = minimumDurationMs.coerceIn(0L, MAX_PLAYBACK_WAKELOCK_MS)
             val safeRepeatGapMs = repeatGapMs.coerceIn(150L, 2_000L)
 
+            var pendingPlayer: MediaPlayer? = null
             val started = runCatching {
                 val startedAtElapsed = SystemClock.elapsedRealtime()
-                val player = MediaPlayer().apply {
+                val player = MediaPlayer()
+                pendingPlayer = player
+                player.apply {
                     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
                         @Suppress("DEPRECATION")
                         setAudioStreamType(effectiveStream)
@@ -419,14 +513,21 @@ object EzanAudioFocusPlayer {
                     setOnCompletionListener { completed ->
                         handlePlayerCompletion(completed)
                     }
-                    setOnErrorListener { _, _, _ ->
-                        stop(EzanStopReason.COMPLETED_NATURALLY)
+                    setOnErrorListener { mp, _, _ ->
+                        synchronized(lock) {
+                            if (mediaPlayer === mp) {
+                                stopLocked(EzanStopReason.COMPLETED_NATURALLY)
+                            } else {
+                                runCatching { mp.release() }
+                            }
+                        }
                         true
                     }
                     prepare()
                     start()
                 }
                 mediaPlayer = player
+                pendingPlayer = null
                 playbackStartedElapsedMs = startedAtElapsed
                 activeMinimumDurationMs = safeMinimumDurationMs
                 activeRepeatGapMs = safeRepeatGapMs
@@ -467,6 +568,10 @@ object EzanAudioFocusPlayer {
             }.getOrDefault(false)
 
             if (!started) {
+                pendingPlayer?.let { leaked ->
+                    runCatching { if (leaked.isPlaying) leaked.stop() }
+                    runCatching { leaked.release() }
+                }
                 stopLocked(EzanStopReason.REPLACED_OR_RESET)
                 return EzanPlaybackStartResult.FAILED
             }
@@ -707,6 +812,7 @@ object EzanAudioFocusPlayer {
 
     private fun registerPowerKeyMonitorLocked(context: Context, armImmediately: Boolean = false) {
         unregisterPowerKeyMonitorLocked()
+        powerKeyForceArmedForTest = armImmediately
         powerKeyMonitorArmedAtElapsedMs = if (armImmediately) {
             0L
         } else {
@@ -715,7 +821,15 @@ object EzanAudioFocusPlayer {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context?, intent: Intent?) {
                 if (intent?.action != Intent.ACTION_SCREEN_OFF) return
-                if (SystemClock.elapsedRealtime() < powerKeyMonitorArmedAtElapsedMs) return
+                val nowElapsed = SystemClock.elapsedRealtime()
+                if (nowElapsed < powerKeyMonitorArmedAtElapsedMs) return
+                // Guard against natural screen-off after our 4s brief screen wake or normal display
+                // timeout when PrayerAlertActivity is not holding FLAG_KEEP_SCREEN_ON.
+                if (!powerKeyForceArmedForTest) {
+                    if (nowElapsed < suppressScreenOffUntilElapsedMs) return
+                    val keepingScreenOn = isAlertActivityKeepingScreenOn
+                    if (!keepingScreenOn && !screenWasInteractiveAtStart) return
+                }
                 if (_isPlaying.value && activeSilenceOnPowerKey) {
                     stop(EzanStopReason.POWER_KEY)
                 }
@@ -740,6 +854,7 @@ object EzanAudioFocusPlayer {
         }
         powerKeyReceiver = null
         powerKeyMonitorArmedAtElapsedMs = 0L
+        powerKeyForceArmedForTest = false
     }
 
     private fun hasAnyWatchedVolumeChanged(am: AudioManager): Boolean {
@@ -918,6 +1033,9 @@ object EzanAudioFocusPlayer {
         fadeInJob = null
         repeatGapJob?.cancel()
         repeatGapJob = null
+        transientResumeFallbackJob?.cancel()
+        transientResumeFallbackJob = null
+        pausedByTransientFocus = false
         playbackStartedElapsedMs = 0L
         activeMinimumDurationMs = 0L
         activeFadeInDurationMs = 0L
@@ -927,13 +1045,16 @@ object EzanAudioFocusPlayer {
         unregisterFlipToSilenceSensorLocked()
         unregisterVolumeKeyMonitorLocked()
         unregisterPowerKeyMonitorLocked()
-        runCatching {
-            mediaPlayer?.apply {
-                if (isPlaying) stop()
-                release()
-            }
-        }
+        val existingPlayer = mediaPlayer
         mediaPlayer = null
+        if (existingPlayer != null) {
+            runCatching {
+                if (existingPlayer.isPlaying) {
+                    existingPlayer.stop()
+                }
+            }
+            runCatching { existingPlayer.release() }
+        }
         restoreIndependentEzanVolumeLocked()
         releasePlaybackWakeLockLocked()
         abandonFocusLocked()
@@ -942,14 +1063,17 @@ object EzanAudioFocusPlayer {
         // (Sustur button, Volume key, Power key, or Flip face-down) so no stale action remains in the shade.
         // When COMPLETED_NATURALLY or PHONE_CALL_OR_FOCUS_LOSS, preserve the silent notification
         // so the user still sees that the prayer entered when they pick up their phone.
-        if (ctx != null && previousPlayback != null && previousPlayback.notificationId >= 0) {
-            val shouldCancelNotification = reason == EzanStopReason.USER_BUTTON ||
-                reason == EzanStopReason.VOLUME_KEY ||
-                reason == EzanStopReason.POWER_KEY ||
-                reason == EzanStopReason.FLIP_FACE_DOWN
-            if (shouldCancelNotification) {
-                runCatching {
-                    NotificationManagerCompat.from(ctx).cancel(previousPlayback.notificationId)
+        if (ctx != null) {
+            com.example.alarm.EzanPlaybackService.onPlaybackStopped(ctx, reason)
+            if (previousPlayback != null && previousPlayback.notificationId >= 0) {
+                val shouldCancelNotification = reason == EzanStopReason.USER_BUTTON ||
+                    reason == EzanStopReason.VOLUME_KEY ||
+                    reason == EzanStopReason.POWER_KEY ||
+                    reason == EzanStopReason.FLIP_FACE_DOWN
+                if (shouldCancelNotification) {
+                    runCatching {
+                        NotificationManagerCompat.from(ctx).cancel(previousPlayback.notificationId)
+                    }
                 }
             }
         }

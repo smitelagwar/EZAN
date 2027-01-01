@@ -60,11 +60,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -454,14 +456,8 @@ private fun LiveVakitHeroCard(
     fillHeight: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    val ticker = if (liveTickerFlow != null) {
-        liveTickerFlow.collectAsStateWithLifecycle().value
-    } else {
-        null
-    }
-    val countdown = ticker?.countdown ?: state.countdown
-    val fastingCountdown = if (ticker != null) ticker.fastingCountdown else state.fastingCountdown
-
+    // Delegate liveTickerFlow straight into VakitHeroCard's isolated HeroLiveCountdownSlot
+    // so the 664-line HeroCard container never recomposes every 1,000 ms.
     VakitHeroCard(
         city = state.selectedCity,
         todayTimes = state.todayTimes,
@@ -469,7 +465,7 @@ private fun LiveVakitHeroCard(
         selectedDayOffset = state.selectedHomeDayOffset,
         showDaySwitcher = state.preferences.showHomeDaySwitcher,
         onSelectDayOffset = onSelectDayOffset,
-        countdown = countdown,
+        countdown = state.countdown,
         cachedOfflineDaysCount = state.cachedOfflineDaysCount,
         isSyncing = state.isSyncing,
         onSelectCityClick = onSelectCityClick,
@@ -479,7 +475,8 @@ private fun LiveVakitHeroCard(
         onToggleMuteToday = onToggleMuteToday,
         isRamadanToday = state.isRamadanToday,
         isFastingViewActive = state.isFastingViewActive,
-        fastingCountdown = fastingCountdown,
+        fastingCountdown = state.fastingCountdown,
+        liveTickerFlow = liveTickerFlow,
         onToggleFastingQuickView = onToggleFastingQuickView,
         density = density,
         fillHeight = fillHeight,
@@ -717,56 +714,60 @@ private fun IosPrayerRow(
         modifier = modifier
             .heightIn(min = minRowHeight)
             .background(rowBg)
-            .drawBehind {
-                if (!isJustCalled) return@drawBehind
+            .drawWithCache {
                 val w = size.width
                 val h = size.height
-                if (w <= 1f || h <= 1f) return@drawBehind
-
-                val breathVal = breathPhaseState?.value ?: 0.5f
-                val shimmerVal = shimmerPhaseState?.value ?: -1f
-
-                // Subtle breathing warm-gold ambient glow
-                val extraGlowAlpha = (if (isDark) 0.08f else 0.07f) * breathVal
-                drawRect(
-                    brush = Brush.horizontalGradient(
+                if (!isJustCalled || w <= 1f || h <= 1f) {
+                    onDrawBehind {}
+                } else {
+                    val baseGlowBrush = Brush.horizontalGradient(
                         colors = listOf(
-                            activeGoldWashBase.copy(alpha = extraGlowAlpha * 1.4f),
-                            activeGoldWashBase.copy(alpha = extraGlowAlpha * 0.55f),
+                            activeGoldWashBase.copy(alpha = (if (isDark) 0.112f else 0.098f)),
+                            activeGoldWashBase.copy(alpha = (if (isDark) 0.044f else 0.038f)),
                             Color.Transparent
                         ),
                         startX = 0f,
                         endX = w
                     )
-                )
-
-                // Soft traveling golden sheen when rich motion is enabled
-                if (shimmerVal >= -0.35f) {
-                    val bandHalf = w * 0.24f
-                    val centerX = w * shimmerVal
-                    drawRect(
-                        brush = Brush.horizontalGradient(
-                            colors = listOf(
-                                Color.Transparent,
-                                activeGoldWashBase.copy(alpha = if (isDark) 0.11f else 0.09f),
-                                Color.Transparent
-                            ),
-                            startX = centerX - bandHalf,
-                            endX = centerX + bandHalf
-                        )
+                    val bandWidth = (w * 0.48f).coerceAtLeast(1f)
+                    val shimmerBrush = Brush.horizontalGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            activeGoldWashBase.copy(alpha = if (isDark) 0.11f else 0.09f),
+                            Color.Transparent
+                        ),
+                        startX = 0f,
+                        endX = bandWidth
                     )
-                }
+                    val barW = 3.5.dp.toPx()
+                    val barInsetV = 7.dp.toPx()
+                    val barHeight = (h - barInsetV * 2f).coerceAtLeast(8.dp.toPx())
+                    val barCorner = CornerRadius(barW, barW)
 
-                // Crisp glowing leading vertical accent bar
-                val barW = 3.5.dp.toPx()
-                val barInsetV = 7.dp.toPx()
-                val barHeight = (h - barInsetV * 2f).coerceAtLeast(8.dp.toPx())
-                drawRoundRect(
-                    color = activeGold.copy(alpha = 0.78f + 0.22f * breathVal),
-                    topLeft = Offset(0f, barInsetV),
-                    size = Size(barW, barHeight),
-                    cornerRadius = CornerRadius(barW, barW)
-                )
+                    onDrawBehind {
+                        val breathVal = breathPhaseState?.value ?: 0.5f
+                        val shimmerVal = shimmerPhaseState?.value ?: -1f
+
+                        // Subtle breathing warm-gold ambient glow (zero per-frame Brush allocation)
+                        drawRect(brush = baseGlowBrush, alpha = breathVal.coerceIn(0f, 1f))
+
+                        // Soft traveling golden sheen translated on GPU
+                        if (shimmerVal >= -0.35f) {
+                            val leftOffset = w * shimmerVal - bandWidth * 0.5f
+                            translate(left = leftOffset) {
+                                drawRect(brush = shimmerBrush, size = Size(bandWidth, h))
+                            }
+                        }
+
+                        // Crisp glowing leading vertical accent bar
+                        drawRoundRect(
+                            color = activeGold.copy(alpha = 0.78f + 0.22f * breathVal),
+                            topLeft = Offset(0f, barInsetV),
+                            size = Size(barW, barHeight),
+                            cornerRadius = barCorner
+                        )
+                    }
+                }
             }
             .combinedClickable(
                 onClick = onSingleTap,

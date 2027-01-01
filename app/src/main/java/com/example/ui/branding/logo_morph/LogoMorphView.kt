@@ -155,6 +155,27 @@ fun LogoMorphCanvas(
     useLustrousGradient: Boolean = false,
     shimmerPhase: Float = 0.28f
 ) {
+    LogoMorphCanvasDeferred(
+        sequence = sequence,
+        renderStateProvider = { renderState },
+        iconFillColor = iconFillColor,
+        logoSize = logoSize,
+        modifier = modifier,
+        useLustrousGradient = useLustrousGradient,
+        shimmerPhaseProvider = { shimmerPhase }
+    )
+}
+
+@Composable
+private fun LogoMorphCanvasDeferred(
+    sequence: PathMorphEngine.PrecomputedMorphSequence,
+    renderStateProvider: () -> MorphRenderState,
+    iconFillColor: Color,
+    logoSize: Dp,
+    modifier: Modifier = Modifier,
+    useLustrousGradient: Boolean = false,
+    shimmerPhaseProvider: () -> Float = { 0.28f }
+) {
     // Pre-allocated Path buffers (zero allocations per frame)
     val slotAPath = remember { Path() }
     val slotBPath = remember { Path() }
@@ -165,6 +186,8 @@ fun LogoMorphCanvas(
             .size(logoSize)
             .testTag("logo_morph_canvas")
     ) {
+        val renderState = renderStateProvider()
+        val shimmerPhase = shimmerPhaseProvider()
         val alpha = renderState.externalAlpha.coerceIn(0f, 1f)
         if (alpha <= 0.004f) return@Canvas
 
@@ -464,11 +487,11 @@ fun WelcomeLogoMorphLoop(
         }
     }
 
-    val floatOffsetDp: Float
-    val shimmerPhase: Float
+    val floatOffsetState: androidx.compose.runtime.State<Float>?
+    val shimmerPhaseState: androidx.compose.runtime.State<Float>?
     if (useLustrousGradient && !reducedCrossfadeOnly && !isLightweight) {
         val ambient = rememberInfiniteTransition(label = "welcome_logo_luxury")
-        val levitation by ambient.animateFloat(
+        floatOffsetState = ambient.animateFloat(
             initialValue = -3.2f,
             targetValue = 3.2f,
             animationSpec = infiniteRepeatable(
@@ -477,7 +500,7 @@ fun WelcomeLogoMorphLoop(
             ),
             label = "logo_levitation"
         )
-        val sheen by ambient.animateFloat(
+        shimmerPhaseState = ambient.animateFloat(
             initialValue = 0f,
             targetValue = 1f,
             animationSpec = infiniteRepeatable(
@@ -486,11 +509,9 @@ fun WelcomeLogoMorphLoop(
             ),
             label = "logo_sheen"
         )
-        floatOffsetDp = levitation
-        shimmerPhase = sheen
     } else {
-        floatOffsetDp = 0f
-        shimmerPhase = 0.32f
+        floatOffsetState = null
+        shimmerPhaseState = null
     }
 
     // State driven exclusively inside coroutine loop
@@ -562,27 +583,29 @@ fun WelcomeLogoMorphLoop(
     val loadedSeq = sequence
     Box(
         modifier = modifier.graphicsLayer {
-            translationY = floatOffsetDp.dp.toPx()
+            translationY = (floatOffsetState?.value ?: 0f).dp.toPx()
         },
         contentAlignment = Alignment.Center
     ) {
         if (loadedSeq != null) {
-            val raw = rawProgress.value
-            val eased = if (fromIndex == toIndex) 0f else activeEasing.transform(raw)
-            LogoMorphCanvas(
+            LogoMorphCanvasDeferred(
                 sequence = loadedSeq,
-                renderState = MorphRenderState(
-                    fromIndex = fromIndex,
-                    toIndex = toIndex,
-                    rawProgress = raw,
-                    easedProgress = eased,
-                    enableKineticBreath = !reducedCrossfadeOnly,
-                    externalAlpha = crossfadeAlpha.value
-                ),
+                renderStateProvider = {
+                    val raw = rawProgress.value
+                    val eased = if (fromIndex == toIndex) 0f else activeEasing.transform(raw)
+                    MorphRenderState(
+                        fromIndex = fromIndex,
+                        toIndex = toIndex,
+                        rawProgress = raw,
+                        easedProgress = eased,
+                        enableKineticBreath = !reducedCrossfadeOnly,
+                        externalAlpha = crossfadeAlpha.value
+                    )
+                },
                 iconFillColor = iconFillColor,
                 logoSize = logoSize,
                 useLustrousGradient = useLustrousGradient,
-                shimmerPhase = shimmerPhase
+                shimmerPhaseProvider = { shimmerPhaseState?.value ?: 0.32f }
             )
         } else {
             // Instant first-frame fallback while Dispatchers.Default prepares 64-pt cache (< 2ms)

@@ -20,8 +20,14 @@ class AutoSilentRestoreWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
-        PrayerAutoSilentManager.reconcileOnBootOrResume(applicationContext)
-        return Result.success()
+        return try {
+            PrayerAutoSilentManager.reconcileOnBootOrResume(applicationContext)
+            Result.success()
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            if (runAttemptCount < 2) Result.retry() else Result.failure()
+        }
     }
 
     companion object {

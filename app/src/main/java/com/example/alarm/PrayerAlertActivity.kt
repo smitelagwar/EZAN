@@ -99,8 +99,10 @@ class PrayerAlertActivity : ComponentActivity() {
             LaunchedEffect(isPlayingNow, lastStopReason, hadLiveSession) {
                 if (isPlayingNow) {
                     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    EzanAudioFocusPlayer.isAlertActivityKeepingScreenOn = true
                 } else {
                     window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    EzanAudioFocusPlayer.isAlertActivityKeepingScreenOn = false
                     if (lastStopReason == EzanStopReason.COMPLETED_NATURALLY) {
                         delay(NATURAL_COMPLETE_DISMISS_MS)
                         finishSilently()
@@ -147,11 +149,20 @@ class PrayerAlertActivity : ComponentActivity() {
         val recentlyCompleted = EzanAudioFocusPlayer.wasCompletedNaturallyWithin(2_500L)
         if (liveNow == null && !recentlyCompleted) {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            EzanAudioFocusPlayer.isAlertActivityKeepingScreenOn = false
             finishSilently()
+        } else if (liveNow != null) {
+            EzanAudioFocusPlayer.isAlertActivityKeepingScreenOn = true
         }
     }
 
+    override fun onPause() {
+        EzanAudioFocusPlayer.isAlertActivityKeepingScreenOn = false
+        super.onPause()
+    }
+
     override fun onDestroy() {
+        EzanAudioFocusPlayer.isAlertActivityKeepingScreenOn = false
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         super.onDestroy()
     }

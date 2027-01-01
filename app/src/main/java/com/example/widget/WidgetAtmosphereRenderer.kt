@@ -70,13 +70,15 @@ object WidgetAtmosphereRenderer {
         val canvas = Canvas(bitmap)
         val drawW = bitmap.width
         val drawH = bitmap.height
+        val drawScale = (drawW.toFloat() / w.toFloat()).coerceIn(0.25f, 1f)
+        val drawRadius = effectiveRadius * drawScale
         val palette = paletteFor(period)
         val clampedProgress = progress.coerceIn(0.04f, 0.97f)
 
         // Clip entire atmospheric hero to crisp rounded rectangle
         val clipRect = RectF(0f, 0f, drawW.toFloat(), drawH.toFloat())
         val clipPath = Path().apply {
-            addRoundRect(clipRect, effectiveRadius, effectiveRadius, Path.Direction.CW)
+            addRoundRect(clipRect, drawRadius, drawRadius, Path.Direction.CW)
         }
         canvas.save()
         canvas.clipPath(clipPath)
@@ -111,7 +113,7 @@ object WidgetAtmosphereRenderer {
         // 3. Contrast scrim for crisp readability across every period
         val scrimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = LinearGradient(
-                0f, 0f, 0f, h.toFloat(),
+                0f, 0f, 0f, drawH.toFloat(),
                 intArrayOf(
                     Color.argb(28, 0, 0, 0),
                     Color.argb(20, 0, 0, 0),
@@ -124,9 +126,9 @@ object WidgetAtmosphereRenderer {
         canvas.drawRect(clipRect, scrimPaint)
 
         // 4. Warm radial celestial glow
-        val glowCenterX = w * 0.5f
-        val glowCenterY = h * 0.42f
-        val glowRadius = w * 0.52f
+        val glowCenterX = drawW * 0.5f
+        val glowCenterY = drawH * 0.42f
+        val glowRadius = (drawW * 0.52f).coerceAtLeast(1f)
         val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = RadialGradient(
                 glowCenterX, glowCenterY, glowRadius,
@@ -150,15 +152,15 @@ object WidgetAtmosphereRenderer {
             Triple(0.92f, 0.44f, 1.0f)
         )
         for ((fx, fy, r) in stars) {
-            canvas.drawCircle(w * fx, h * fy, r, starPaint)
+            canvas.drawCircle(drawW * fx, drawH * fy, r * drawScale, starPaint)
         }
 
         // 6. Anti-aliased Celestial Horizon Progress Arc (Medium & Full-Screen widgets)
         if (drawCelestialArc) {
-            val arcMarginX = w * 0.13f
-            val arcW = w - arcMarginX * 2f
-            val arcH = (h * 0.22f).coerceIn(22f, 44f)
-            val arcTop = h * arcVerticalFraction - arcH * 0.55f
+            val arcMarginX = drawW * 0.13f
+            val arcW = (drawW - arcMarginX * 2f).coerceAtLeast(8f)
+            val arcH = (drawH * 0.22f).coerceIn(14f, 44f)
+            val arcTop = drawH * arcVerticalFraction - arcH * 0.55f
             val arcRect = RectF(arcMarginX, arcTop, arcMarginX + arcW, arcTop + arcH * 1.85f)
 
             val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -202,7 +204,7 @@ object WidgetAtmosphereRenderer {
             strokeWidth = 1.6f
         }
         val insetRect = RectF(0.8f, 0.8f, drawW - 0.8f, drawH - 0.8f)
-        canvas.drawRoundRect(insetRect, effectiveRadius, effectiveRadius, borderPaint)
+        canvas.drawRoundRect(insetRect, drawRadius, drawRadius, borderPaint)
 
         canvas.restore()
         return bitmap
@@ -220,12 +222,18 @@ object WidgetAtmosphereRenderer {
     ): Bitmap {
         val w = widthPx.coerceAtLeast(80)
         val h = heightPx.coerceAtLeast(6)
-        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val bmp = try {
+            Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        } catch (_: OutOfMemoryError) {
+            Bitmap.createBitmap((w / 2).coerceAtLeast(48), h.coerceAtLeast(6), Bitmap.Config.RGB_565)
+        }
+        val drawW = bmp.width
+        val drawH = bmp.height
         val canvas = Canvas(bmp)
         val accent = paletteFor(period).accent
         val clamped = progress.coerceIn(0.03f, 0.98f)
-        val cy = h / 2f
-        val trackHeight = (h * 0.44f).coerceAtLeast(3f)
+        val cy = drawH / 2f
+        val trackHeight = (drawH * 0.44f).coerceAtLeast(3f)
         val r = trackHeight / 2f
 
         val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -233,13 +241,13 @@ object WidgetAtmosphereRenderer {
             style = Paint.Style.FILL
         }
         canvas.drawRoundRect(
-            RectF(r, cy - r, w - r, cy + r),
+            RectF(r, cy - r, drawW - r, cy + r),
             r, r, trackPaint
         )
 
-        val minFillRight = (r * 2f).coerceAtMost(w.toFloat())
-        val maxFillRight = (w - r).coerceAtLeast(minFillRight)
-        val fillRight = (r + (w - 2f * r) * clamped).coerceIn(minFillRight, maxFillRight)
+        val minFillRight = (r * 2f).coerceAtMost(drawW.toFloat())
+        val maxFillRight = (drawW - r).coerceAtLeast(minFillRight)
+        val fillRight = (r + (drawW - 2f * r) * clamped).coerceIn(minFillRight, maxFillRight)
         val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = LinearGradient(
                 0f, 0f, fillRight, 0f,

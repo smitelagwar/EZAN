@@ -90,6 +90,9 @@ class VakitApplication : Application() {
         container = AppContainer(this)
         appScope.launch {
             runCatching {
+                com.example.ui.util.AppBrightnessController.warmup(this@VakitApplication)
+            }
+            runCatching {
                 com.example.alarm.PrayerAutoSilentManager.reconcileOnBootOrResume(this@VakitApplication)
             }
             runCatching {
@@ -108,7 +111,7 @@ class VakitApplication : Application() {
             appScope.launch {
                 runCatching { com.example.data.remote.SharedHttpClient.evictIdleConnections() }
             }
-            runCatching { com.example.ui.components.LiveMapTileCache.clearMemoryCache() }
+            runCatching { com.example.data.TurkeyBoundaryRepository.clearMemoryCaches() }
         }
     }
 }

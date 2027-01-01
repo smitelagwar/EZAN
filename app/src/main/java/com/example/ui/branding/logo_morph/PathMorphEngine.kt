@@ -116,7 +116,7 @@ object PathMorphEngine {
         val slotASegs = specs.map { parseSvgPath(it.slotAPathData, it.opticalDx, it.opticalDy) }
         val slotBSegs = specs.map { parseSvgPath(it.slotBPathData, it.opticalDx, it.opticalDy) }
         val coreSpec = LogoPaths.STEP_7_HILAL_KUBBE_CORE
-        val slotCSegs = parseSvgPath(coreSpec.slotCPathData!!, coreSpec.opticalDx, coreSpec.opticalDy)
+        val slotCSegs = parseSvgPath(coreSpec.slotCPathData.orEmpty(), coreSpec.opticalDx, coreSpec.opticalDy)
 
         val slotAPts = slotASegs.map { normalizeClockwise(resampleUniformArcLength(it, sampleCount)) }
         val slotBPts = slotBSegs.map { normalizeClockwise(resampleUniformArcLength(it, sampleCount)) }
@@ -267,6 +267,13 @@ object PathMorphEngine {
         var startY = 0f
         var activeCmd = ' '
 
+        fun nextFloatOrNull(): Float? {
+            if (i >= tokens.size) return null
+            val v = tokens[i].toFloatOrNull() ?: return null
+            i++
+            return if (v.isFinite()) v else null
+        }
+
         while (i < tokens.size) {
             val tok = tokens[i]
             if (tok.length == 1 && tok[0].isLetter()) {
@@ -282,8 +289,8 @@ object PathMorphEngine {
 
             when (activeCmd) {
                 'M' -> {
-                    val x = tokens[i++].toFloat()
-                    val y = tokens[i++].toFloat()
+                    val x = nextFloatOrNull() ?: break
+                    val y = nextFloatOrNull() ?: break
                     curX = x
                     curY = y
                     startX = x
@@ -292,29 +299,29 @@ object PathMorphEngine {
                     activeCmd = 'L'
                 }
                 'L' -> {
-                    val x = tokens[i++].toFloat()
-                    val y = tokens[i++].toFloat()
+                    val x = nextFloatOrNull() ?: break
+                    val y = nextFloatOrNull() ?: break
                     curX = x
                     curY = y
                     segments.add(SvgSegment.LineTo(x + offsetDx, y + offsetDy))
                 }
                 'H' -> {
-                    val x = tokens[i++].toFloat()
+                    val x = nextFloatOrNull() ?: break
                     curX = x
                     segments.add(SvgSegment.LineTo(x + offsetDx, curY + offsetDy))
                 }
                 'V' -> {
-                    val y = tokens[i++].toFloat()
+                    val y = nextFloatOrNull() ?: break
                     curY = y
                     segments.add(SvgSegment.LineTo(curX + offsetDx, y + offsetDy))
                 }
                 'C' -> {
-                    val x1 = tokens[i++].toFloat()
-                    val y1 = tokens[i++].toFloat()
-                    val x2 = tokens[i++].toFloat()
-                    val y2 = tokens[i++].toFloat()
-                    val x3 = tokens[i++].toFloat()
-                    val y3 = tokens[i++].toFloat()
+                    val x1 = nextFloatOrNull() ?: break
+                    val y1 = nextFloatOrNull() ?: break
+                    val x2 = nextFloatOrNull() ?: break
+                    val y2 = nextFloatOrNull() ?: break
+                    val x3 = nextFloatOrNull() ?: break
+                    val y3 = nextFloatOrNull() ?: break
                     curX = x3
                     curY = y3
                     segments.add(

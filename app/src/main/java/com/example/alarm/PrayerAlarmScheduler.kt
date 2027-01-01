@@ -16,8 +16,11 @@ import java.util.Calendar
 
 object PrayerAlarmScheduler {
 
+    const val ACTION_MUTE_EXPIRED_RESCHEDULE = "com.example.alarm.ACTION_MUTE_EXPIRED_RESCHEDULE"
+
     const val EXTRA_PRAYER_KEY = "extra_prayer_key"
     const val EXTRA_CITY_NAME = "extra_city_name"
+    const val EXTRA_CITY_CACHE_KEY = "extra_city_cache_key"
     const val EXTRA_PRAYER_TIME = "extra_prayer_time"
     const val EXTRA_IS_REMINDER = "extra_is_reminder"
     const val EXTRA_IS_FRIDAY_REMINDER = "extra_is_friday_reminder"
@@ -30,6 +33,7 @@ object PrayerAlarmScheduler {
     private const val REQUEST_CODE_FRIDAY_SILENT = 3501
     private const val REQUEST_CODE_ALARM_CLOCK_SHOW = 3502
     private const val REQUEST_CODE_SAHUR_ALARM = 3503
+    private const val REQUEST_CODE_MUTE_EXPIRED = 3504
 
     private const val NORMAL_FUTURE_BUFFER_MS = 500L
     private const val JUST_FIRED_SKIP_BUFFER_MS = 60_000L
@@ -83,14 +87,14 @@ object PrayerAlarmScheduler {
     ): Boolean {
         val alarmManager = context.getSystemService(AlarmManager::class.java) ?: return false
         val canExact = canScheduleExactAlarms(context)
-        val fingerprint = buildScheduleFingerprint(prefs, today, tomorrow, canExact)
+        val nowCal = (nowCalOverride?.clone() as? Calendar) ?: DiyanetPrayerCalculator.nowInTurkey()
+        val nowMillis = nowCal.timeInMillis
+        val fingerprint = buildScheduleFingerprint(prefs, today, tomorrow, canExact, nowMillis)
         if (!forceReschedule && nowCalOverride == null && fingerprint == lastScheduleFingerprint) {
             return false
         }
 
         val city = prefs.resolveSelectedCity(TurkeyCitiesData.findById(prefs.selectedCityId))
-        val nowCal = (nowCalOverride?.clone() as? Calendar) ?: DiyanetPrayerCalculator.nowInTurkey()
-        val nowMillis = nowCal.timeInMillis
 
         // Anchor date calendars strictly to today.dateIso / tomorrow.dateIso so midnight boundary races
         // can never combine yesterday's HH:mm strings with today's date (or vice versa).
@@ -99,6 +103,21 @@ object PrayerAlarmScheduler {
             add(Calendar.DAY_OF_YEAR, 1)
         }
         val mutedToday = prefs.isMutedToday(today.dateIso)
+
+        // Collect all pending prayer alarms first so only the single nearest primary wake alarm
+        // uses AlarmManager.setAlarmClock() (avoiding confusing status-bar alarm times & OEM throttles).
+        data class PlannedPrayerAlarm(
+            val requestCode: Int,
+            val triggerAtMillis: Long,
+            val prayerType: PrayerType,
+            val prayerTime: String,
+            val isReminder: Boolean,
+            val isFridayReminder: Boolean,
+            val isSahurAlarm: Boolean,
+            val reminderMinutes: Int
+        )
+
+        val plannedAlarms = mutableListOf<PlannedPrayerAlarm>()
 
         for (type in PrayerType.entries) {
             val config = prefs.alertConfigs[type] ?: continue
@@ -143,21 +162,20 @@ object PrayerAlarmScheduler {
                     triggerMillisFor(tomorrowCal, tomorrow.timeFor(type)) to tomorrow.timeFor(type)
                 }
 
-                scheduleSingle(
-                    context = context,
-                    alarmManager = alarmManager,
-                    requestCode = mainReqCode,
-                    triggerAtMillis = mainTrigger,
-                    canExact = canExact,
-                    useAlarmClock = prefs.useAlarmClockForPrayers,
-                    prayerType = type,
-                    cityName = city.displayName,
-                    prayerTime = mainTimeStr,
-                    isReminder = false,
-                    isFridayReminder = false,
-                    isSahurAlarm = false,
-                    reminderMinutes = 0
-                )
+                if (mainTrigger > 0L) {
+                    plannedAlarms.add(
+                        PlannedPrayerAlarm(
+                            requestCode = mainReqCode,
+                            triggerAtMillis = mainTrigger,
+                            prayerType = type,
+                            prayerTime = mainTimeStr,
+                            isReminder = false,
+                            isFridayReminder = false,
+                            isSahurAlarm = false,
+                            reminderMinutes = 0
+                        )
+                    )
+                }
             }
 
             // 2. Pre-prayer reminder alarm (independent of on-time alert; works even if on-time is off)
@@ -197,53 +215,130 @@ object PrayerAlarmScheduler {
                     }
                 }
 
-                scheduleSingle(
-                    context = context,
-                    alarmManager = alarmManager,
-                    requestCode = reminderReqCode,
-                    triggerAtMillis = remTrigger,
-                    canExact = canExact,
-                    useAlarmClock = prefs.useAlarmClockForPrayers,
-                    prayerType = type,
-                    cityName = city.displayName,
-                    prayerTime = remTimeStr,
-                    isReminder = true,
-                    isFridayReminder = false,
-                    isSahurAlarm = false,
-                    reminderMinutes = config.preReminderMinutes
+                if (remTrigger > 0L) {
+                    plannedAlarms.add(
+                        PlannedPrayerAlarm(
+                            requestCode = reminderReqCode,
+                            triggerAtMillis = remTrigger,
+                            prayerType = type,
+                            prayerTime = remTimeStr,
+                            isReminder = true,
+                            isFridayReminder = false,
+                            isSahurAlarm = false,
+                            reminderMinutes = config.preReminderMinutes
+                        )
+                    )
+                }
+            }
+        }
+
+        // Dedicated Sahur wake-up alarm (45–60 min before İmsak)
+        cancelAlarm(context, alarmManager, REQUEST_CODE_SAHUR_ALARM)
+        if (prefs.sahurAlarmEnabled && prefs.sahurAlarmMinutesBeforeImsak > 0) {
+            val offsetMs = prefs.sahurAlarmMinutesBeforeImsak * 60_000L
+            val todaySahurTrigger = triggerMillisFor(todayBaseCal, today.imsak) - offsetMs
+            val suppressSahurToday = mutedToday || prefs.isPrayerSuppressedAt(
+                type = PrayerType.IMSAK,
+                triggerDateIso = today.dateIso,
+                triggerMillis = todaySahurTrigger,
+                todayIso = today.dateIso
+            )
+            val sahurBufferMs = if (justFiredKey == "sahur") JUST_FIRED_SKIP_BUFFER_MS else NORMAL_FUTURE_BUFFER_MS
+            val (triggerAt, imsakTime) = if (!suppressSahurToday && todaySahurTrigger > nowMillis + sahurBufferMs) {
+                todaySahurTrigger to today.imsak
+            } else {
+                (triggerMillisFor(tomorrowCal, tomorrow.imsak) - offsetMs) to tomorrow.imsak
+            }
+            if (triggerAt > 0L) {
+                plannedAlarms.add(
+                    PlannedPrayerAlarm(
+                        requestCode = REQUEST_CODE_SAHUR_ALARM,
+                        triggerAtMillis = triggerAt,
+                        prayerType = PrayerType.IMSAK,
+                        prayerTime = imsakTime,
+                        isReminder = false,
+                        isFridayReminder = false,
+                        isSahurAlarm = true,
+                        reminderMinutes = prefs.sahurAlarmMinutesBeforeImsak
+                    )
                 )
             }
         }
 
-        // Schedule dedicated Sahur wake-up alarm (45–60 min before İmsak)
-        scheduleSahurAlarm(
-            context = context,
-            alarmManager = alarmManager,
-            prefs = prefs,
-            city = city,
-            today = today,
-            tomorrow = tomorrow,
-            nowCal = todayBaseCal,
-            tomorrowCal = tomorrowCal,
-            nowMillis = nowMillis,
-            mutedToday = mutedToday,
-            canExact = canExact,
-            futureBufferMs = if (justFiredKey == "sahur") JUST_FIRED_SKIP_BUFFER_MS else NORMAL_FUTURE_BUFFER_MS
-        )
+        // Dedicated Friday (Cuma) special pre-reminder alarm (respects timed mute too!)
+        cancelAlarm(context, alarmManager, REQUEST_CODE_FRIDAY_REMINDER)
+        if (prefs.fridayReminderEnabled && prefs.fridayReminderMinutes > 0) {
+            val offsetMs = prefs.fridayReminderMinutes * 60_000L
+            val todayFridayRemTrigger = triggerMillisFor(todayBaseCal, today.ogle) - offsetMs
+            val suppressFridayToday = mutedToday || prefs.isPrayerSuppressedAt(
+                type = PrayerType.OGLE,
+                triggerDateIso = today.dateIso,
+                triggerMillis = todayFridayRemTrigger,
+                todayIso = today.dateIso
+            )
+            val fridayBufferMs = if (justFiredKey == "friday") JUST_FIRED_SKIP_BUFFER_MS else NORMAL_FUTURE_BUFFER_MS
+            val (triggerAt, ogleTime) = resolveNextFridayTrigger(
+                city = city,
+                today = today,
+                tomorrow = tomorrow,
+                nowCal = todayBaseCal,
+                nowMillis = nowMillis,
+                temkinOffsetMinutes = prefs.temkinOffsetMinutes,
+                deltaMillisFromOgle = -offsetMs,
+                skipToday = suppressFridayToday,
+                futureBufferMs = fridayBufferMs
+            )
+            if (triggerAt > 0L) {
+                plannedAlarms.add(
+                    PlannedPrayerAlarm(
+                        requestCode = REQUEST_CODE_FRIDAY_REMINDER,
+                        triggerAtMillis = triggerAt,
+                        prayerType = PrayerType.OGLE,
+                        prayerTime = ogleTime,
+                        isReminder = true,
+                        isFridayReminder = true,
+                        isSahurAlarm = false,
+                        reminderMinutes = prefs.fridayReminderMinutes
+                    )
+                )
+            }
+        }
 
-        // Schedule dedicated Friday (Cuma) special pre-reminder alarm
-        scheduleFridaySpecialReminder(
+        // Promote ONLY the single nearest upcoming primary/sahur alarm (or nearest overall if only reminders exist)
+        // to AlarmManager.setAlarmClock(); schedule all subsequent slots with setExactAndAllowWhileIdle.
+        val nearestPrimaryReqCode = plannedAlarms
+            .filter { !it.isReminder || it.isSahurAlarm }
+            .minByOrNull { it.triggerAtMillis }
+            ?.requestCode
+            ?: plannedAlarms.minByOrNull { it.triggerAtMillis }?.requestCode
+
+        for (item in plannedAlarms) {
+            scheduleSingle(
+                context = context,
+                alarmManager = alarmManager,
+                requestCode = item.requestCode,
+                triggerAtMillis = item.triggerAtMillis,
+                canExact = canExact,
+                useAlarmClock = prefs.useAlarmClockForPrayers && item.requestCode == nearestPrimaryReqCode,
+                prayerType = item.prayerType,
+                cityName = city.displayName,
+                cityCacheKey = city.cacheKey,
+                prayerTime = item.prayerTime,
+                isReminder = item.isReminder,
+                isFridayReminder = item.isFridayReminder,
+                isSahurAlarm = item.isSahurAlarm,
+                reminderMinutes = item.reminderMinutes
+            )
+        }
+
+        // If a timed mute (mutedUntilEpochMillis) is active in the future, arm a dedicated
+        // wake-up alarm right when it expires so remaining prayers for the day automatically re-arm.
+        scheduleMuteExpiryAlarm(
             context = context,
             alarmManager = alarmManager,
-            prefs = prefs,
-            city = city,
-            today = today,
-            tomorrow = tomorrow,
-            nowCal = todayBaseCal,
+            mutedUntilEpochMillis = prefs.mutedUntilEpochMillis,
             nowMillis = nowMillis,
-            mutedToday = mutedToday,
-            canExact = canExact,
-            futureBufferMs = if (justFiredKey == "friday") JUST_FIRED_SKIP_BUFFER_MS else NORMAL_FUTURE_BUFFER_MS
+            canExact = canExact
         )
 
         // Schedule or cancel automatic phone silencing for daily prayers + separate Friday Cuma silent option
@@ -262,6 +357,8 @@ object PrayerAlarmScheduler {
             justFiredSilentKey = justFiredSilentKey
         )
 
+        DirectBootAlarmMirror.persistSnapshot(context, prefs, today, tomorrow)
+
         lastScheduleFingerprint = fingerprint
         return true
     }
@@ -270,12 +367,14 @@ object PrayerAlarmScheduler {
         prefs: UserPreferences,
         today: DailyPrayerTimes,
         tomorrow: DailyPrayerTimes,
-        canExact: Boolean
+        canExact: Boolean,
+        nowMillis: Long
     ): String {
         val alertSig = PrayerType.entries.joinToString(";") { t ->
             val c = prefs.alertConfigs[t]
             "${t.key}:${c?.alertMode?.key}:${c?.soundId}:${c?.customRingtoneUri.orEmpty()}:${c?.preReminderMinutes}:${c?.preReminderMode?.key}:${c?.preReminderSoundId}"
         }
+        val isCurrentlyTimedMuted = prefs.mutedUntilEpochMillis > nowMillis
         return listOf(
             prefs.selectedCityId,
             prefs.selectedDistrictName,
@@ -294,6 +393,7 @@ object PrayerAlarmScheduler {
             prefs.fridayAutoSilentDurationMinutes,
             prefs.mutedUntilDateIso.orEmpty(),
             prefs.mutedUntilEpochMillis,
+            isCurrentlyTimedMuted,
             prefs.skippedPrayersDateIso.orEmpty(),
             prefs.skippedPrayersToday.joinToString(",") { it.key },
             prefs.sahurAlarmEnabled,
@@ -318,99 +418,47 @@ object PrayerAlarmScheduler {
         ).joinToString("|")
     }
 
-    private fun scheduleSahurAlarm(
+    private fun scheduleMuteExpiryAlarm(
         context: Context,
         alarmManager: AlarmManager,
-        prefs: UserPreferences,
-        city: com.example.model.TurkishCity,
-        today: DailyPrayerTimes,
-        tomorrow: DailyPrayerTimes,
-        nowCal: Calendar,
-        tomorrowCal: Calendar,
+        mutedUntilEpochMillis: Long,
         nowMillis: Long,
-        mutedToday: Boolean,
-        canExact: Boolean,
-        futureBufferMs: Long = NORMAL_FUTURE_BUFFER_MS
+        canExact: Boolean
     ) {
-        cancelAlarm(context, alarmManager, REQUEST_CODE_SAHUR_ALARM)
-        if (!prefs.sahurAlarmEnabled || prefs.sahurAlarmMinutesBeforeImsak <= 0) return
-
-        val offsetMs = prefs.sahurAlarmMinutesBeforeImsak * 60_000L
-        val todaySahurTrigger = triggerMillisFor(nowCal, today.imsak) - offsetMs
-        val suppressSahurToday = mutedToday || prefs.isPrayerSuppressedAt(
-            type = PrayerType.IMSAK,
-            triggerDateIso = today.dateIso,
-            triggerMillis = todaySahurTrigger,
-            todayIso = today.dateIso
-        )
-        val (triggerAt, imsakTime) = if (!suppressSahurToday && todaySahurTrigger > nowMillis + futureBufferMs) {
-            todaySahurTrigger to today.imsak
-        } else {
-            (triggerMillisFor(tomorrowCal, tomorrow.imsak) - offsetMs) to tomorrow.imsak
+        val cancelIntent = Intent(context, PrayerAlarmReceiver::class.java).apply {
+            action = ACTION_MUTE_EXPIRED_RESCHEDULE
         }
-
-        scheduleSingle(
-            context = context,
-            alarmManager = alarmManager,
-            requestCode = REQUEST_CODE_SAHUR_ALARM,
-            triggerAtMillis = triggerAt,
-            canExact = canExact,
-            useAlarmClock = prefs.useAlarmClockForPrayers,
-            prayerType = PrayerType.IMSAK,
-            cityName = city.displayName,
-            prayerTime = imsakTime,
-            isReminder = false,
-            isFridayReminder = false,
-            isSahurAlarm = true,
-            reminderMinutes = prefs.sahurAlarmMinutesBeforeImsak
+        val existingPi = PendingIntent.getBroadcast(
+            context,
+            REQUEST_CODE_MUTE_EXPIRED,
+            cancelIntent,
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
         )
+        if (existingPi != null) {
+            runCatching { alarmManager.cancel(existingPi) }
+            runCatching { existingPi.cancel() }
+        }
+        if (mutedUntilEpochMillis <= nowMillis + 1_000L) return
+
+        val triggerAt = mutedUntilEpochMillis + 1_500L
+        val pi = PendingIntent.getBroadcast(
+            context,
+            REQUEST_CODE_MUTE_EXPIRED,
+            cancelIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        runCatching {
+            if (canExact) {
+                alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+            } else {
+                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+            }
+        }.onFailure {
+            runCatching { alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi) }
+        }
     }
 
-    private fun scheduleFridaySpecialReminder(
-        context: Context,
-        alarmManager: AlarmManager,
-        prefs: UserPreferences,
-        city: com.example.model.TurkishCity,
-        today: DailyPrayerTimes,
-        tomorrow: DailyPrayerTimes,
-        nowCal: Calendar,
-        nowMillis: Long,
-        mutedToday: Boolean,
-        canExact: Boolean,
-        futureBufferMs: Long = NORMAL_FUTURE_BUFFER_MS
-    ) {
-        cancelAlarm(context, alarmManager, REQUEST_CODE_FRIDAY_REMINDER)
-        if (!prefs.fridayReminderEnabled || prefs.fridayReminderMinutes <= 0) return
 
-        val offsetMs = prefs.fridayReminderMinutes * 60_000L
-        val (triggerAt, ogleTime) = resolveNextFridayTrigger(
-            city = city,
-            today = today,
-            tomorrow = tomorrow,
-            nowCal = nowCal,
-            nowMillis = nowMillis,
-            temkinOffsetMinutes = prefs.temkinOffsetMinutes,
-            deltaMillisFromOgle = -offsetMs,
-            skipToday = mutedToday,
-            futureBufferMs = futureBufferMs
-        )
-
-        scheduleSingle(
-            context = context,
-            alarmManager = alarmManager,
-            requestCode = REQUEST_CODE_FRIDAY_REMINDER,
-            triggerAtMillis = triggerAt,
-            canExact = canExact,
-            useAlarmClock = prefs.useAlarmClockForPrayers,
-            prayerType = PrayerType.OGLE,
-            cityName = city.displayName,
-            prayerTime = ogleTime,
-            isReminder = true,
-            isFridayReminder = true,
-            isSahurAlarm = false,
-            reminderMinutes = prefs.fridayReminderMinutes
-        )
-    }
 
     private fun scheduleAutoSilentAlarms(
         context: Context,
@@ -631,6 +679,7 @@ object PrayerAlarmScheduler {
         isFridaySilent: Boolean,
         prayerKey: String
     ) {
+        if (triggerAtMillis <= 0L) return
         val intent = Intent(context, PrayerAutoSilentReceiver::class.java).apply {
             action = PrayerAutoSilentManager.ACTION_START_SILENT
             putExtra(PrayerAutoSilentManager.EXTRA_SILENT_DURATION_MINUTES, durationMinutes)
@@ -684,12 +733,14 @@ object PrayerAlarmScheduler {
         useAlarmClock: Boolean,
         prayerType: PrayerType,
         cityName: String,
+        cityCacheKey: String,
         prayerTime: String,
         isReminder: Boolean,
         isFridayReminder: Boolean,
         isSahurAlarm: Boolean,
         reminderMinutes: Int
     ) {
+        if (triggerAtMillis <= 0L) return
         val scheduledCal = Calendar.getInstance(DiyanetPrayerCalculator.turkeyTimeZone).apply {
             timeInMillis = triggerAtMillis
         }
@@ -701,6 +752,7 @@ object PrayerAlarmScheduler {
         val intent = Intent(context, PrayerAlarmReceiver::class.java).apply {
             putExtra(EXTRA_PRAYER_KEY, prayerType.key)
             putExtra(EXTRA_CITY_NAME, cityName)
+            putExtra(EXTRA_CITY_CACHE_KEY, cityCacheKey)
             putExtra(EXTRA_PRAYER_TIME, prayerTime)
             putExtra(EXTRA_IS_REMINDER, isReminder)
             putExtra(EXTRA_IS_FRIDAY_REMINDER, isFridayReminder)
@@ -781,10 +833,13 @@ object PrayerAlarmScheduler {
         }
     }
 
-    private fun triggerMillisFor(baseCal: Calendar, hhmm: String): Long {
-        val parts = hhmm.take(5).split(":")
-        val h = parts.getOrNull(0)?.toIntOrNull() ?: 0
-        val m = parts.getOrNull(1)?.toIntOrNull() ?: 0
+    internal fun triggerMillisFor(baseCal: Calendar, hhmm: String): Long {
+        val parts = hhmm.trim().split(":")
+        val h = parts.getOrNull(0)?.toIntOrNull()
+        val m = parts.getOrNull(1)?.take(2)?.toIntOrNull()
+        if (h == null || m == null || h !in 0..23 || m !in 0..59) {
+            return 0L
+        }
         val cal = (baseCal.clone() as Calendar).apply {
             set(Calendar.HOUR_OF_DAY, h)
             set(Calendar.MINUTE, m)

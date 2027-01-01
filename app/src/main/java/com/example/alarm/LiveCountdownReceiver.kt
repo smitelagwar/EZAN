@@ -117,9 +117,11 @@ class LiveCountdownReceiver : BroadcastReceiver() {
                             return@launch
                         }
                         val now = DiyanetPrayerCalculator.nowInTurkey()
+                        var muteJustExpired = false
                         if (prefs.mutedUntilEpochMillis > 0L && now.timeInMillis >= prefs.mutedUntilEpochMillis) {
                             container.preferencesRepository.setMutedUntilEpochMillis(0L)
                             prefs = prefs.copy(mutedUntilEpochMillis = 0L)
+                            muteJustExpired = true
                         }
                         val city = prefs.resolveSelectedCity(TurkeyCitiesData.findById(prefs.selectedCityId))
                         val tomorrow = (now.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 1) }
@@ -137,6 +139,18 @@ class LiveCountdownReceiver : BroadcastReceiver() {
                             dayOfMonth = tomorrow.get(Calendar.DAY_OF_MONTH),
                             temkinOffsetMinutes = prefs.temkinOffsetMinutes
                         )
+                        if (muteJustExpired) {
+                            PrayerAlarmScheduler.invalidateScheduleCache()
+                            PrayerAlarmScheduler.scheduleUpcomingAlarms(
+                                context = context,
+                                prefs = prefs,
+                                today = todayTimes,
+                                tomorrow = tomorrowTimes,
+                                forceReschedule = true,
+                                nowCalOverride = now
+                            )
+                            VakitWidgetProvider.requestUpdateAll(context)
+                        }
                         LiveCountdownNotificationHelper.syncNotification(
                             context = context,
                             prefs = prefs,

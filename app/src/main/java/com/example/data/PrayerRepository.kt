@@ -19,6 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -79,11 +80,25 @@ class PrayerRepository(
                 }
                 result
             }
+        }.catch { t ->
+            if (t is CancellationException) throw t
+            emit(
+                DiyanetPrayerCalculator.calculateMonth(
+                    city = city,
+                    year = year,
+                    month1Based = month1Based,
+                    extraTemkinMinutes = temkinOffsetMinutes
+                )
+            )
         }.flowOn(Dispatchers.Default)
     }
 
     fun observeUpcomingCachedDaysCount(city: TurkishCity, fromDateIso: String): Flow<Int> =
         dao.observeUpcomingSyncedDaysCount(city.cacheKey, fromDateIso)
+            .catch { t ->
+                if (t is CancellationException) throw t
+                emit(0)
+            }
 
     fun observeCacheDiagnostics(
         city: TurkishCity,
@@ -107,6 +122,9 @@ class PrayerRepository(
             estimatedStorageBytes = rawSize,
             lastSyncedAtMillis = maxOf(stats.lastUpdatedAt, lastBackgroundSyncMillis)
         )
+    }.catch { t ->
+        if (t is CancellationException) throw t
+        emit(CacheDiagnostics(lastSyncedAtMillis = lastBackgroundSyncMillis))
     }
 
     suspend fun getDayImmediate(
@@ -117,7 +135,7 @@ class PrayerRepository(
         temkinOffsetMinutes: Int
     ): DailyPrayerTimes = withContext(Dispatchers.IO) {
         val iso = DiyanetPrayerCalculator.formatIsoDate(year, month1Based, dayOfMonth)
-        val cached = dao.getByDate(city.cacheKey, iso)
+        val cached = runCatchingCancellable { dao.getByDate(city.cacheKey, iso) }.getOrNull()
         if (cached != null && cached.isOnlineSynced) {
             applyUserOffset(cached.toModel(), temkinOffsetMinutes)
         } else {
@@ -140,35 +158,35 @@ class PrayerRepository(
             cutoffCal.get(Calendar.MONTH) + 1,
             cutoffCal.get(Calendar.DAY_OF_MONTH)
         )
-        dao.deleteOlderThan(cutoffIso)
+        runCatchingCancellable { dao.deleteOlderThan(cutoffIso) }.getOrDefault(0)
     }
 
     /**
      * Immediately removes cached prayer times for all cities other than [activeCacheKey].
      */
     suspend fun retainOnlyCity(activeCacheKey: String): Int = withContext(Dispatchers.IO) {
-        dao.deleteOtherCities(activeCacheKey)
+        runCatchingCancellable { dao.deleteOtherCities(activeCacheKey) }.getOrDefault(0)
     }
 
     /**
      * Clears all locally cached prayer times (manual user clear or app reset).
      */
     suspend fun clearAllPrayerCache(): Int = withContext(Dispatchers.IO) {
-        dao.clearAllPrayerTimes()
+        runCatchingCancellable { dao.clearAllPrayerTimes() }.getOrDefault(0)
     }
 
     /**
      * Deletes only the 30-day official Diyanet rows while preserving any annual cache rows.
      */
     suspend fun clearOfficial30DayCache(): Int = withContext(Dispatchers.IO) {
-        dao.deleteBySource(PrayerDataSource.DIYANET_OFFICIAL.key)
+        runCatchingCancellable { dao.deleteBySource(PrayerDataSource.DIYANET_OFFICIAL.key) }.getOrDefault(0)
     }
 
     /**
      * Deletes only the annual (12-month) offline cache rows while preserving official 30-day Diyanet rows.
      */
     suspend fun clearAnnualCache(): Int = withContext(Dispatchers.IO) {
-        dao.deleteBySource(PrayerDataSource.ALADHAN_DIYANET.key)
+        runCatchingCancellable { dao.deleteBySource(PrayerDataSource.ALADHAN_DIYANET.key) }.getOrDefault(0)
     }
 
     /**
@@ -180,7 +198,7 @@ class PrayerRepository(
         withContext(Dispatchers.IO) {
             val resolvedSehirId = resolveDiyanetSehirId(province)
             val diyanetEntities: List<DiyanetDistrictEntity> = if (!resolvedSehirId.isNullOrBlank()) {
-                val cached = dao.getDistrictsForProvince(resolvedSehirId)
+                val cached = runCatchingCancellable { dao.getDistrictsForProvince(resolvedSehirId) }.getOrDefault(emptyList())
                 if (cached.isNotEmpty()) {
                     cached
                 } else {
@@ -199,7 +217,7 @@ class PrayerRepository(
                                 normalizedName = TurkeyCitiesData.normalizeTurkish(pretty)
                             )
                         }
-                        dao.upsertDistricts(entities)
+                        runCatchingCancellable { dao.upsertDistricts(entities) }
                         entities
                     } else {
                         emptyList()
@@ -235,7 +253,7 @@ class PrayerRepository(
             )
 
             if (pruneOtherCities) {
-                dao.deleteOtherCities(enrichedCity.cacheKey)
+                runCatchingCancellable { dao.deleteOtherCities(enrichedCity.cacheKey) }
             }
 
             val result = syncAtLeast30DaysForLocation(enrichedCity)
@@ -283,12 +301,12 @@ class PrayerRepository(
                                     ?: fallbackMeta.gregorianDisplay,
                                 hijriDisplay = dto.hicriTarihUzun?.takeIf { it.isNotBlank() }
                                     ?: fallbackMeta.hijriDisplay,
-                                imsak = sanitizeTime(dto.imsak),
-                                gunes = sanitizeTime(dto.gunes),
-                                ogle = sanitizeTime(dto.ogle),
-                                ikindi = sanitizeTime(dto.ikindi),
-                                aksam = sanitizeTime(dto.aksam),
-                                yatsi = sanitizeTime(dto.yatsi),
+                                imsak = sanitizeTime(dto.imsak, fallbackMeta.imsak),
+                                gunes = sanitizeTime(dto.gunes, fallbackMeta.gunes),
+                                ogle = sanitizeTime(dto.ogle, fallbackMeta.ogle),
+                                ikindi = sanitizeTime(dto.ikindi, fallbackMeta.ikindi),
+                                aksam = sanitizeTime(dto.aksam, fallbackMeta.aksam),
+                                yatsi = sanitizeTime(dto.yatsi, fallbackMeta.yatsi),
                                 isOnlineSynced = true,
                                 source = PrayerDataSource.DIYANET_OFFICIAL.key,
                                 updatedAtMillis = nowMillis
@@ -473,6 +491,11 @@ class PrayerRepository(
             .calculateMonth(city, year, month1Based, 0)
             .associateBy { it.dateIso }
         val nowMillis = System.currentTimeMillis()
+        val monthPrefix = String.format(Locale.US, "%04d-%02d", year, month1Based)
+        // Single batch SQLite query replaces 30x per-day N+1 reads
+        val officialDateSet = runCatchingCancellable {
+            dao.getOfficialDateIsosForMonth(city.cacheKey, monthPrefix).toHashSet()
+        }.getOrDefault(emptySet())
 
         val entities = response.data.mapNotNull { dayData ->
             val parts = dayData.date.gregorian.date.split("-")
@@ -484,8 +507,7 @@ class PrayerRepository(
             val meta = offlineDays[iso] ?: DiyanetPrayerCalculator.calculateDay(city, yyyy, mm, dd, 0)
 
             // Never downgrade an official Diyanet day to AlAdhan estimate
-            val existing = dao.getByDate(city.cacheKey, iso)
-            if (existing != null && existing.source == PrayerDataSource.DIYANET_OFFICIAL.key) {
+            if (iso in officialDateSet) {
                 return@mapNotNull null
             }
 
@@ -494,26 +516,26 @@ class PrayerRepository(
                 dateIso = iso,
                 gregorianDisplay = meta.gregorianDisplay,
                 hijriDisplay = meta.hijriDisplay,
-                imsak = sanitizeTime(dayData.timings.fajr),
-                gunes = sanitizeTime(dayData.timings.sunrise),
-                ogle = sanitizeTime(dayData.timings.dhuhr),
-                ikindi = sanitizeTime(dayData.timings.asr),
-                aksam = sanitizeTime(dayData.timings.maghrib),
-                yatsi = sanitizeTime(dayData.timings.isha),
+                imsak = sanitizeTime(dayData.timings.fajr, meta.imsak),
+                gunes = sanitizeTime(dayData.timings.sunrise, meta.gunes),
+                ogle = sanitizeTime(dayData.timings.dhuhr, meta.ogle),
+                ikindi = sanitizeTime(dayData.timings.asr, meta.ikindi),
+                aksam = sanitizeTime(dayData.timings.maghrib, meta.aksam),
+                yatsi = sanitizeTime(dayData.timings.isha, meta.yatsi),
                 isOnlineSynced = true,
                 source = PrayerDataSource.ALADHAN_DIYANET.key,
                 updatedAtMillis = nowMillis
             )
         }
         if (entities.isNotEmpty()) {
-            dao.upsertAll(entities)
+            runCatchingCancellable { dao.upsertAll(entities) }
         }
         return entities.size
     }
 
     private suspend fun resolveDiyanetSehirId(province: TurkishCity): String? {
         val normTarget = TurkeyCitiesData.normalizeTurkish(province.province)
-        var cachedProvinces = dao.getAllProvinces()
+        var cachedProvinces = runCatchingCancellable { dao.getAllProvinces() }.getOrDefault(emptyList())
         if (cachedProvinces.isEmpty()) {
             val remote = runCatchingCancellable {
                 ApiRetryPolicy.executeWithRetry(delayFn = retryDelayFn) {
@@ -529,7 +551,7 @@ class PrayerRepository(
                         normalizedName = TurkeyCitiesData.normalizeTurkish(pretty)
                     )
                 }
-                dao.upsertProvinces(entities)
+                runCatchingCancellable { dao.upsertProvinces(entities) }
                 cachedProvinces = entities
             }
         }
@@ -577,9 +599,15 @@ class PrayerRepository(
         )
     }
 
-    private fun sanitizeTime(raw: String): String {
+    internal fun sanitizeTime(raw: String, fallback: String = "00:00"): String {
         val clean = raw.substringBefore(" ").trim()
-        return if (clean.length >= 5) clean.take(5) else "00:00"
+        val parts = clean.split(":")
+        val h = parts.getOrNull(0)?.toIntOrNull()
+        val m = parts.getOrNull(1)?.take(2)?.toIntOrNull()
+        if (h == null || m == null || h !in 0..23 || m !in 0..59) {
+            return fallback
+        }
+        return String.format(Locale.US, "%02d:%02d", h, m)
     }
 
     private inline fun <T> runCatchingCancellable(block: () -> T): Result<T> = try {
