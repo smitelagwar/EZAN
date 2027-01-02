@@ -38,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -45,6 +46,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.alarm.LiveCapsulePlatformHelper
+import com.example.alarm.LiveCapsuleVendor
 import com.example.alarm.LiveCountdownNotificationHelper
 import com.example.domain.DiyanetPrayerCalculator
 import com.example.model.LiveNotificationStyle
@@ -173,9 +176,13 @@ private fun LiveNotificationControlsList(
     modifier: Modifier = Modifier
 ) {
     val prefs = state.preferences
+    val context = LocalContext.current
     val green = vakitSuccessGreen()
     val animLevel = LocalAnimationLevel.current
     val supportsAndroid16 = LiveCountdownNotificationHelper.supportsAndroid16LiveUpdates()
+    val capsuleProfile = state.liveCapsuleProfile
+    val isXiaomiDevice = state.isXiaomiHyperOsDevice ||
+        capsuleProfile.vendor == LiveCapsuleVendor.XIAOMI_HYPEROS
 
     LazyColumn(
         modifier = modifier.testTag("settings_live_notification_page"),
@@ -319,18 +326,18 @@ private fun LiveNotificationControlsList(
             }
         }
 
-        // 3. STATUS BAR LIVE CHIP (ANDROID 16)
+        // 3. UNIVERSAL STATUS BAR LIVE CHIP & OEM CAPSULES (ANDROID 16 / NOW BAR / HYPER ISLAND / LIVE ALERTS / FLUID CLOUD / ORIGIN ISLAND / MAGIC CAPSULE)
         item(key = "live_notif_android16_group") {
             Column(modifier = Modifier.fillMaxWidth()) {
-                SettingsSectionHeader("Durum Çubuğu")
+                SettingsSectionHeader(capsuleProfile.sectionHeader)
                 SettingsGroupCard {
                     SettingsSwitchRow(
                         iconRes = R.drawable.ic_vakit_sparkle,
-                        title = "Durum Çubuğu Canlı Çipi",
+                        title = capsuleProfile.toggleTitle,
                         subtitle = if (prefs.liveNotificationStyle != LiveNotificationStyle.PROGRESS) {
-                            "Ekranın en üstünde saatin yanında küçük kalan süre kapsülü gösterir · İlerleme görünümünde çalışır"
+                            "${capsuleProfile.featureName} kapsülünde kalan süreyi gösterir · Açıldığında İlerleme görünümüne geçer"
                         } else {
-                            "Ekranın en üstünde saatin yanında kalan süreyi küçük kapsül olarak gösterir (Android 16+)"
+                            capsuleProfile.toggleActiveSubtitle
                         },
                         checked = prefs.liveNotificationPromotedEnabled,
                         onCheckedChange = onToggleLiveNotificationPromoted,
@@ -341,8 +348,8 @@ private fun LiveNotificationControlsList(
                         SettingsDivider(insetToText = true)
                         SettingsActionRow(
                             iconRes = R.drawable.ic_vakit_bell,
-                            title = "Canlı Çip İzni",
-                            subtitle = "Sistem ayarından canlı güncelleme iznini aç",
+                            title = "Canlı Güncellemeler İzni",
+                            subtitle = "${capsuleProfile.featureName} kapsülünün görünmesi için sistem ayarından Canlı Güncellemeler iznini açın",
                             onClick = onOpenLiveUpdateSettings,
                             testTag = "open_promoted_settings_button"
                         )
@@ -362,11 +369,62 @@ private fun LiveNotificationControlsList(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = "Canlı çip izni açık",
+                                text = "Android 16 Canlı Güncellemeler izni açık",
                                 style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
                                 color = green
                             )
                         }
+                    }
+
+                    if (isXiaomiDevice && state.canShowHyperOsFocus) {
+                        SettingsDivider(insetToText = true)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = SettingsGrid.CardHorizontal, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_vakit_check),
+                                contentDescription = null,
+                                tint = green,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Hyper Island / Odak Bildirimleri açık",
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                color = green
+                            )
+                        }
+                    }
+
+                    if (capsuleProfile.hasNativeOemCapsuleName) {
+                        SettingsDivider(insetToText = true)
+                        SettingsActionRow(
+                            iconRes = R.drawable.ic_vakit_phone,
+                            title = capsuleProfile.settingsButtonTitle,
+                            subtitle = capsuleProfile.oemGuidanceNote,
+                            onClick = {
+                                if (isXiaomiDevice) {
+                                    LiveCountdownNotificationHelper.openAppNotificationSettings(context)
+                                } else {
+                                    LiveCapsulePlatformHelper.openPromotedChannelSettings(context)
+                                }
+                            },
+                            testTag = "open_oem_capsule_settings_button"
+                        )
+                    } else if (!supportsAndroid16) {
+                        SettingsDivider(insetToText = true)
+                        Text(
+                            text = capsuleProfile.oemGuidanceNote,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(
+                                horizontal = SettingsGrid.CardHorizontal,
+                                vertical = 12.dp
+                            )
+                        )
                     }
                 }
             }

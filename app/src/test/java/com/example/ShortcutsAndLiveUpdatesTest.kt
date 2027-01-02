@@ -16,10 +16,14 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.core.app.NotificationCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.test.core.app.ApplicationProvider
+import com.example.alarm.HyperIslandHelper
+import com.example.alarm.LiveCapsulePlatformHelper
+import com.example.alarm.LiveCapsuleVendor
 import com.example.alarm.LiveCountdownNotificationHelper
 import com.example.data.TurkeyCitiesData
 import com.example.domain.DiyanetPrayerCalculator
 import com.example.model.AnimationLevel
+import org.json.JSONObject
 import com.example.model.FastingCountdown
 import com.example.model.LiveNotificationStyle
 import com.example.model.NextPrayerCountdown
@@ -207,6 +211,39 @@ class ShortcutsAndLiveUpdatesTest {
         assertNotNull(postedProgress)
         assertEquals(LiveCountdownNotificationHelper.CHANNEL_LIVE_UPDATE_PROMOTED, postedProgress!!.channelId)
         assertEquals(NotificationCompat.VISIBILITY_PUBLIC, postedProgress.visibility)
+        assertEquals(NotificationCompat.CATEGORY_PROGRESS, postedProgress.category)
+        assertTrue(
+            "Promoted Live Update must have FLAG_ONGOING_EVENT",
+            postedProgress.flags and Notification.FLAG_ONGOING_EVENT != 0
+        )
+        assertTrue(
+            "Promoted Live Update must request promotion via EXTRA_REQUEST_PROMOTED_ONGOING",
+            postedProgress.extras?.getBoolean(Notification.EXTRA_REQUEST_PROMOTED_ONGOING, false) == true
+        )
+        assertEquals(
+            "android.app.Notification\$ProgressStyle",
+            postedProgress.extras?.getString(Notification.EXTRA_TEMPLATE)
+        )
+        assertFalse(
+            "Promoted Live Update must not be colorized",
+            postedProgress.extras?.getBoolean(Notification.EXTRA_COLORIZED, false) == true
+        )
+        assertFalse(
+            "Promoted Live Update must not be a group summary",
+            postedProgress.flags and Notification.FLAG_GROUP_SUMMARY != 0
+        )
+        assertNotNull("Promoted Live Update must set shortCriticalText chip", postedProgress.shortCriticalText)
+        assertTrue(
+            "shortCriticalText must stay within 7 chars",
+            postedProgress.shortCriticalText!!.length <= 7
+        )
+        assertNull("Promoted Live Update must not attach custom contentView", postedProgress.contentView)
+        assertNull("Promoted Live Update must not attach custom bigContentView", postedProgress.bigContentView)
+        assertNull("Promoted Live Update must not attach custom headsUpContentView", postedProgress.headsUpContentView)
+        val promotedChannel = nm.getNotificationChannel(LiveCountdownNotificationHelper.CHANNEL_LIVE_UPDATE_PROMOTED)
+        assertNotNull(promotedChannel)
+        assertEquals(NotificationManager.IMPORTANCE_HIGH, promotedChannel!!.importance)
+        assertNull("Promoted Live Update channel must stay silent", promotedChannel.sound)
         assertNotNull("Public version must be attached for lock screen visibility", postedProgress.publicVersion)
         assertNotNull(postedProgress.deleteIntent)
         assertEquals(2, postedProgress.actions?.size ?: 0)
@@ -239,6 +276,10 @@ class ShortcutsAndLiveUpdatesTest {
         val postedCompact = shadowNm.getNotification(LiveCountdownNotificationHelper.NOTIFICATION_ID_LIVE_COUNTDOWN)!!
         assertEquals(LiveCountdownNotificationHelper.CHANNEL_LIVE_UPDATE_PROMOTED, postedCompact.channelId)
         assertEquals("0000", postedCompact.sortKey)
+        assertFalse(
+            "Custom RemoteViews COMPACT style must not leak EXTRA_REQUEST_PROMOTED_ONGOING",
+            postedCompact.extras?.getBoolean(Notification.EXTRA_REQUEST_PROMOTED_ONGOING, false) == true
+        )
         assertEquals(NotificationCompat.VISIBILITY_PUBLIC, postedCompact.visibility)
         assertNotNull(postedCompact.publicVersion)
         assertEquals("Sesleri Aç", postedCompact.actions[0].title.toString())
@@ -286,6 +327,139 @@ class ShortcutsAndLiveUpdatesTest {
             )
         )
         assertNull(shadowNm.getNotification(LiveCountdownNotificationHelper.NOTIFICATION_ID_LIVE_COUNTDOWN))
+    }
+
+    @Test
+    fun `HyperIslandHelper detects Xiaomi POCO devices and builds compact valid HyperOS focus payload`() {
+        assertTrue(HyperIslandHelper.isXiaomiHyperOsDevice(manufacturer = "Xiaomi", brand = "POCO"))
+        assertTrue(HyperIslandHelper.isXiaomiHyperOsDevice(manufacturer = "Xiaomi", brand = "Redmi"))
+        assertFalse(HyperIslandHelper.isXiaomiHyperOsDevice(manufacturer = "Google", brand = "google"))
+        assertFalse(HyperIslandHelper.isXiaomiHyperOsDevice(manufacturer = "samsung", brand = "samsung"))
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val nowMs = 1_780_000_000_000L
+        val targetMs = nowMs + 42 * 60_000L
+        val extras = HyperIslandHelper.buildFocusExtrasBundle(
+            context = context,
+            targetLabel = "İkindiye",
+            nextClockTime = "16:42",
+            bodyText = "İkindiye 42 dk",
+            chipText = "İkn 42d",
+            targetEpochMillis = targetMs,
+            nowWallMillis = nowMs,
+            progressFraction = 0.65f,
+            triggerFloat = true
+        )
+        val rawJson = extras.getString(HyperIslandHelper.EXTRA_MIUI_FOCUS_PARAM)
+        assertNotNull(rawJson)
+        assertTrue(
+            "miui.focus.param payload must stay well under Xiaomi 3KB UTF-8 limit",
+            rawJson!!.toByteArray(Charsets.UTF_8).size < 2500
+        )
+
+        val root = JSONObject(rawJson)
+        val paramV2 = root.getJSONObject("param_v2")
+        assertTrue(paramV2.getBoolean("updatable"))
+        assertTrue(paramV2.getBoolean("enableFloat"))
+        assertTrue(paramV2.getBoolean("isShowNotification"))
+        assertEquals("İkindiye", paramV2.getJSONObject("baseInfo").getString("title"))
+        assertEquals(65, paramV2.getJSONObject("progressInfo").getInt("progress"))
+
+        val island = paramV2.getJSONObject("param_island")
+        assertEquals(1, island.getInt("islandProperty"))
+        val bigArea = island.getJSONObject("bigIslandArea")
+        val timerInfo = bigArea.getJSONObject("sameWidthDigitInfo").getJSONObject("timerInfo")
+        assertEquals(-1, timerInfo.getInt("timerType"))
+        assertEquals(targetMs, timerInfo.getLong("timerWhen"))
+
+        val pics = extras.getBundle(HyperIslandHelper.EXTRA_MIUI_FOCUS_PICS)
+        assertNotNull(pics)
+        assertNotNull(pics!!.getParcelable(HyperIslandHelper.PIC_KEY_APP_ICON, android.graphics.drawable.Icon::class.java))
+    }
+
+    @Test
+    fun `LiveCapsulePlatformHelper maps every major Android OEM to its native capsule profile`() {
+        val cases = listOf(
+            Triple("Xiaomi", "POCO", LiveCapsuleVendor.XIAOMI_HYPEROS to "Hyper Island"),
+            Triple("Xiaomi", "Redmi", LiveCapsuleVendor.XIAOMI_HYPEROS to "Hyper Island"),
+            Triple("samsung", "samsung", LiveCapsuleVendor.SAMSUNG_ONE_UI to "Now Bar"),
+            Triple("OnePlus", "OnePlus", LiveCapsuleVendor.ONEPLUS_OXYGENOS to "Live Alerts"),
+            Triple("OPPO", "OPPO", LiveCapsuleVendor.OPPO_COLOROS to "Fluid Cloud"),
+            Triple("realme", "realme", LiveCapsuleVendor.REALME_UI to "Mini Capsule"),
+            Triple("vivo", "iQOO", LiveCapsuleVendor.VIVO_ORIGINOS to "Origin Island"),
+            Triple("HONOR", "HONOR", LiveCapsuleVendor.HONOR_MAGICOS to "Magic Capsule"),
+            Triple("Nothing", "Nothing", LiveCapsuleVendor.NOTHING_OS to "Canlı Güncellemeler"),
+            Triple("Google", "google", LiveCapsuleVendor.GOOGLE_PIXEL to "Canlı Güncellemeler"),
+            Triple("motorola", "motorola", LiveCapsuleVendor.ANDROID_STANDARD to "Canlı Güncellemeler")
+        )
+        for ((manufacturer, brand, expected) in cases) {
+            val profile = LiveCapsulePlatformHelper.detectProfile(manufacturer, brand)
+            assertEquals("Failed vendor match for $manufacturer/$brand", expected.first, profile.vendor)
+            assertEquals("Failed feature name for $manufacturer/$brand", expected.second, profile.featureName)
+            assertTrue(profile.oemGuidanceNote.isNotBlank())
+        }
+    }
+
+    @Test
+    fun `computeNextRefreshAtMillis ticks every minute under 60 mins when promoted chip is active`() {
+        val nowMs = 1_780_000_000_000L
+        // 25 min 30 sec remaining -> should refresh at ~31s (aligned to next minute boundary)
+        val targetUnderHour = nowMs + 25 * 60_000L + 30_000L
+        val nextUnderHour = LiveCountdownNotificationHelper.computeNextRefreshAtMillis(
+            nowMs = nowMs,
+            targetEpochMillis = targetUnderHour,
+            mutedUntilEpochMillis = 0L,
+            style = LiveNotificationStyle.PROGRESS,
+            sdkInt = 36,
+            promotedChipActive = true
+        )
+        assertEquals(nowMs + 31_000L, nextUnderHour)
+
+        // 2 hours remaining -> stays battery-friendly 5-minute refresh
+        val targetOverHour = nowMs + 120 * 60_000L
+        val nextOverHour = LiveCountdownNotificationHelper.computeNextRefreshAtMillis(
+            nowMs = nowMs,
+            targetEpochMillis = targetOverHour,
+            mutedUntilEpochMillis = 0L,
+            style = LiveNotificationStyle.PROGRESS,
+            sdkInt = 36,
+            promotedChipActive = true
+        )
+        assertEquals(nowMs + 5 * 60_000L, nextOverHour)
+    }
+
+    @Test
+    @Config(sdk = [35])
+    fun `Android 15 uses native OEM-readable chronometer and progress template when live capsule is enabled`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val nm = context.getSystemService(NotificationManager::class.java)!!
+        val shadowNm = shadowOf(nm)
+        shadowOf(ApplicationProvider.getApplicationContext<android.app.Application>())
+            .grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+
+        val istanbul = TurkeyCitiesData.defaultCity
+        val now = Calendar.getInstance(TimeZone.getTimeZone("Europe/Istanbul")).apply {
+            set(2026, Calendar.MAY, 10, 14, 20, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val today = DiyanetPrayerCalculator.calculateDay(istanbul, 2026, 5, 10)
+        val tomorrow = DiyanetPrayerCalculator.calculateDay(istanbul, 2026, 5, 11)
+
+        val prefs = UserPreferences(
+            selectedCityId = istanbul.id,
+            liveCountdownNotificationEnabled = true,
+            liveNotificationStyle = LiveNotificationStyle.PROGRESS,
+            liveNotificationPromotedEnabled = true,
+            liveNotificationShowOnLockScreen = true
+        )
+        assertTrue(LiveCountdownNotificationHelper.syncNotification(context, prefs, today, tomorrow, now))
+        val posted = shadowNm.getNotification(LiveCountdownNotificationHelper.NOTIFICATION_ID_LIVE_COUNTDOWN)!!
+        assertEquals(LiveCountdownNotificationHelper.CHANNEL_LIVE_UPDATE_PROMOTED, posted.channelId)
+        assertEquals(NotificationCompat.CATEGORY_PROGRESS, posted.category)
+        assertTrue(posted.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false))
+        assertTrue(posted.extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN, false))
+        assertNull("Android 15 native capsule mode must avoid opaque custom contentView", posted.contentView)
+        assertNull("Android 15 native capsule mode must avoid opaque custom bigContentView", posted.bigContentView)
     }
 
     @Test

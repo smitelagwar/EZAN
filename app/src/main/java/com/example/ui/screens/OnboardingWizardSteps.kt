@@ -495,11 +495,17 @@ internal fun PermissionsStepContent(
                     testTag = "oobe_perm_location_btn"
                 )
                 if (supportsLiveUpdates) {
+                    val capsuleProfile = state.liveCapsuleProfile
+                    val liveTitle = if (capsuleProfile.hasNativeOemCapsuleName) {
+                        "Canlı Bildirimler (${capsuleProfile.featureName})"
+                    } else {
+                        "Canlı Bildirimler"
+                    }
                     IosInsetDivider(startPadding = 64.dp)
                     IosPermissionRow(
                         iconRes = R.drawable.ic_vakit_sparkle,
-                        title = "Canlı Bildirimler",
-                        subtitle = "Durum çubuğunda canlı vakit sayacı",
+                        title = liveTitle,
+                        subtitle = "Durum çubuğu ve canlı kapsülde vakit sayacı",
                         isReady = state.canPostPromotedLiveUpdates,
                         actionLabel = "Aç",
                         onAction = onOpenLiveUpdateSettings,

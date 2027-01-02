@@ -15,6 +15,7 @@ import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.IconCompat
 import com.example.MainActivity
 import com.example.R
 import com.example.data.TurkeyCitiesData
@@ -47,7 +48,8 @@ object LiveCountdownNotificationHelper {
     const val NOTIFICATION_ID_LIVE_COUNTDOWN = 9701
     const val CHANNEL_LIVE_COUNTDOWN = "vakit_channel_live_countdown_v1"
     const val CHANNEL_LIVE_LOCKSCREEN = "vakit_channel_live_lockscreen_v3"
-    const val CHANNEL_LIVE_UPDATE_PROMOTED = "vakit_channel_live_update_v2"
+    const val CHANNEL_LIVE_UPDATE_PROMOTED = "vakit_channel_live_update_v3"
+    private const val LEGACY_CHANNEL_LIVE_UPDATE_V2 = "vakit_channel_live_update_v2"
 
     @Volatile
     private var lastPostedChannelId: String? = null
@@ -57,6 +59,22 @@ object LiveCountdownNotificationHelper {
 
     @Volatile
     private var lastPostedPinToTop: Boolean? = null
+
+    @Volatile
+    private var lastPostedPromoted: Boolean? = null
+
+    @Volatile
+    private var lastPostedStyle: LiveNotificationStyle? = null
+
+    @Volatile
+    private var lastPostedCanPromoted: Boolean? = null
+
+    @Volatile
+    private var lastPostedCanHyperFocus: Boolean? = null
+
+    @Volatile
+    var lastPostedHasPromotableCharacteristics: Boolean = false
+        private set
 
     private const val REQUEST_CODE_LIVE_REFRESH = 3601
     private const val REQUEST_CODE_OPEN_APP = 3602
@@ -98,6 +116,13 @@ object LiveCountdownNotificationHelper {
         if (!launched) {
             BatteryHealthHelper.launchInHostTask(context, fallbackIntent)
         }
+    }
+
+    fun openAppNotificationSettings(context: Context) {
+        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+        }
+        BatteryHealthHelper.launchInHostTask(context, intent)
     }
 
     fun formatLiveTargetLabel(
@@ -255,14 +280,31 @@ object LiveCountdownNotificationHelper {
 
         val showOnLockScreen = prefs.liveNotificationShowOnLockScreen
         val pinToTop = prefs.liveNotificationPinToTop
-        val usePromotedChannel = showOnLockScreen &&
-            (pinToTop || (prefs.liveNotificationStyle == LiveNotificationStyle.PROGRESS && prefs.liveNotificationPromotedEnabled))
+        val isPromotedChipRequested = showOnLockScreen &&
+            prefs.liveNotificationPromotedEnabled &&
+            prefs.liveNotificationStyle == LiveNotificationStyle.PROGRESS
+        val isAndroid16PromotedActive = isPromotedChipRequested && supportsAndroid16LiveUpdates()
+        val isAndroid15NativeCapsuleMode = isPromotedChipRequested &&
+            Build.VERSION.SDK_INT == Build.VERSION_CODES.VANILLA_ICE_CREAM
+        val attachHyperIsland = isPromotedChipRequested && HyperIslandHelper.supportsHyperIslandExtras(context)
+        val canPromotedNow = canPostPromotedLiveUpdates(context)
+        val canHyperFocusNow = HyperIslandHelper.canShowFocusNotifications(context)
+
+        val usePromotedChannel = showOnLockScreen && (pinToTop || isPromotedChipRequested)
         val channelId = when {
             !showOnLockScreen -> CHANNEL_LIVE_COUNTDOWN
             usePromotedChannel -> CHANNEL_LIVE_UPDATE_PROMOTED
             else -> CHANNEL_LIVE_LOCKSCREEN
         }
-        ensureChannels(context)
+        ensureLiveChannels(context)
+
+        val needsFreshPost = (lastPostedChannelId != null && lastPostedChannelId != channelId) ||
+            (lastPostedLockScreenVisible != null && lastPostedLockScreenVisible != showOnLockScreen) ||
+            (lastPostedPinToTop != null && lastPostedPinToTop != pinToTop) ||
+            (lastPostedPromoted != null && lastPostedPromoted != isPromotedChipRequested) ||
+            (lastPostedStyle != null && lastPostedStyle != prefs.liveNotificationStyle) ||
+            (lastPostedCanPromoted != null && lastPostedCanPromoted != canPromotedNow) ||
+            (lastPostedCanHyperFocus != null && lastPostedCanHyperFocus != canHyperFocusNow)
 
         val openIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -289,14 +331,20 @@ object LiveCountdownNotificationHelper {
             NotificationCompat.VISIBILITY_SECRET
         }
         val notificationPriority = when {
-            showOnLockScreen && pinToTop -> NotificationCompat.PRIORITY_HIGH
+            showOnLockScreen && (pinToTop || isPromotedChipRequested) -> NotificationCompat.PRIORITY_HIGH
             showOnLockScreen -> NotificationCompat.PRIORITY_DEFAULT
             else -> NotificationCompat.PRIORITY_LOW
+        }
+        val notificationCategory = if (isAndroid16PromotedActive || isAndroid15NativeCapsuleMode) {
+            NotificationCompat.CATEGORY_PROGRESS
+        } else {
+            NotificationCompat.CATEGORY_STATUS
         }
 
         val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.drawable.ic_notification_gun)
             .setColor(EMERALD_PROGRESS_COLOR)
+            .setColorized(false)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setDefaults(0)
@@ -306,7 +354,7 @@ object LiveCountdownNotificationHelper {
             .setSilent(!showOnLockScreen)
             .setVisibility(lockScreenVisibility)
             .setPriority(notificationPriority)
-            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setCategory(notificationCategory)
             .setContentIntent(openPi)
             .setDeleteIntent(deletePi)
 
@@ -317,11 +365,8 @@ object LiveCountdownNotificationHelper {
 
         if (pinToTop) {
             // Lexicographically first sort key keeps Vakit pinned at the top of the notification
-            // shade; promoted-ongoing is strictly an Android 16 (API 36+) API.
+            // shade without leaking promoted-ongoing flags onto non-promotable RemoteViews styles.
             builder.setSortKey("0000")
-            if (showOnLockScreen && supportsAndroid16LiveUpdates()) {
-                builder.setRequestPromotedOngoing(true)
-            }
         }
 
         when (prefs.liveNotificationStyle) {
@@ -347,6 +392,9 @@ object LiveCountdownNotificationHelper {
                     val progressStyle = NotificationCompat.ProgressStyle()
                         .setStyledByProgress(true)
                         .setProgress(progressUnits)
+                        .setProgressTrackerIcon(
+                            IconCompat.createWithResource(context, R.drawable.ic_notification_gun)
+                        )
                         .addProgressSegment(
                             NotificationCompat.ProgressStyle.Segment(1000)
                                 .setColor(EMERALD_PROGRESS_COLOR)
@@ -371,15 +419,33 @@ object LiveCountdownNotificationHelper {
                     if (prefs.liveNotificationShowCity && city.displayName.isNotBlank()) {
                         builder.setSubText(city.displayName)
                     }
-                    if (prefs.liveNotificationPromotedEnabled && showOnLockScreen) {
+                    if (isAndroid16PromotedActive) {
                         builder
                             .setRequestPromotedOngoing(true)
                             .setShortCriticalText(chipText)
+                    }
+                    if (attachHyperIsland) {
+                        val triggerFloat = lastPostedPromoted == null || needsFreshPost
+                        builder.addExtras(
+                            HyperIslandHelper.buildFocusExtrasBundle(
+                                context = context,
+                                targetLabel = targetLabel,
+                                nextClockTime = nextClockTime,
+                                bodyText = bodyText,
+                                chipText = chipText,
+                                targetEpochMillis = targetEpochMillis,
+                                nowWallMillis = nowWallMillis,
+                                progressFraction = progressFraction,
+                                triggerFloat = triggerFloat
+                            )
+                        )
                     }
                     if (showOnLockScreen) {
                         val publicProgress = NotificationCompat.Builder(context, channelId)
                             .setSmallIcon(R.drawable.ic_notification_gun)
                             .setColor(EMERALD_PROGRESS_COLOR)
+                            .setColorized(false)
+                            .setOngoing(true)
                             .setContentTitle(headerTitle)
                             .setContentText(bodyText)
                             .setStyle(progressStyle)
@@ -388,18 +454,78 @@ object LiveCountdownNotificationHelper {
                             .setUsesChronometer(true)
                             .setChronometerCountDown(true)
                             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-                            .setCategory(NotificationCompat.CATEGORY_STATUS)
+                            .setCategory(notificationCategory)
+                            .apply {
+                                if (prefs.liveNotificationShowCity && city.displayName.isNotBlank()) {
+                                    setSubText(city.displayName)
+                                }
+                                if (isAndroid16PromotedActive) {
+                                    setRequestPromotedOngoing(true)
+                                    setShortCriticalText(chipText)
+                                }
+                            }
+                            .build()
+                        builder.setPublicVersion(publicProgress)
+                    }
+                } else if (isAndroid15NativeCapsuleMode) {
+                    // Android 15 (HyperOS 2, ColorOS 15, OxygenOS 15, One UI 7, OriginOS 5, MagicOS 9):
+                    // When the live capsule option is ON, use a clean native template with live
+                    // countdown chronometer + standard progress bar (no opaque RemoteViews) so OEM
+                    // live-alert / capsule parsers can read the countdown natively.
+                    builder
+                        .setContentTitle(headerTitle)
+                        .setContentText(bodyText)
+                        .setProgress(1000, progressUnits, false)
+                        .setShowWhen(true)
+                        .setWhen(targetEpochMillis)
+                        .setUsesChronometer(true)
+                        .setChronometerCountDown(true)
+
+                    if (prefs.liveNotificationShowCity && city.displayName.isNotBlank()) {
+                        builder.setSubText(city.displayName)
+                    }
+                    if (attachHyperIsland) {
+                        val triggerFloat = lastPostedPromoted == null || needsFreshPost
+                        builder.addExtras(
+                            HyperIslandHelper.buildFocusExtrasBundle(
+                                context = context,
+                                targetLabel = targetLabel,
+                                nextClockTime = nextClockTime,
+                                bodyText = bodyText,
+                                chipText = chipText,
+                                targetEpochMillis = targetEpochMillis,
+                                nowWallMillis = nowWallMillis,
+                                progressFraction = progressFraction,
+                                triggerFloat = triggerFloat
+                            )
+                        )
+                    }
+                    if (showOnLockScreen) {
+                        val publicNative = NotificationCompat.Builder(context, channelId)
+                            .setSmallIcon(R.drawable.ic_notification_gun)
+                            .setColor(EMERALD_PROGRESS_COLOR)
+                            .setColorized(false)
+                            .setOngoing(true)
+                            .setContentTitle(headerTitle)
+                            .setContentText(bodyText)
+                            .setProgress(1000, progressUnits, false)
+                            .setShowWhen(true)
+                            .setWhen(targetEpochMillis)
+                            .setUsesChronometer(true)
+                            .setChronometerCountDown(true)
+                            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                            .setCategory(notificationCategory)
                             .apply {
                                 if (prefs.liveNotificationShowCity && city.displayName.isNotBlank()) {
                                     setSubText(city.displayName)
                                 }
                             }
                             .build()
-                        builder.setPublicVersion(publicProgress)
+                        builder.setPublicVersion(publicNative)
                     }
                 } else {
-                    // Android 7–15: render a bold, large-typography progress card (28sp countdown +
-                    // live emerald progress bar) without calling API 36+ Live Update APIs.
+                    // Android 7–14 (or Android 15 with live capsule OFF): render a bold,
+                    // large-typography progress card without calling API 36+ Live Update APIs.
                     val progressViews = buildProgressRemoteViews(
                         context = context,
                         targetLabel = targetLabel,
@@ -417,6 +543,23 @@ object LiveCountdownNotificationHelper {
                         .setCustomBigContentView(progressViews)
                         .setShowWhen(false)
                         .setUsesChronometer(false)
+
+                    if (attachHyperIsland) {
+                        val triggerFloat = lastPostedPromoted == null || needsFreshPost
+                        builder.addExtras(
+                            HyperIslandHelper.buildFocusExtrasBundle(
+                                context = context,
+                                targetLabel = targetLabel,
+                                nextClockTime = nextClockTime,
+                                bodyText = bodyText,
+                                chipText = chipText,
+                                targetEpochMillis = targetEpochMillis,
+                                nowWallMillis = nowWallMillis,
+                                progressFraction = progressFraction,
+                                triggerFloat = triggerFloat
+                            )
+                        )
+                    }
 
                     if (showOnLockScreen) {
                         val publicProgress = NotificationCompat.Builder(context, channelId)
@@ -553,12 +696,14 @@ object LiveCountdownNotificationHelper {
         }
 
         val notification = builder.build()
+        lastPostedHasPromotableCharacteristics = if (Build.VERSION.SDK_INT >= 36) {
+            runCatching { notification.hasPromotableCharacteristics() }.getOrDefault(false)
+        } else {
+            false
+        }
 
         val posted = runCatching {
             val nm = NotificationManagerCompat.from(context)
-            val needsFreshPost = (lastPostedChannelId != null && lastPostedChannelId != channelId) ||
-                (lastPostedLockScreenVisible != null && lastPostedLockScreenVisible != showOnLockScreen) ||
-                (lastPostedPinToTop != null && lastPostedPinToTop != pinToTop)
             if (needsFreshPost) {
                 nm.cancel(NOTIFICATION_ID_LIVE_COUNTDOWN)
             }
@@ -566,6 +711,10 @@ object LiveCountdownNotificationHelper {
             lastPostedChannelId = channelId
             lastPostedLockScreenVisible = showOnLockScreen
             lastPostedPinToTop = pinToTop
+            lastPostedPromoted = isPromotedChipRequested
+            lastPostedStyle = prefs.liveNotificationStyle
+            lastPostedCanPromoted = canPromotedNow
+            lastPostedCanHyperFocus = canHyperFocusNow
             true
         }.getOrDefault(false)
 
@@ -576,7 +725,8 @@ object LiveCountdownNotificationHelper {
                 targetEpochMillis = targetEpochMillis,
                 mutedUntilEpochMillis = prefs.mutedUntilEpochMillis,
                 style = prefs.liveNotificationStyle,
-                sdkInt = Build.VERSION.SDK_INT
+                sdkInt = Build.VERSION.SDK_INT,
+                promotedChipActive = isPromotedChipRequested
             )
             scheduleNextRefresh(context, nextRefreshAt)
         }
@@ -588,7 +738,8 @@ object LiveCountdownNotificationHelper {
         targetEpochMillis: Long,
         mutedUntilEpochMillis: Long,
         style: LiveNotificationStyle,
-        sdkInt: Int = Build.VERSION.SDK_INT
+        sdkInt: Int = Build.VERSION.SDK_INT,
+        promotedChipActive: Boolean = false
     ): Long {
         // Flip cleanly ~1.5s after the prayer boundary even when < 60s remain (never clamp to +60s).
         val boundaryMs = (targetEpochMillis + 1_500L).coerceAtLeast(nowMs + 5_000L)
@@ -597,8 +748,15 @@ object LiveCountdownNotificationHelper {
         } else {
             Long.MAX_VALUE
         }
+        val remainingMs = (targetEpochMillis - nowMs).coerceAtLeast(0L)
         val refreshStepMs = when {
             sdkInt < Build.VERSION_CODES.N -> 2 * 60_000L
+            // Keep status-bar shortCriticalText chips ("İkn 42d" -> "İkn 41d") minute-accurate
+            // during the final hour before the prayer while staying battery-friendly > 60m out.
+            promotedChipActive && style == LiveNotificationStyle.PROGRESS && remainingMs < 60 * 60_000L -> {
+                val remainderInMinute = remainingMs % 60_000L
+                if (remainderInMinute in 5_000L..59_999L) remainderInMinute + 1_000L else 60_000L
+            }
             style == LiveNotificationStyle.PROGRESS -> 5 * 60_000L
             else -> 15 * 60_000L
         }
@@ -737,6 +895,11 @@ object LiveCountdownNotificationHelper {
         lastPostedChannelId = null
         lastPostedLockScreenVisible = null
         lastPostedPinToTop = null
+        lastPostedPromoted = null
+        lastPostedStyle = null
+        lastPostedCanPromoted = null
+        lastPostedCanHyperFocus = null
+        lastPostedHasPromotableCharacteristics = false
         runCatching {
             NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID_LIVE_COUNTDOWN)
         }
@@ -785,7 +948,7 @@ object LiveCountdownNotificationHelper {
         }
     }
 
-    private fun ensureChannels(context: Context) {
+    fun ensureLiveChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
 
@@ -826,13 +989,18 @@ object LiveCountdownNotificationHelper {
                 manager.createNotificationChannel(lockscreenChannel)
             }
 
+            if (manager.getNotificationChannel(LEGACY_CHANNEL_LIVE_UPDATE_V2) != null) {
+                runCatching { manager.deleteNotificationChannel(LEGACY_CHANNEL_LIVE_UPDATE_V2) }
+            }
+
             if (manager.getNotificationChannel(CHANNEL_LIVE_UPDATE_PROMOTED) == null) {
-                // IMPORTANCE_DEFAULT with null sound & disabled vibration qualifies for Android 16
-                // promoted Live Updates while remaining 100% silent and lock-screen visible.
+                // Silent IMPORTANCE_HIGH channel qualifies for Android 16 promoted Live Updates
+                // AND Xiaomi HyperOS floating/Hyper Island presentation while remaining 100% silent
+                // (sound=null, vibration=false, lights=false, onlyAlertOnce=true).
                 val promotedChannel = NotificationChannel(
                     CHANNEL_LIVE_UPDATE_PROMOTED,
                     context.getString(R.string.notif_channel_live_update_name),
-                    NotificationManager.IMPORTANCE_DEFAULT
+                    NotificationManager.IMPORTANCE_HIGH
                 ).apply {
                     description = context.getString(R.string.notif_channel_live_update_desc)
                     setSound(null, null)

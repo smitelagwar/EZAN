@@ -127,6 +127,9 @@ data class VakitUiState(
     val playingSoundId: String? = null,
     val hasNotificationPermission: Boolean = true,
     val canPostPromotedLiveUpdates: Boolean = false,
+    val canShowHyperOsFocus: Boolean = false,
+    val isXiaomiHyperOsDevice: Boolean = com.example.alarm.HyperIslandHelper.isXiaomiHyperOsDevice(),
+    val liveCapsuleProfile: com.example.alarm.LiveCapsuleProfile = com.example.alarm.LiveCapsulePlatformHelper.detectCurrentProfile(),
     val canScheduleExactAlarms: Boolean = true,
     val canUseFullScreenIntent: Boolean = true,
     val hasDndPolicyAccess: Boolean = false,
@@ -970,6 +973,7 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                     filter != android.app.NotificationManager.INTERRUPTION_FILTER_UNKNOWN
             }.getOrDefault(false)
             val canPromoted = LiveCountdownNotificationHelper.canPostPromotedLiveUpdates(app)
+            val canHyperFocus = com.example.alarm.HyperIslandHelper.canShowFocusNotifications(app)
             val canExact = PrayerAlarmScheduler.canScheduleExactAlarms(app)
             val canFullScreen = com.example.alarm.AlertPresentationPolicy.canUseFullScreenIntent(app)
             val hasDndPolicy = PrayerAutoSilentManager.hasNotificationPolicyAccess(app)
@@ -987,6 +991,9 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                 it.copy(
                     hasNotificationPermission = hasNotif,
                     canPostPromotedLiveUpdates = canPromoted,
+                    canShowHyperOsFocus = canHyperFocus,
+                    isXiaomiHyperOsDevice = com.example.alarm.HyperIslandHelper.isXiaomiHyperOsDevice(),
+                    liveCapsuleProfile = com.example.alarm.LiveCapsulePlatformHelper.detectCurrentProfile(),
                     canScheduleExactAlarms = canExact,
                     canUseFullScreenIntent = canFullScreen,
                     hasDndPolicyAccess = hasDndPolicy,
@@ -2993,7 +3000,42 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setLiveNotificationPromotedEnabled(enabled: Boolean) {
         viewModelScope.launch {
+            val currentPrefs = _uiState.value.preferences
             container.preferencesRepository.setLiveNotificationPromotedEnabled(enabled)
+            if (enabled) {
+                if (!currentPrefs.liveCountdownNotificationEnabled) {
+                    container.preferencesRepository.setLiveCountdownNotificationEnabled(true)
+                }
+                if (currentPrefs.liveNotificationStyle != com.example.model.LiveNotificationStyle.PROGRESS) {
+                    container.preferencesRepository.setLiveNotificationStyle(
+                        com.example.model.LiveNotificationStyle.PROGRESS
+                    )
+                }
+                if (!currentPrefs.liveNotificationShowOnLockScreen) {
+                    container.preferencesRepository.setLiveNotificationShowOnLockScreen(true)
+                }
+            }
+            val canPromoted = LiveCountdownNotificationHelper.canPostPromotedLiveUpdates(app)
+            val canHyperFocus = com.example.alarm.HyperIslandHelper.canShowFocusNotifications(app)
+            val isXiaomi = com.example.alarm.HyperIslandHelper.isXiaomiHyperOsDevice()
+            val capsuleProfile = com.example.alarm.LiveCapsulePlatformHelper.detectCurrentProfile()
+            val supportsA16 = LiveCountdownNotificationHelper.supportsAndroid16LiveUpdates()
+            _uiState.update {
+                it.copy(
+                    canPostPromotedLiveUpdates = canPromoted,
+                    canShowHyperOsFocus = canHyperFocus,
+                    isXiaomiHyperOsDevice = isXiaomi,
+                    liveCapsuleProfile = capsuleProfile,
+                    statusMessage = when {
+                        !enabled -> "Durum çubuğu canlı kapsülü kapatıldı"
+                        supportsA16 && !canPromoted ->
+                            "${capsuleProfile.featureName} açıldı · Sistem ayarından Canlı Güncellemeler iznini onaylayın"
+                        isXiaomi && !canHyperFocus && !canPromoted ->
+                            "Hyper Island açıldı · Bildirim ayarından Odak Bildirimleri ve Kayan Bildirimler'i kontrol edin"
+                        else -> "${capsuleProfile.featureName} canlı kapsülü etkinleştirildi"
+                    }
+                )
+            }
         }
     }
 
