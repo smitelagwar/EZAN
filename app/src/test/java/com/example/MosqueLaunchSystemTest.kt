@@ -59,6 +59,8 @@ class MosqueLaunchSystemTest {
         val whiteSpec = LaunchStagePaletteSpec.forPalette(LaunchSplashPalette.PURE_WHITE)
         assertFalse(emeraldSpec.isLightSurface)
         assertTrue(whiteSpec.isLightSurface)
+        assertEquals(1000L, LaunchSplashMode.INSTANT_SEAL.totalDurationMs)
+        assertEquals("Anında (1 sn)", LaunchSplashSpeed.INSTANT.label)
     }
 
     @Test

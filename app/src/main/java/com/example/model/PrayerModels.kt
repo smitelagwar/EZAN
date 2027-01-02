@@ -113,8 +113,8 @@ enum class LaunchSplashSpeed(
     ),
     INSTANT(
         key = "instant",
-        label = "Anında (0.45 sn)",
-        durationHint = "Yalnızca resmi #26 mührüyle en hızlı giriş"
+        label = "Anında (1 sn)",
+        durationHint = "Yalnızca resmi #26 mührüyle 1 saniyelik temiz giriş"
     );
 
     companion object {

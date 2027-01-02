@@ -248,7 +248,10 @@ class HomeGesturesSmartMuteAndElderlyTest {
             }
         }
 
-        // In Büyük Yazı mode, Imsakiye switches from tiny 7-column table to spacious daily cards
+        // Dini Günler is now the default left tab; switching to Aylık Vakitler renders spacious elderly daily cards
+        composeTestRule.onNodeWithTag("imsakiye_tab_holidays").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("imsakiye_tab_monthly").performClick()
+        composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("imsakiye_elderly_cards_list").assertIsDisplayed()
         composeTestRule.onNodeWithText("BUGÜN").assertIsDisplayed()
     }

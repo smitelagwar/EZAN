@@ -54,7 +54,9 @@ import com.example.ui.screens.settings.SettingsLocationDataPage
 import com.example.ui.screens.settings.SettingsNavRow
 import com.example.ui.screens.settings.SettingsSectionHeader
 import com.example.ui.screens.settings.SettingsSilenceOptionsPage
+import com.example.ui.screens.settings.SettingsSoundOnTimePage
 import com.example.ui.screens.settings.SettingsSoundPage
+import com.example.ui.screens.settings.SettingsSoundPreReminderPage
 import com.example.ui.screens.settings.SettingsSpecialDaysPage
 import com.example.ui.screens.settings.SettingsSubPageTopBar
 
@@ -67,6 +69,16 @@ enum class SettingsCategory(
         key = "ezan",
         labelRes = R.string.settings_cat_ezan,
         iconRes = R.drawable.ic_vakit_volume
+    ),
+    SOUND_ON_TIME(
+        key = "sound_on_time",
+        labelRes = R.string.settings_cat_sound_on_time,
+        iconRes = R.drawable.ic_vakit_bell
+    ),
+    SOUND_PRE_REMINDER(
+        key = "sound_pre_reminder",
+        labelRes = R.string.settings_cat_sound_pre_reminder,
+        iconRes = R.drawable.ic_vakit_clock
     ),
     CUMA_SILENT(
         key = "cuma_silent",
@@ -199,6 +211,7 @@ fun SettingsScreen(
     onReopenOnboardingWizard: () -> Unit,
     onResetApp: () -> Unit,
     canSwipeBackFromRoot: Boolean = false,
+    rootSwipeBridge: com.example.ui.components.RootSwipeBackBridge? = null,
     onRootSwipeProgressChange: (Float) -> Unit = {},
     onRootSwipeBackCommit: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -222,6 +235,7 @@ fun SettingsScreen(
             backStackKeys = updated.joinToString(",") { it.key }
         },
         canSwipeBackFromRoot = canSwipeBackFromRoot,
+        rootSwipeBridge = rootSwipeBridge,
         onRootSwipeProgressChange = onRootSwipeProgressChange,
         onRootSwipeBackCommit = onRootSwipeBackCommit,
         modifier = modifier.fillMaxSize(),
@@ -250,13 +264,6 @@ fun SettingsScreen(
                         onToggleFadeInImsakOnly = onToggleFadeInImsakOnly,
                         onPreviewFadeInEzan = onPreviewFadeInEzan,
                         onToggleBuiltInPreview = onToggleBuiltInPreview,
-                        onApplyBuiltInToAll = onApplyBuiltInToAll,
-                        onSetPrayerOnTimeMode = onSetPrayerOnTimeMode,
-                        onTogglePreReminder = onTogglePreReminder,
-                        onSelectPreReminderMinutesAll = onSelectPreReminderMinutesAll,
-                        onSelectPreReminderModeAll = onSelectPreReminderModeAll,
-                        onSelectPreReminderSoundAll = onSelectPreReminderSoundAll,
-                        onToggleSinglePrayerPreReminder = onToggleSinglePrayerPreReminder,
                         onToggleFridayReminder = onToggleFridayReminder,
                         onSelectFridayReminderMinutes = onSelectFridayReminderMinutes,
                         onToggleFridayMuteOgleOnTime = onToggleFridayMuteOgleOnTime,
@@ -264,6 +271,31 @@ fun SettingsScreen(
                         onSelectFridayReminderSoundId = onSelectFridayReminderSoundId,
                         onToggleFridayAutoSilent = onToggleFridayAutoSilent,
                         onSelectFridayAutoSilentDuration = onSelectFridayAutoSilentDuration,
+                        onOpenOnTimeSubPage = { push(SettingsCategory.SOUND_ON_TIME) },
+                        onOpenPreReminderSubPage = { push(SettingsCategory.SOUND_PRE_REMINDER) },
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    SettingsCategory.SOUND_ON_TIME -> SettingsSoundOnTimePage(
+                        state = state,
+                        onSetPrayerOnTimeMode = onSetPrayerOnTimeMode,
+                        onToggleBuiltInPreview = onToggleBuiltInPreview,
+                        onApplyBuiltInToAll = onApplyBuiltInToAll,
+                        onConfigurePrayer = { prayer, tab ->
+                            val handler = onConfigurePrayerWithTab
+                            if (handler != null) handler(prayer, tab) else onConfigurePrayer(prayer)
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    SettingsCategory.SOUND_PRE_REMINDER -> SettingsSoundPreReminderPage(
+                        state = state,
+                        onTogglePreReminder = onTogglePreReminder,
+                        onSelectPreReminderMinutesAll = onSelectPreReminderMinutesAll,
+                        onSelectPreReminderModeAll = onSelectPreReminderModeAll,
+                        onSelectPreReminderSoundAll = onSelectPreReminderSoundAll,
+                        onToggleBuiltInPreview = onToggleBuiltInPreview,
+                        onToggleSinglePrayerPreReminder = onToggleSinglePrayerPreReminder,
                         onConfigurePrayer = { prayer, tab ->
                             val handler = onConfigurePrayerWithTab
                             if (handler != null) handler(prayer, tab) else onConfigurePrayer(prayer)

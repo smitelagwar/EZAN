@@ -312,4 +312,102 @@ class InteractiveSwipeBackTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_list").assertIsDisplayed()
     }
+
+    @Test
+    fun `root Settings swipe-back preserves bridge progress=1f and skipNextNavTransition on commit and resets on cancel`() {
+        val bridge = com.example.ui.components.RootSwipeBackBridge()
+        var commitCount = 0
+        val state = VakitUiState(
+            hasNotificationPermission = true,
+            canScheduleExactAlarms = true,
+            canUseFullScreenIntent = true,
+            isIgnoringBatteryOptimizations = true
+        )
+
+        composeRule.setContent {
+            VakitTheme(darkTheme = true, animationLevel = AnimationLevel.FULL) {
+                SettingsScreen(
+                    state = state,
+                    onOpenCityPicker = {},
+                    onSync30Days = {},
+                    onSyncAnnualCache = {},
+                    onToggleBackgroundAutoRefresh = {},
+                    onPinHomeWidget = {},
+                    onToggleElderlyReadingMode = {},
+                    onChangeEzanVolumePercent = {},
+                    onPreviewCurrentEzanVolume = {},
+                    onTogglePreReminder = {},
+                    onSelectPreReminderMinutesAll = {},
+                    onToggleFridayReminder = {},
+                    onSelectFridayReminderMinutes = {},
+                    onToggleFridayAutoSilent = {},
+                    onSelectFridayAutoSilentDuration = {},
+                    onToggleAutoSilent = {},
+                    onSelectAutoSilentDuration = {},
+                    onRequestDndPolicyAccess = {},
+                    onTestAutoSilentNow = {},
+                    onRestoreRingerNow = {},
+                    onToggleBuiltInPreview = {},
+                    onApplyBuiltInToAll = { _, _ -> },
+                    onConfigurePrayer = {},
+                    onRequestNotificationPermission = {},
+                    onRequestExactAlarmPermission = {},
+                    onRequestFullScreenIntentPermission = {},
+                    onSendTestNotification = {},
+                    onPreviewSilenceScreen = {},
+                    onToggleAlarmAudioStream = {},
+                    onToggleUseAlarmClock = {},
+                    onToggleFullScreenSilence = {},
+                    onOpenBatteryOptimizationSettings = {},
+                    onOpenAppBatteryDetails = {},
+                    onTogglePauseEzanDuringCall = {},
+                    onToggleSilenceEzanOnFlip = {},
+                    onToggleSilenceEzanOnVolumeKey = {},
+                    onSelectThemeMode = {},
+                    onSelectAnimationLevel = {},
+                    onToggleLiveCountdownNotification = {},
+                    onToggleMuteToday = {},
+                    onSelectFastingViewMode = {},
+                    onToggleSahurAlarm = {},
+                    onSelectSahurAlarmMinutes = {},
+                    onSelectSahurAlarmSoundId = {},
+                    onChangeTemkinOffset = {},
+                    onReopenOnboardingWizard = {},
+                    onResetApp = {},
+                    canSwipeBackFromRoot = true,
+                    rootSwipeBridge = bridge,
+                    onRootSwipeBackCommit = { commitCount++ }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // 1. Short slow drag below 37% threshold -> springs back, resets bridge cleanly, no commit
+        composeRule.onNodeWithTag("settings_list").performTouchInput {
+            swipe(
+                start = Offset(width * 0.20f, height * 0.35f),
+                end = Offset(width * 0.42f, height * 0.35f),
+                durationMillis = 600L
+            )
+        }
+        composeRule.waitForIdle()
+        assertFalse("Cancelled root swipe should deactivate bridge", bridge.isActive)
+        assertTrue("Cancelled root swipe should settle progress back to 0f", bridge.progress <= 0.001f)
+        assertFalse("Cancelled root swipe should not suppress next nav transition", bridge.skipNextNavTransition)
+        assertTrue("Cancelled root swipe must not commit pop", commitCount == 0)
+
+        // 2. Full deliberate right swipe -> commits once & keeps bridge pinned at progress=1f for zero-flash NavHost handoff
+        composeRule.onNodeWithTag("settings_list").performTouchInput {
+            swipeRight(
+                startX = width * 0.18f,
+                endX = width * 0.88f,
+                durationMillis = 320L
+            )
+        }
+        composeRule.waitForIdle()
+        assertTrue("Committed root swipe must invoke commit callback once", commitCount == 1)
+        assertTrue("Bridge must stay active until NavHost swaps route", bridge.isActive)
+        assertTrue("Bridge progress must remain pinned at 1f (no 1-frame snap-back flash)", bridge.progress >= 0.99f)
+        assertTrue("Bridge must request EnterTransition.None/ExitTransition.None for seamless handoff", bridge.skipNextNavTransition)
+    }
 }

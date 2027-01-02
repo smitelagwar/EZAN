@@ -58,15 +58,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -579,6 +583,9 @@ private fun VakitAppRoot(
                             targetValue = 1f,
                             animationSpec = tween(durationMillis = 220, easing = PathMorphEngine.FinalSealEasing)
                         )
+                        // One-shot launch reveal finished — clear nonce so returning from Settings
+                        // never hides VakitlerScreen to alpha=0 and replays the entrance stagger!
+                        homeStaggerRevealNonce = 0
                     }
                 }
 
@@ -691,15 +698,19 @@ private fun VakitAppRoot(
                     fun tabIndexOf(route: String?): Int =
                         VakitDestination.entries.indexOfFirst { it.route == route }.coerceAtLeast(0)
 
-                    var settingsRootSwipeProgress by remember { mutableFloatStateOf(0f) }
-                    var skipNextNavPopTransition by remember { mutableStateOf(false) }
+                    val rootSwipeBridge = remember { com.example.ui.components.RootSwipeBackBridge() }
+                    val isHomeActive = currentRoute == VakitDestination.VAKITLER.route
+                    val surfaceBackground = MaterialTheme.colorScheme.background
 
                     LaunchedEffect(currentRoute) {
-                        if (currentRoute != VakitDestination.SETTINGS.route) {
-                            settingsRootSwipeProgress = 0f
+                        if (!isHomeActive && homeStaggerRevealNonce > 0) {
+                            homeStaggerRevealNonce = 0
                         }
-                        if (skipNextNavPopTransition && currentRoute != VakitDestination.SETTINGS.route) {
-                            skipNextNavPopTransition = false
+                        if (currentRoute != VakitDestination.SETTINGS.route) {
+                            // Wait 1 frame so NavHost always finishes popExitTransition with
+                            // ExitTransition.None before clearing the root swipe bridge.
+                            withFrameNanos {}
+                            rootSwipeBridge.reset()
                         }
                     }
 
@@ -709,43 +720,83 @@ private fun VakitAppRoot(
                             .clipToBounds(),
                         contentAlignment = Alignment.TopCenter
                     ) {
-                        // Live parallax underlay of VakitlerScreen ONLY while user is actively
-                        // swiping right on Settings Hub root (0% overhead during normal usage)
-                        if (currentRoute == VakitDestination.SETTINGS.route && settingsRootSwipeProgress > 0.001f) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .widthIn(max = 960.dp)
-                                    .graphicsLayer {
-                                        val p = settingsRootSwipeProgress.coerceIn(0f, 1f)
-                                        translationX = -size.width *
-                                            com.example.ui.components.InteractiveSwipeBackDefaults.UNDERLAY_PARALLAX_FRACTION *
-                                            (1f - p)
+                        // SINGLE PERSISTENT LAYER 0 — THE ACTUAL VakitlerScreen:
+                        // Never destroyed or re-created across Settings swipe-to-go-back!
+                        // - Active on Home tab: alpha = 1f, x = 0f, live ticker, full interactivity.
+                        // - Swiping right / Predictive Back on Settings: THE SAME composable slides smoothly
+                        //   from -28% -> 0% with fading scrim, then stays seamlessly at (x = 0, alpha = 1)
+                        //   when Settings pops off-screen (ZERO swap, ZERO flash, ZERO teleport!).
+                        // - Resting on İmsakiye / Kıble / Settings: alpha = 0f (0 GPU overdraw),
+                        //   liveTickerFlow = null (0 CPU ticker work), semantics & touches occluded.
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .widthIn(max = 960.dp)
+                                .then(
+                                    if (!isHomeActive) {
+                                        Modifier
+                                            .clearAndSetSemantics {}
+                                            .pointerInput(Unit) {
+                                                awaitPointerEventScope {
+                                                    while (true) {
+                                                        val ev = awaitPointerEvent(PointerEventPass.Initial)
+                                                        ev.changes.forEach { it.consume() }
+                                                    }
+                                                }
+                                            }
+                                    } else {
+                                        Modifier
                                     }
-                                    .drawWithContent {
-                                        drawContent()
-                                        val p = settingsRootSwipeProgress.coerceIn(0f, 1f)
+                                )
+                                .graphicsLayer {
+                                    if (isHomeActive) {
+                                        alpha = 1f
+                                        translationX = 0f
+                                    } else {
+                                        val active = rootSwipeBridge.isActive
+                                        val p = rootSwipeBridge.progress.coerceIn(0f, 1f)
+                                        val visible = active && p > 0.001f
+                                        alpha = if (visible) 1f else 0f
+                                        translationX = if (visible) {
+                                            -size.width *
+                                                com.example.ui.components.InteractiveSwipeBackDefaults.UNDERLAY_PARALLAX_FRACTION *
+                                                (1f - p)
+                                        } else {
+                                            0f
+                                        }
+                                    }
+                                }
+                                .drawWithContent {
+                                    drawContent()
+                                    if (!isHomeActive && rootSwipeBridge.isActive) {
+                                        val p = rootSwipeBridge.progress.coerceIn(0f, 1f)
                                         val scrimAlpha = com.example.ui.components.InteractiveSwipeBackDefaults.UNDERLAY_SCRIM_MAX_ALPHA *
                                             (1f - p)
                                         if (scrimAlpha > 0.002f) {
                                             drawRect(androidx.compose.ui.graphics.Color.Black.copy(alpha = scrimAlpha))
                                         }
                                     }
-                            ) {
-                                VakitlerScreen(
-                                    state = state,
-                                    liveTickerFlow = viewModel.liveTicker,
-                                    onOpenCityPicker = {},
-                                    onSyncNow = {},
-                                    onCycleAlertMode = {},
-                                    onConfigurePrayer = {},
-                                    onToggleMuteToday = {},
-                                    onSelectHomeDayOffset = {},
-                                    onToggleFastingQuickView = {},
-                                    onOpenQuickControls = {},
-                                    staggerRevealNonce = 0
-                                )
-                            }
+                                }
+                        ) {
+                            VakitlerScreen(
+                                state = state,
+                                liveTickerFlow = if (isHomeActive || rootSwipeBridge.isActive) viewModel.liveTicker else null,
+                                onOpenCityPicker = {
+                                    viewModel.clearSelectedProvinceInPicker()
+                                    showCityPicker = true
+                                },
+                                onSyncNow = { viewModel.syncDiyanet30Days(userInitiated = true) },
+                                onCycleAlertMode = { viewModel.cyclePrayerAlertMode(it) },
+                                onConfigurePrayer = {
+                                    editingPrayerTab = PrayerAlertSheetTab.ON_TIME
+                                    editingPrayerType = it
+                                },
+                                onToggleMuteToday = { viewModel.toggleMuteToday() },
+                                onSelectHomeDayOffset = { viewModel.setHomeDayOffset(it) },
+                                onToggleFastingQuickView = { viewModel.toggleFastingQuickView() },
+                                onOpenQuickControls = { showQuickControlsSheet = true },
+                                staggerRevealNonce = homeStaggerRevealNonce
+                            )
                         }
 
                         NavHost(
@@ -753,7 +804,7 @@ private fun VakitAppRoot(
                             startDestination = VakitDestination.VAKITLER.route,
                             enterTransition = {
                                 when {
-                                    skipNextNavPopTransition -> EnterTransition.None
+                                    rootSwipeBridge.skipNextNavTransition -> EnterTransition.None
                                     !navAnimLevel.allowsMotion -> EnterTransition.None
                                     !navAnimLevel.allowsRichMotion -> fadeIn(tween(80))
                                     else -> {
@@ -767,7 +818,7 @@ private fun VakitAppRoot(
                             },
                             exitTransition = {
                                 when {
-                                    skipNextNavPopTransition -> ExitTransition.None
+                                    rootSwipeBridge.skipNextNavTransition -> ExitTransition.None
                                     !navAnimLevel.allowsMotion -> ExitTransition.None
                                     !navAnimLevel.allowsRichMotion -> fadeOut(tween(65))
                                     else -> {
@@ -781,7 +832,7 @@ private fun VakitAppRoot(
                             },
                             popEnterTransition = {
                                 when {
-                                    skipNextNavPopTransition -> EnterTransition.None
+                                    rootSwipeBridge.skipNextNavTransition -> EnterTransition.None
                                     !navAnimLevel.allowsMotion -> EnterTransition.None
                                     !navAnimLevel.allowsRichMotion -> fadeIn(tween(80))
                                     else -> {
@@ -795,7 +846,7 @@ private fun VakitAppRoot(
                             },
                             popExitTransition = {
                                 when {
-                                    skipNextNavPopTransition -> ExitTransition.None
+                                    rootSwipeBridge.skipNextNavTransition -> ExitTransition.None
                                     !navAnimLevel.allowsMotion -> ExitTransition.None
                                     !navAnimLevel.allowsRichMotion -> fadeOut(tween(65))
                                     else -> {
@@ -812,45 +863,39 @@ private fun VakitAppRoot(
                                 .widthIn(max = 960.dp)
                         ) {
                             composable(VakitDestination.VAKITLER.route) {
-                                VakitlerScreen(
-                                    state = state,
-                                    liveTickerFlow = viewModel.liveTicker,
-                                    onOpenCityPicker = {
-                                        viewModel.clearSelectedProvinceInPicker()
-                                        showCityPicker = true
-                                    },
-                                    onSyncNow = { viewModel.syncDiyanet30Days(userInitiated = true) },
-                                    onCycleAlertMode = { viewModel.cyclePrayerAlertMode(it) },
-                                    onConfigurePrayer = {
-                                        editingPrayerTab = PrayerAlertSheetTab.ON_TIME
-                                        editingPrayerType = it
-                                    },
-                                    onToggleMuteToday = { viewModel.toggleMuteToday() },
-                                    onSelectHomeDayOffset = { viewModel.setHomeDayOffset(it) },
-                                    onToggleFastingQuickView = { viewModel.toggleFastingQuickView() },
-                                    onOpenQuickControls = { showQuickControlsSheet = true },
-                                    staggerRevealNonce = homeStaggerRevealNonce
-                                )
+                                // Rendered by persistent Layer 0 above for 100% zero-flash swipe-back handoff
                             }
                             composable(VakitDestination.IMSAKIYE.route) {
-                                ImsakiyeScreen(
-                                    state = state,
-                                    onShiftMonth = { viewModel.shiftImsakiyeMonth(it) },
-                                    onSyncMonth = { viewModel.syncCurrentImsakiyeMonth() }
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(surfaceBackground)
+                                ) {
+                                    ImsakiyeScreen(
+                                        state = state,
+                                        onShiftMonth = { viewModel.shiftImsakiyeMonth(it) },
+                                        onSyncMonth = { viewModel.syncCurrentImsakiyeMonth() }
+                                    )
+                                }
                             }
                             composable(VakitDestination.QIBLA.route) {
                                 val compassFlow = remember(viewModel) { viewModel.observeCompass() }
-                                QiblaScreen(
-                                    city = state.selectedCity,
-                                    compassFlow = compassFlow,
-                                    isDetectingLocation = state.isDetectingLocation,
-                                    onOpenCityPicker = {
-                                        viewModel.clearSelectedProvinceInPicker()
-                                        showCityPicker = true
-                                    },
-                                    onQuickRefreshLocation = { requestQuickLocationRefresh() }
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(surfaceBackground)
+                                ) {
+                                    QiblaScreen(
+                                        city = state.selectedCity,
+                                        compassFlow = compassFlow,
+                                        isDetectingLocation = state.isDetectingLocation,
+                                        onOpenCityPicker = {
+                                            viewModel.clearSelectedProvinceInPicker()
+                                            showCityPicker = true
+                                        },
+                                        onQuickRefreshLocation = { requestQuickLocationRefresh() }
+                                    )
+                                }
                             }
                             composable(VakitDestination.SETTINGS.route) {
                                 SettingsScreen(
@@ -1028,12 +1073,12 @@ private fun VakitAppRoot(
                                         viewModel.resetAppToFreshInstall()
                                     },
                                     canSwipeBackFromRoot = navController.previousBackStackEntry != null,
-                                    onRootSwipeProgressChange = { progress ->
-                                        settingsRootSwipeProgress = progress
-                                    },
+                                    rootSwipeBridge = rootSwipeBridge,
                                     onRootSwipeBackCommit = {
-                                        skipNextNavPopTransition = true
-                                        settingsRootSwipeProgress = 0f
+                                        rootSwipeBridge.skipNextNavTransition = true
+                                        rootSwipeBridge.isActive = true
+                                        rootSwipeBridge.progress = 1f
+                                        homeStaggerRevealNonce = 0
                                         viewModel.stopAudioPreview()
                                         navController.popBackStack()
                                     }

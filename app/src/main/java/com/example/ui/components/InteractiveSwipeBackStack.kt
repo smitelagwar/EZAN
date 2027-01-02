@@ -107,6 +107,34 @@ internal fun shouldCommitInteractivePop(
 }
 
 /**
+ * Zero-recomposition bridge synchronizing root-level interactive swipe-to-go-back progress
+ * between [InteractiveSwipeBackStack] and the host navigation container (e.g., MainActivity).
+ *
+ * Reading [progress] exclusively inside `graphicsLayer` / `drawWithContent` prevents full-tree
+ * recompositions during 120Hz drags while eliminating 1-frame `LaunchedEffect` lag.
+ */
+@Stable
+class RootSwipeBackBridge {
+    var isActive by mutableStateOf(false)
+    var progress by mutableFloatStateOf(0f)
+    var skipNextNavTransition by mutableStateOf(false)
+
+    fun update(offsetPx: Float, widthPx: Float) {
+        val p = if (widthPx > 1f) (offsetPx / widthPx).coerceIn(0f, 1f) else 0f
+        progress = p
+        if (p > 0.001f && !isActive) {
+            isActive = true
+        }
+    }
+
+    fun reset() {
+        isActive = false
+        progress = 0f
+        skipNextNavTransition = false
+    }
+}
+
+/**
  * Single source of truth controlling an interactive iOS-style navigation stack.
  * All three back triggers (interactive right-swipe, top-bar Back button, and Android system/predictive back)
  * coordinate through this single controller so double-pop, stuck offsets, or desynced stacks cannot occur.
@@ -120,9 +148,13 @@ class SwipeBackStackController<T : Any>(
     private val isRichMotionAllowed: () -> Boolean
 ) {
     internal val offsetPx = Animatable(0f)
+    internal var dragOffsetPx by mutableFloatStateOf(0f)
     internal var containerWidthPx by mutableFloatStateOf(0f)
     internal var isDragging by mutableStateOf(false)
     internal var isSettling by mutableStateOf(false)
+
+    internal val currentOffsetPx: Float
+        get() = if (isDragging) dragOffsetPx else offsetPx.value
 
     private var activeJob: Job? = null
 
@@ -214,25 +246,14 @@ class SwipeBackStackController<T : Any>(
     internal fun onDragStart() {
         if (isSettling) return
         activeJob?.cancel()
+        dragOffsetPx = offsetPx.value
         isDragging = true
-    }
-
-    internal fun onDragDelta(deltaX: Float) {
-        val width = containerWidthPx
-        if (width <= 1f) return
-        val next = (offsetPx.value + deltaX).coerceIn(0f, width)
-        scope.launch {
-            offsetPx.snapTo(next)
-        }
     }
 
     internal fun onDragSnapTo(targetPx: Float) {
         val width = containerWidthPx
         if (width <= 1f) return
-        val clamped = targetPx.coerceIn(0f, width)
-        scope.launch {
-            offsetPx.snapTo(clamped)
-        }
+        dragOffsetPx = targetPx.coerceIn(0f, width)
     }
 
     internal fun onDragEnd(
@@ -241,15 +262,19 @@ class SwipeBackStackController<T : Any>(
         onCommitPop: () -> Unit
     ) {
         val width = containerWidthPx
-        isDragging = false
+        val startOffset = if (isDragging) dragOffsetPx else offsetPx.value
         activeJob?.cancel()
 
         if (width <= 1f) {
+            isDragging = false
+            dragOffsetPx = 0f
             if (commitPop) onCommitPop()
             return
         }
 
         if (!isMotionAllowed()) {
+            isDragging = false
+            dragOffsetPx = 0f
             activeJob = scope.launch {
                 offsetPx.snapTo(0f)
                 if (commitPop) onCommitPop()
@@ -260,6 +285,9 @@ class SwipeBackStackController<T : Any>(
         isSettling = true
         activeJob = scope.launch {
             try {
+                // Snap Animatable synchronously to exact release position BEFORE leaving drag mode
+                offsetPx.snapTo(startOffset.coerceIn(0f, width))
+                isDragging = false
                 if (commitPop) {
                     val remaining = (width - offsetPx.value).coerceAtLeast(0f)
                     val remainingFrac = (remaining / width).coerceIn(0.12f, 1f)
@@ -287,6 +315,7 @@ class SwipeBackStackController<T : Any>(
                     )
                 }
             } finally {
+                isDragging = false
                 isSettling = false
             }
         }
@@ -295,6 +324,7 @@ class SwipeBackStackController<T : Any>(
     internal fun resetImmediately() {
         activeJob?.cancel()
         isDragging = false
+        dragOffsetPx = 0f
         isSettling = false
         scope.launch { offsetPx.snapTo(0f) }
     }
@@ -327,6 +357,7 @@ fun <T : Any> InteractiveSwipeBackStack(
     backStack: List<T>,
     onBackStackChange: (List<T>) -> Unit,
     canSwipeBackFromRoot: Boolean = false,
+    rootSwipeBridge: RootSwipeBackBridge? = null,
     onRootSwipeProgressChange: (Float) -> Unit = {},
     onRootSwipeBackCommit: () -> Unit = {},
     modifier: Modifier = Modifier,
@@ -357,71 +388,189 @@ fun <T : Any> InteractiveSwipeBackStack(
         )
     }
 
-    // Separate Animatable for root-level swipe-back (when backStack is empty) so sub-page & root never collide
+    // Separate Animatable + synchronous live drag offset for root-level swipe-back (0-frame lag)
     val rootOffsetPx = remember { Animatable(0f) }
+    var rootDragOffsetPx by remember { mutableFloatStateOf(0f) }
     var isRootDragging by remember { mutableStateOf(false) }
     var isRootSettling by remember { mutableStateOf(false) }
+    var rootCommitted by remember { mutableStateOf(false) }
     var rootJob by remember { mutableStateOf<Job?>(null) }
 
-    // Safety invariant: always clear root progress if this composable leaves composition
-    DisposableEffect(Unit) {
-        onDispose {
-            onRootProgressState(0f)
+    fun currentRootOffsetPx(): Float = if (isRootDragging) rootDragOffsetPx else rootOffsetPx.value
+
+    fun syncRootProgress(offsetPx: Float) {
+        val w = controller.containerWidthPx
+        val p = if (w > 1f) (offsetPx / w).coerceIn(0f, 1f) else 0f
+        rootSwipeBridge?.update(offsetPx, w)
+        onRootProgressState(p)
+    }
+
+    suspend fun animateRootExitAndCommit(startOffsetPx: Float, initialVelocityPxPerSec: Float) {
+        val width = controller.containerWidthPx
+        isRootSettling = true
+        try {
+            if (!allowMotionState || width <= 1f) {
+                isRootDragging = false
+                rootCommitted = true
+                rootSwipeBridge?.isActive = true
+                rootSwipeBridge?.progress = 1f
+                rootSwipeBridge?.skipNextNavTransition = true
+                onRootProgressState(1f)
+                onRootCommitState()
+                return
+            }
+            val clampedStart = startOffsetPx.coerceIn(0f, width)
+            rootOffsetPx.snapTo(clampedStart)
+            isRootDragging = false
+            rootSwipeBridge?.isActive = true
+            syncRootProgress(clampedStart)
+
+            val remaining = (width - clampedStart).coerceAtLeast(0f)
+            val remainingFrac = (remaining / width).coerceIn(0.14f, 1f)
+            val velocityBoost = (initialVelocityPxPerSec / (width * 2.5f)).coerceIn(0f, 0.50f)
+            val baseDuration = if (allowRichMotionState) 250f else 155f
+            val duration = ((baseDuration * remainingFrac) * (1f - velocityBoost))
+                .toInt()
+                .coerceIn(95, baseDuration.toInt())
+            rootOffsetPx.animateTo(
+                targetValue = width,
+                animationSpec = tween(
+                    durationMillis = duration,
+                    easing = InteractiveSwipeBackDefaults.IosDecelEasing
+                )
+            ) {
+                syncRootProgress(value)
+            }
+            // Keep rootOffsetPx at `width` and bridge progress at `1f` so NavHost hands off
+            // seamlessly with ExitTransition.None / EnterTransition.None (ZERO 1-frame snap-back flash!).
+            rootCommitted = true
+            rootSwipeBridge?.isActive = true
+            rootSwipeBridge?.progress = 1f
+            rootSwipeBridge?.skipNextNavTransition = true
+            onRootProgressState(1f)
+            onRootCommitState()
+        } finally {
+            isRootDragging = false
+            isRootSettling = false
         }
     }
 
-    // Keep root swipe progress synced to host container (0f when idle, [0f..1f] while dragging/settling root)
-    LaunchedEffect(backStack.isEmpty(), rootOffsetPx.value, controller.containerWidthPx) {
-        if (!backStack.isEmpty()) {
-            if (rootOffsetPx.value != 0f) {
+    suspend fun animateRootCancel(startOffsetPx: Float, initialVelocityPxPerSec: Float) {
+        val width = controller.containerWidthPx
+        isRootSettling = true
+        try {
+            if (!allowMotionState || width <= 1f) {
+                isRootDragging = false
                 rootOffsetPx.snapTo(0f)
+            } else {
+                val clampedStart = startOffsetPx.coerceIn(0f, width)
+                rootOffsetPx.snapTo(clampedStart)
+                isRootDragging = false
+                rootOffsetPx.animateTo(
+                    targetValue = 0f,
+                    initialVelocity = initialVelocityPxPerSec.coerceIn(-width * 3f, width * 2f),
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMedium
+                    )
+                ) {
+                    syncRootProgress(value)
+                }
             }
+            rootSwipeBridge?.isActive = false
+            rootSwipeBridge?.progress = 0f
             onRootProgressState(0f)
-        } else {
-            val w = controller.containerWidthPx
-            val progress = if (w > 1f) (rootOffsetPx.value / w).coerceIn(0f, 1f) else 0f
-            onRootProgressState(progress)
+        } finally {
+            isRootDragging = false
+            isRootSettling = false
+        }
+    }
+
+    // Safety invariant: only clear bridge on dispose if we weren't handed off via a committed root pop
+    // (when committed, MainActivity's LaunchedEffect(currentRoute) resets bridge AFTER route switches).
+    DisposableEffect(Unit) {
+        onDispose {
+            if (!rootCommitted) {
+                rootSwipeBridge?.isActive = false
+                rootSwipeBridge?.progress = 0f
+                onRootProgressState(0f)
+            }
+        }
+    }
+
+    // Reset root offset cleanly if user enters a sub-page
+    LaunchedEffect(backStack.isNotEmpty()) {
+        if (backStack.isNotEmpty() && rootOffsetPx.value != 0f) {
+            rootJob?.cancel()
+            isRootDragging = false
+            isRootSettling = false
+            rootCommitted = false
+            rootOffsetPx.snapTo(0f)
+            rootSwipeBridge?.isActive = false
+            rootSwipeBridge?.progress = 0f
+            onRootProgressState(0f)
         }
     }
 
     // Predictive Back (Android 14+ edge gesture + standard 3-button / hardware Back key)
-    // Driven through the exact same controller & offsetPx as interactive swipe-back!
-    PredictiveBackHandler(enabled = backStack.isNotEmpty()) { progressFlow ->
+    // Covers BOTH internal sub-pages AND Settings Hub root -> Home for one unified silky iOS transition!
+    PredictiveBackHandler(enabled = backStack.isNotEmpty() || canSwipeBackFromRoot) { progressFlow ->
+        val isSubPageMode = currentStackState.isNotEmpty()
         val width = controller.containerWidthPx
         var receivedPredictiveEvent = false
-        try {
-            progressFlow.collect { backEvent ->
-                if (!controller.isSettling && width > 1f && allowMotionState) {
-                    receivedPredictiveEvent = true
-                    controller.isDragging = true
-                    controller.offsetPx.snapTo((backEvent.progress * width).coerceIn(0f, width))
-                }
-            }
-            // Gesture committed (or 3-button Back pressed immediately)
-            controller.isDragging = false
-            if (receivedPredictiveEvent) {
-                val targetStackSize = currentStackState.size
-                controller.onDragEnd(
-                    commitPop = true,
-                    velocityXPxPerSec = with(density) { 600.dp.toPx() },
-                    onCommitPop = {
-                        val latest = currentStackState
-                        if (latest.size == targetStackSize && latest.isNotEmpty()) {
-                            onStackChangeState(latest.dropLast(1))
-                        }
+
+        if (isSubPageMode) {
+            try {
+                progressFlow.collect { backEvent ->
+                    if (!controller.isSettling && width > 1f && allowMotionState) {
+                        receivedPredictiveEvent = true
+                        controller.isDragging = true
+                        controller.dragOffsetPx = (backEvent.progress * width).coerceIn(0f, width)
                     }
+                }
+                if (receivedPredictiveEvent) {
+                    val targetStackSize = currentStackState.size
+                    controller.onDragEnd(
+                        commitPop = true,
+                        velocityXPxPerSec = with(density) { 600.dp.toPx() },
+                        onCommitPop = {
+                            val latest = currentStackState
+                            if (latest.size == targetStackSize && latest.isNotEmpty()) {
+                                onStackChangeState(latest.dropLast(1))
+                            }
+                        }
+                    )
+                } else {
+                    controller.isDragging = false
+                    controller.popAnimated()
+                }
+            } catch (_: CancellationException) {
+                controller.onDragEnd(
+                    commitPop = false,
+                    velocityXPxPerSec = 0f,
+                    onCommitPop = {}
                 )
-            } else {
-                controller.popAnimated()
             }
-        } catch (_: CancellationException) {
-            // User aborted predictive back gesture — smoothly spring back to rest
-            controller.isDragging = false
-            controller.onDragEnd(
-                commitPop = false,
-                velocityXPxPerSec = 0f,
-                onCommitPop = {}
-            )
+        } else if (canSwipeRootState && !isRootSettling && !rootCommitted) {
+            try {
+                progressFlow.collect { backEvent ->
+                    if (width > 1f && allowMotionState) {
+                        receivedPredictiveEvent = true
+                        isRootDragging = true
+                        val px = (backEvent.progress * width).coerceIn(0f, width)
+                        rootDragOffsetPx = px
+                        syncRootProgress(px)
+                    }
+                }
+                val startPx = if (receivedPredictiveEvent) rootDragOffsetPx else rootOffsetPx.value
+                val boostVel = if (receivedPredictiveEvent) with(density) { 550.dp.toPx() } else 0f
+                rootJob?.cancel()
+                rootJob = scope.launch { animateRootExitAndCommit(startPx, boostVel) }
+            } catch (_: CancellationException) {
+                val startPx = currentRootOffsetPx()
+                rootJob?.cancel()
+                rootJob = scope.launch { animateRootCancel(startPx, 0f) }
+            }
         }
     }
 
@@ -456,7 +605,7 @@ fun <T : Any> InteractiveSwipeBackStack(
 
                         if (!isSubPageMode && !isRootMode) continue
                         if (isSubPageMode && controller.isSettling) continue
-                        if (isRootMode && isRootSettling) continue
+                        if (isRootMode && (isRootSettling || rootCommitted)) continue
 
                         // Respect Android's left system edge gesture zone so OS edge back never fights us
                         // (OS edge back still produces the exact same parallax animation via PredictiveBackHandler!)
@@ -508,43 +657,13 @@ fun <T : Any> InteractiveSwipeBackStack(
                                             }
                                         )
                                     } else {
-                                        isRootDragging = false
+                                        val releaseOffset = dragX
                                         rootJob?.cancel()
-                                        isRootSettling = true
                                         rootJob = scope.launch {
-                                            try {
-                                                if (!allowMotionState || width <= 1f) {
-                                                    rootOffsetPx.snapTo(0f)
-                                                    onRootProgressState(0f)
-                                                    if (commit) onRootCommitState()
-                                                } else if (commit) {
-                                                    val remaining = (width - rootOffsetPx.value).coerceAtLeast(0f)
-                                                    val remainingFrac = (remaining / width).coerceIn(0.12f, 1f)
-                                                    val velocityBoost = (vx / (width * 2.5f)).coerceIn(0f, 0.55f)
-                                                    val duration = ((230f * remainingFrac) * (1f - velocityBoost))
-                                                        .toInt()
-                                                        .coerceIn(85, 230)
-                                                    rootOffsetPx.animateTo(
-                                                        targetValue = width,
-                                                        animationSpec = tween(
-                                                            durationMillis = duration,
-                                                            easing = InteractiveSwipeBackDefaults.IosDecelEasing
-                                                        )
-                                                    )
-                                                    onRootCommitState()
-                                                    rootOffsetPx.snapTo(0f)
-                                                } else {
-                                                    rootOffsetPx.animateTo(
-                                                        targetValue = 0f,
-                                                        initialVelocity = vx.coerceIn(-width * 3f, width * 2f),
-                                                        animationSpec = spring(
-                                                            dampingRatio = Spring.DampingRatioNoBouncy,
-                                                            stiffness = Spring.StiffnessMedium
-                                                        )
-                                                    )
-                                                }
-                                            } finally {
-                                                isRootSettling = false
+                                            if (commit) {
+                                                animateRootExitAndCommit(releaseOffset, vx)
+                                            } else {
+                                                animateRootCancel(releaseOffset, vx)
                                             }
                                         }
                                     }
@@ -586,10 +705,11 @@ fun <T : Any> InteractiveSwipeBackStack(
                                         controller.onDragSnapTo(dragX)
                                     } else {
                                         rootJob?.cancel()
+                                        rootDragOffsetPx = dragX
                                         isRootDragging = true
+                                        rootSwipeBridge?.isActive = true
                                         if (width > 1f) {
-                                            val snapTarget = dragX
-                                            scope.launch { rootOffsetPx.snapTo(snapTarget) }
+                                            syncRootProgress(dragX)
                                         }
                                     }
                                 }
@@ -606,7 +726,8 @@ fun <T : Any> InteractiveSwipeBackStack(
                                     if (isSubPageMode) {
                                         controller.onDragSnapTo(snapTarget)
                                     } else {
-                                        scope.launch { rootOffsetPx.snapTo(snapTarget) }
+                                        rootDragOffsetPx = snapTarget
+                                        syncRootProgress(snapTarget)
                                     }
                                     if (!crossedThresholdHapticSent &&
                                         snapTarget >= width * InteractiveSwipeBackDefaults.DISMISS_THRESHOLD_FRACTION
@@ -650,11 +771,11 @@ fun <T : Any> InteractiveSwipeBackStack(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        translationX = rootOffsetPx.value
+                        translationX = currentRootOffsetPx()
                     }
                     .drawWithContent {
                         drawContent()
-                        val offset = rootOffsetPx.value
+                        val offset = currentRootOffsetPx()
                         if (offset > 0.5f && widthPx > 1f) {
                             val progress = (offset / widthPx).coerceIn(0f, 1f)
                             val shadowAlpha = 0.20f * (1f - progress * 0.85f)
@@ -694,7 +815,7 @@ fun <T : Any> InteractiveSwipeBackStack(
                         }
                     }
                     .graphicsLayer {
-                        val offset = controller.offsetPx.value
+                        val offset = controller.currentOffsetPx
                         val visible = offset > 0.5f
                         alpha = if (visible) 1f else 0f
                         if (visible && widthPx > 1f) {
@@ -708,7 +829,7 @@ fun <T : Any> InteractiveSwipeBackStack(
                     }
                     .drawWithContent {
                         drawContent()
-                        val offset = controller.offsetPx.value
+                        val offset = controller.currentOffsetPx
                         if (offset > 0.5f && widthPx > 1f) {
                             val progress = (offset / widthPx).coerceIn(0f, 1f)
                             val scrimAlpha = InteractiveSwipeBackDefaults.UNDERLAY_SCRIM_MAX_ALPHA *
@@ -732,11 +853,11 @@ fun <T : Any> InteractiveSwipeBackStack(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        translationX = controller.offsetPx.value
+                        translationX = controller.currentOffsetPx
                     }
                     .drawWithContent {
                         drawContent()
-                        val offset = controller.offsetPx.value
+                        val offset = controller.currentOffsetPx
                         if (offset > 0.5f && widthPx > 1f) {
                             val progress = (offset / widthPx).coerceIn(0f, 1f)
                             val shadowAlpha = 0.22f * (1f - progress * 0.85f)

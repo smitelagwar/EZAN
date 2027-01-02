@@ -28,6 +28,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -38,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.model.AlertMode
+import com.example.model.BuiltInSounds
 import com.example.model.PrayerType
 import com.example.model.UserPreferences
 import com.example.ui.VakitUiState
@@ -56,13 +58,6 @@ internal fun SettingsSoundPage(
     onToggleFadeInImsakOnly: (Boolean) -> Unit = {},
     onPreviewFadeInEzan: () -> Unit = {},
     onToggleBuiltInPreview: (String) -> Unit,
-    onApplyBuiltInToAll: (String, String) -> Unit,
-    onSetPrayerOnTimeMode: (PrayerType, AlertMode) -> Unit,
-    onTogglePreReminder: (Boolean) -> Unit,
-    onSelectPreReminderMinutesAll: (Int) -> Unit,
-    onSelectPreReminderModeAll: (AlertMode) -> Unit,
-    onSelectPreReminderSoundAll: (String, String) -> Unit,
-    onToggleSinglePrayerPreReminder: (PrayerType, Boolean) -> Unit,
     onToggleFridayReminder: (Boolean) -> Unit,
     onSelectFridayReminderMinutes: (Int) -> Unit,
     onToggleFridayMuteOgleOnTime: (Boolean) -> Unit,
@@ -70,12 +65,40 @@ internal fun SettingsSoundPage(
     onSelectFridayReminderSoundId: (String, String) -> Unit,
     onToggleFridayAutoSilent: (Boolean) -> Unit,
     onSelectFridayAutoSilentDuration: (Int) -> Unit,
-    onConfigurePrayer: (PrayerType, PrayerAlertSheetTab) -> Unit,
+    onOpenOnTimeSubPage: () -> Unit,
+    onOpenPreReminderSubPage: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val animLevel = LocalAnimationLevel.current
     val green = vakitSuccessGreen()
     val prefs = state.preferences
+
+    val activeOnTimeCount = remember(prefs.alertConfigs) {
+        PrayerType.entries.count { type ->
+            (prefs.alertConfigs[type]?.alertMode ?: type.defaultAlertMode) != AlertMode.SILENT
+        }
+    }
+    val activeSoundShortTitle = remember(prefs.alertConfigs) {
+        val ogleSoundId = prefs.alertConfigs[PrayerType.OGLE]?.soundId
+        BuiltInSounds.findById(ogleSoundId).title.substringBefore(" ")
+    }
+    val onTimeSummary = if (activeOnTimeCount == 0) {
+        "Kapalı"
+    } else {
+        "$activeOnTimeCount/6 açık · $activeSoundShortTitle"
+    }
+
+    val activePreCount = remember(prefs.preReminderEnabled, prefs.alertConfigs) {
+        if (!prefs.preReminderEnabled) 0
+        else PrayerType.entries.count { type ->
+            (prefs.alertConfigs[type]?.preReminderMinutes ?: 0) > 0
+        }
+    }
+    val preReminderSummary = if (!prefs.preReminderEnabled || activePreCount == 0) {
+        "Kapalı"
+    } else {
+        "${prefs.defaultPreReminderMinutes} dk · $activePreCount/6 açık"
+    }
 
     LazyColumn(
         modifier = modifier
@@ -87,7 +110,7 @@ internal fun SettingsSoundPage(
         ),
         verticalArrangement = Arrangement.spacedBy(SettingsGrid.GroupSpacing)
     ) {
-        // 1. Minimalist iOS Volume Control Card (pure horizontal volume bar, no step clutter)
+        // 1. Minimalist iOS Volume Control Card
         item(key = "sound_volume") {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
@@ -150,27 +173,35 @@ internal fun SettingsSoundPage(
             }
         }
 
-        // 2. On-Time Prayer Alerts (Directly visible on scroll, no tab gate)
-        item(key = "on_time_prayers") {
-            OnTimePrayerRulesCard(
-                state = state,
-                onTogglePrayerOnTime = onSetPrayerOnTimeMode,
-                onConfigurePrayerOnTime = { prayer ->
-                    onConfigurePrayer(prayer, PrayerAlertSheetTab.ON_TIME)
+        // 2. Sub-categories for On-Time ("Vakitte") and Pre-Reminder ("Vakitten Önce")
+        item(key = "sound_alert_subcategories") {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                SettingsSectionHeader("Uyarı Kategorileri")
+                SettingsGroupCard {
+                    SettingsNavRow(
+                        iconRes = R.drawable.ic_vakit_bell,
+                        title = "Vakitte",
+                        subtitle = "Vakit bazlı uyarılar ve ezan sesleri",
+                        trailingValue = onTimeSummary,
+                        trailingValueColor = if (activeOnTimeCount > 0) green else null,
+                        onClick = onOpenOnTimeSubPage,
+                        testTag = "settings_sound_cat_on_time"
+                    )
+                    SettingsDivider()
+                    SettingsNavRow(
+                        iconRes = R.drawable.ic_vakit_clock,
+                        title = "Vakitten Önce",
+                        subtitle = "Vakit öncesi hatırlatma süresi ve sesi",
+                        trailingValue = preReminderSummary,
+                        trailingValueColor = if (activePreCount > 0) green else null,
+                        onClick = onOpenPreReminderSubPage,
+                        testTag = "settings_sound_cat_pre_reminder"
+                    )
                 }
-            )
+            }
         }
 
-        // 3. Ezan & Notification Sounds (Directly visible on scroll)
-        item(key = "on_time_sounds") {
-            OnTimeQuickSoundPickerCard(
-                state = state,
-                onToggleBuiltInPreview = onToggleBuiltInPreview,
-                onApplyBuiltInToAll = onApplyBuiltInToAll
-            )
-        }
-
-        // 4. Standalone Gradual Crescendo ("Artarak Yükselen Ses") Card
+        // 3. Standalone Gradual Crescendo ("Artarak Yükselen Ses") Card
         item(key = "fade_in_sound_section") {
             SettingsGroupCard {
                 SettingsSwitchRow(
@@ -278,31 +309,7 @@ internal fun SettingsSoundPage(
             }
         }
 
-        // 4. Unified Pre-Reminder Section (compact iOS slider + 6-prayer vertical list matching On-Time)
-        item(key = "pre_reminder_section") {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                PreReminderMasterCard(
-                    state = state,
-                    onTogglePreReminderMaster = onTogglePreReminder,
-                    onSelectPreReminderMinutesAll = onSelectPreReminderMinutesAll,
-                    onSelectPreReminderModeAll = onSelectPreReminderModeAll,
-                    onSelectPreReminderSoundAll = onSelectPreReminderSoundAll,
-                    onToggleBuiltInPreview = onToggleBuiltInPreview
-                )
-                PreReminderPrayerRulesCard(
-                    state = state,
-                    onToggleSinglePrayerPreReminder = onToggleSinglePrayerPreReminder,
-                    onConfigurePrayerPreReminder = { prayer ->
-                        onConfigurePrayer(prayer, PrayerAlertSheetTab.PRE_REMINDER)
-                    }
-                )
-            }
-        }
-
-        // 6. Standalone Cuma Mosque Mode Toggle Card at the bottom
+        // 4. Standalone Cuma Mosque Mode Toggle Card at the bottom
         item(key = "friday_mosque_mode") {
             FridayMosqueStandaloneCard(
                 state = state,
@@ -318,5 +325,101 @@ internal fun SettingsSoundPage(
         }
 
         item(key = "sound_footer") { SettingsFooterSpacer() }
+    }
+}
+
+/**
+ * Dedicated sub-page for "Vakitte" (on-time prayer alerts & built-in ezan/chime picker),
+ * pushed onto InteractiveSwipeBackStack from Ses & Uyarılar.
+ */
+@Composable
+internal fun SettingsSoundOnTimePage(
+    state: VakitUiState,
+    onSetPrayerOnTimeMode: (PrayerType, AlertMode) -> Unit,
+    onToggleBuiltInPreview: (String) -> Unit,
+    onApplyBuiltInToAll: (String, String) -> Unit,
+    onConfigurePrayer: (PrayerType, PrayerAlertSheetTab) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    LazyColumn(
+        modifier = modifier
+            .fillMaxSize()
+            .testTag("settings_sound_on_time_page"),
+        contentPadding = PaddingValues(
+            horizontal = SettingsGrid.ScreenHorizontal,
+            vertical = 12.dp
+        ),
+        verticalArrangement = Arrangement.spacedBy(SettingsGrid.GroupSpacing)
+    ) {
+        item(key = "on_time_prayers") {
+            OnTimePrayerRulesCard(
+                state = state,
+                onTogglePrayerOnTime = onSetPrayerOnTimeMode,
+                onConfigurePrayerOnTime = { prayer ->
+                    onConfigurePrayer(prayer, PrayerAlertSheetTab.ON_TIME)
+                }
+            )
+        }
+
+        item(key = "on_time_sounds") {
+            OnTimeQuickSoundPickerCard(
+                state = state,
+                onToggleBuiltInPreview = onToggleBuiltInPreview,
+                onApplyBuiltInToAll = onApplyBuiltInToAll
+            )
+        }
+
+        item(key = "on_time_footer") { SettingsFooterSpacer() }
+    }
+}
+
+/**
+ * Dedicated sub-page for "Vakitten Önce" (pre-reminder master controls & per-prayer rules),
+ * pushed onto InteractiveSwipeBackStack from Ses & Uyarılar.
+ */
+@Composable
+internal fun SettingsSoundPreReminderPage(
+    state: VakitUiState,
+    onTogglePreReminder: (Boolean) -> Unit,
+    onSelectPreReminderMinutesAll: (Int) -> Unit,
+    onSelectPreReminderModeAll: (AlertMode) -> Unit,
+    onSelectPreReminderSoundAll: (String, String) -> Unit,
+    onToggleBuiltInPreview: (String) -> Unit,
+    onToggleSinglePrayerPreReminder: (PrayerType, Boolean) -> Unit,
+    onConfigurePrayer: (PrayerType, PrayerAlertSheetTab) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    LazyColumn(
+        modifier = modifier
+            .fillMaxSize()
+            .testTag("settings_sound_pre_reminder_page"),
+        contentPadding = PaddingValues(
+            horizontal = SettingsGrid.ScreenHorizontal,
+            vertical = 12.dp
+        ),
+        verticalArrangement = Arrangement.spacedBy(SettingsGrid.GroupSpacing)
+    ) {
+        item(key = "pre_reminder_master") {
+            PreReminderMasterCard(
+                state = state,
+                onTogglePreReminderMaster = onTogglePreReminder,
+                onSelectPreReminderMinutesAll = onSelectPreReminderMinutesAll,
+                onSelectPreReminderModeAll = onSelectPreReminderModeAll,
+                onSelectPreReminderSoundAll = onSelectPreReminderSoundAll,
+                onToggleBuiltInPreview = onToggleBuiltInPreview
+            )
+        }
+
+        item(key = "pre_reminder_prayers") {
+            PreReminderPrayerRulesCard(
+                state = state,
+                onToggleSinglePrayerPreReminder = onToggleSinglePrayerPreReminder,
+                onConfigurePrayerPreReminder = { prayer ->
+                    onConfigurePrayer(prayer, PrayerAlertSheetTab.PRE_REMINDER)
+                }
+            )
+        }
+
+        item(key = "pre_reminder_footer") { SettingsFooterSpacer() }
     }
 }

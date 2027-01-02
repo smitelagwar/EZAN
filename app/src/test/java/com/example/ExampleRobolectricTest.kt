@@ -352,10 +352,12 @@ class ExampleRobolectricTest {
         assertTrue(large.labelLarge.fontSize.value > standard.labelLarge.fontSize.value)
 
         val categories = com.example.ui.screens.SettingsCategory.entries
-        assertEquals(8, categories.size)
+        assertEquals(10, categories.size)
         assertEquals(
             setOf(
                 "ezan",
+                "sound_on_time",
+                "sound_pre_reminder",
                 "cuma_silent",
                 "location_data",
                 "appearance",

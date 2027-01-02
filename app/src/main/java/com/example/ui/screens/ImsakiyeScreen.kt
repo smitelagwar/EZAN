@@ -120,7 +120,7 @@ fun ImsakiyeScreen(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            if (selectedTab == 0) {
+            if (selectedTab == 1) {
                 Surface(
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -180,6 +180,8 @@ fun ImsakiyeScreen(
         ) { tab ->
             Column(modifier = Modifier.fillMaxSize()) {
                 if (tab == 0) {
+                    ReligiousHolidaysView(holidays = state.holidays)
+                } else {
                     MonthlyTimetableView(
                         year = state.imsakiyeYear,
                         month = state.imsakiyeMonth,
@@ -187,8 +189,6 @@ fun ImsakiyeScreen(
                         days = state.monthlyTimes,
                         onShiftMonth = onShiftMonth
                     )
-                } else {
-                    ReligiousHolidaysView(holidays = state.holidays)
                 }
             }
         }
@@ -212,20 +212,20 @@ private fun ImsakiyePillSwitcher(
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             PillTabItem(
-                label = stringResource(R.string.imsakiye_tab_monthly),
+                label = stringResource(R.string.imsakiye_tab_holidays),
                 selected = selectedTab == 0,
                 onClick = { onSelectTab(0) },
                 modifier = Modifier
                     .weight(1f)
-                    .testTag("imsakiye_tab_monthly")
+                    .testTag("imsakiye_tab_holidays")
             )
             PillTabItem(
-                label = stringResource(R.string.imsakiye_tab_holidays),
+                label = stringResource(R.string.imsakiye_tab_monthly),
                 selected = selectedTab == 1,
                 onClick = { onSelectTab(1) },
                 modifier = Modifier
                     .weight(1f)
-                    .testTag("imsakiye_tab_holidays")
+                    .testTag("imsakiye_tab_monthly")
             )
         }
     }

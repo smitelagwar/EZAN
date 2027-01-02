@@ -169,7 +169,7 @@ internal fun LaunchSplashSettingsCard(
                         )
                         LaunchPreviewActionButton(
                             title = "Günlük İzle",
-                            subtitle = if (selectedSpeed == LaunchSplashSpeed.INSTANT) "0.45 sn · Anında" else "1.1 sn · Seri",
+                            subtitle = if (selectedSpeed == LaunchSplashSpeed.INSTANT) "1 sn · Anında" else "1.1 sn · Seri",
                             isPrimary = false,
                             onClick = {
                                 val target = if (selectedSpeed == LaunchSplashSpeed.INSTANT) {

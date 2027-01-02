@@ -164,6 +164,8 @@
 
     <!-- Categorized Settings, Elderly Reading Mode & Enhanced Ezan Audio -->
     <string name="settings_cat_ezan">Ses &amp; Uyarılar</string>
+    <string name="settings_cat_sound_on_time">Vakitte</string>
+    <string name="settings_cat_sound_pre_reminder">Vakitten Önce</string>
     <string name="settings_cat_cuma_silent">Ramazan &amp; Cuma</string>
     <string name="settings_cat_location_display">Konum &amp; Görünüm</string>
     <string name="settings_cat_location_data">Konum &amp; Veriler</string>

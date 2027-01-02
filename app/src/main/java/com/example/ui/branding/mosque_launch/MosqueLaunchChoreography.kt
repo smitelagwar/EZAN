@@ -13,12 +13,12 @@ import kotlin.math.sin
  *   with real setup milestone progress rail and emerald architectural curtain lift.
  * - [DAILY_FAST]: Snappy 2-act stylized minaret/dome -> official #26 logo (~1.1s),
  *   zero progress rail, brisk curtain lift for everyday cold launches.
- * - [INSTANT_SEAL]: Crisp #26 seal reveal (~0.45s) for "Anında" mode or lightweight tier.
+ * - [INSTANT_SEAL]: Crisp #26 seal reveal (~1.0s) for "Anında" mode or lightweight tier.
  */
 enum class LaunchSplashMode(val totalDurationMs: Long) {
     EPIC_SETUP(4600L),
     DAILY_FAST(1120L),
-    INSTANT_SEAL(460L)
+    INSTANT_SEAL(1000L)
 }
 
 /**
