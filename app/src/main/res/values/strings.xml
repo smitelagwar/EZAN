@@ -207,8 +207,8 @@
     <string name="notif_channel_live_countdown_desc">Sıradaki vakte kalan süreyi yalnızca bildirim panelinde sessizce gösterir.</string>
     <string name="notif_channel_live_lockscreen_name">Bildirim Paneli (Kilit Ekranı)</string>
     <string name="notif_channel_live_lockscreen_desc">Sıradaki vakte kalan süreyi bildirim panelinde ve kilit ekranında sessizce gösterir.</string>
-    <string name="notif_channel_live_update_name">Bildirim Paneli (En Üstte &amp; Canlı Çip)</string>
-    <string name="notif_channel_live_update_desc">Bildirim listesinin en üstünde, durum çubuğu çipinde ve kilit ekranında sessiz geri sayım.</string>
+    <string name="notif_channel_live_update_name">Bildirim Paneli (Dinamik Ada &amp; En Üstte)</string>
+    <string name="notif_channel_live_update_desc">Bildirim listesinin en üstünde, Dinamik Ada kapsülünde ve kilit ekranında sessiz geri sayım.</string>
     <string name="notif_sahur_title">Sahur · İmsaka %1$d dk</string>
     <string name="notif_sahur_body">İmsak %1$s</string>
     <string name="mute_today_cd">Bugünlük sustur</string>

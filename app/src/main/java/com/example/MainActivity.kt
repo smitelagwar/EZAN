@@ -980,6 +980,7 @@ private fun VakitAppRoot(
                                         suppressNextResumeSplash = true
                                         com.example.alarm.AlertPresentationPolicy.openFullScreenIntentSettings(context)
                                     },
+                                    onRequestLocationPermission = { requestLocationPermissionOnly() },
                                     onSendTestNotification = {
                                         if (!state.hasNotificationPermission) {
                                             requestNotifications()
@@ -1058,6 +1059,15 @@ private fun VakitAppRoot(
                                         )
                                     },
                                     onResetSeenSpecialDayCards = { viewModel.clearSeenSpecialDayCards() },
+                                    onOpenOemStepSetting = { brand, actionType, stepId ->
+                                        suppressNextResumeSplash = true
+                                        com.example.alarm.BatteryHealthHelper.openOemStepSetting(
+                                            context = context,
+                                            brand = brand,
+                                            actionType = actionType
+                                        )
+                                        viewModel.toggleOemStepCompleted(stepId, true)
+                                    },
                                     onToggleOemStepCompleted = { stepId, done ->
                                         viewModel.toggleOemStepCompleted(stepId, done)
                                     },

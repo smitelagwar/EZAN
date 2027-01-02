@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -414,7 +415,9 @@ fun VakitPermissionStatusRow(
     readyLabel: String = "Hazır",
     actionLabel: String = "Aç",
     onAction: () -> Unit,
-    testTag: String
+    testTag: String,
+    subtitle: String? = null,
+    onReadyClick: (() -> Unit)? = null
 ) {
     val green = vakitSuccessGreen()
     val isDark = LocalIsDarkTheme.current
@@ -430,17 +433,28 @@ fun VakitPermissionStatusRow(
         previousReady = isReady
     }
 
+    val rowClick: (() -> Unit)? = if (isReady) onReadyClick else null
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 56.dp)
+            .heightIn(min = if (subtitle != null) 62.dp else 56.dp)
+            .then(
+                if (rowClick != null) {
+                    Modifier
+                        .clickable(onClick = rowClick)
+                        .testTag(testTag)
+                } else {
+                    Modifier
+                }
+            )
             .drawBehind {
                 val a = flashAlpha.value
                 if (a > 0.004f) {
                     drawRect(green.copy(alpha = a))
                 }
             }
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         VakitIconBadge(
@@ -450,17 +464,31 @@ fun VakitPermissionStatusRow(
             iconSize = 17.dp
         )
         Spacer(modifier = Modifier.width(12.dp))
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleSmall.copy(
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Medium
-            ),
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f)
-        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium
+                ),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(1.dp))
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
         Spacer(modifier = Modifier.width(10.dp))
 
         AnimatedContent(
@@ -489,7 +517,7 @@ fun VakitPermissionStatusRow(
                 Row(
                     modifier = Modifier
                         .heightIn(min = 48.dp)
-                        .testTag(testTag),
+                        .then(if (rowClick == null) Modifier.testTag(testTag) else Modifier),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(

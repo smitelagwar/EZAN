@@ -496,10 +496,12 @@ internal fun PermissionsStepContent(
                 )
                 if (supportsLiveUpdates) {
                     val capsuleProfile = state.liveCapsuleProfile
-                    val liveTitle = if (capsuleProfile.hasNativeOemCapsuleName) {
-                        "Canlı Bildirimler (${capsuleProfile.featureName})"
+                    val liveTitle = if (capsuleProfile.hasNativeOemCapsuleName &&
+                        capsuleProfile.featureName != "Canlı Güncellemeler"
+                    ) {
+                        "Dinamik Ada (${capsuleProfile.featureName})"
                     } else {
-                        "Canlı Bildirimler"
+                        "Dinamik Ada"
                     }
                     IosInsetDivider(startPadding = 64.dp)
                     IosPermissionRow(

@@ -29,18 +29,27 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -54,7 +63,8 @@ import com.example.ui.theme.TabularTimeStyle
 import com.example.widget.VakitWidgetStyle
 
 /**
- * Gelişmiş Ayarlar page: Ana Ekran Widget'ları (Tam, Mini 2x1, Şeffaf Cam) and Temkin (±10 dk).
+ * Gelişmiş Ayarlar page: Ana Ekran Widget'ları (Tam, Mini 2x1, Şeffaf Cam),
+ * Temkin (±10 dk), and Kurulum & Sıfırlama.
  */
 @Composable
 internal fun SettingsAdvancedPage(
@@ -62,6 +72,8 @@ internal fun SettingsAdvancedPage(
     onPinHomeWidget: () -> Unit,
     onPinHomeWidgetStyle: (VakitWidgetStyle) -> Unit = { onPinHomeWidget() },
     onChangeTemkinOffset: (Int) -> Unit,
+    onReopenOnboardingWizard: () -> Unit = {},
+    onResetApp: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val green = vakitSuccessGreen()
@@ -69,6 +81,7 @@ internal fun SettingsAdvancedPage(
     val offset = state.preferences.temkinOffsetMinutes
     val canDecrease = offset > -10
     val canIncrease = offset < 10
+    var showResetDialog by rememberSaveable { mutableStateOf(false) }
 
     LazyColumn(
         modifier = modifier
@@ -252,6 +265,71 @@ internal fun SettingsAdvancedPage(
             }
         }
 
+        // 3. Setup & Factory Reset (moved here from Pil, İzinler & Cihaz)
+        item(key = "advanced_setup_reset_group") {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                SettingsSectionHeader("Kurulum & Sıfırlama")
+                SettingsGroupCard {
+                    SettingsActionRow(
+                        iconRes = R.drawable.ic_vakit_sparkle,
+                        title = "Kurulumu Tekrarla",
+                        subtitle = "5 adımlı başlangıç kurulum rehberini yeniden aç",
+                        onClick = onReopenOnboardingWizard,
+                        testTag = "replay_onboarding_button"
+                    )
+                    SettingsDivider(insetToText = true)
+                    SettingsActionRow(
+                        iconRes = R.drawable.ic_vakit_reset,
+                        title = stringResource(R.string.reset_app_title),
+                        subtitle = "Tüm ayarları ve kayıtlı konumu silip baştan başla",
+                        isDestructive = true,
+                        onClick = { showResetDialog = true },
+                        testTag = "reset_app_button"
+                    )
+                }
+            }
+        }
+
         item(key = "advanced_footer") { SettingsFooterSpacer() }
+    }
+
+    if (showResetDialog) {
+        AlertDialog(
+            onDismissRequest = { showResetDialog = false },
+            icon = {
+                Icon(
+                    painter = painterResource(R.drawable.ic_vakit_reset),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(24.dp)
+                )
+            },
+            title = { Text(text = stringResource(R.string.reset_app_confirm_title)) },
+            text = { Text(text = stringResource(R.string.reset_app_confirm_body)) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showResetDialog = false
+                        onResetApp()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier.testTag("reset_app_confirm_button")
+                ) {
+                    Text(stringResource(R.string.reset_app_confirm_action))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showResetDialog = false },
+                    modifier = Modifier.testTag("reset_app_cancel_button")
+                ) {
+                    Text(stringResource(R.string.cancel_button))
+                }
+            },
+            modifier = Modifier.testTag("reset_app_confirm_dialog")
+        )
     }
 }

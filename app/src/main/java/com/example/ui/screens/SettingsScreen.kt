@@ -168,6 +168,7 @@ fun SettingsScreen(
     onRequestNotificationPermission: () -> Unit,
     onRequestExactAlarmPermission: () -> Unit,
     onRequestFullScreenIntentPermission: () -> Unit,
+    onRequestLocationPermission: () -> Unit = {},
     onSendTestNotification: () -> Unit,
     onPreviewSilenceScreen: () -> Unit,
     onToggleAlarmAudioStream: (Boolean) -> Unit,
@@ -206,6 +207,7 @@ fun SettingsScreen(
     onToggleSpecialDayCards: (Boolean) -> Unit = {},
     onPreviewSpecialDayCard: (com.example.model.ReligiousHoliday) -> Unit = {},
     onResetSeenSpecialDayCards: () -> Unit = {},
+    onOpenOemStepSetting: ((com.example.alarm.OemBatteryBrand, com.example.alarm.OemStepActionType, String) -> Unit)? = null,
     onToggleOemStepCompleted: (String, Boolean) -> Unit = { _, _ -> },
     onChangeTemkinOffset: (Int) -> Unit,
     onReopenOnboardingWizard: () -> Unit,
@@ -356,14 +358,16 @@ fun SettingsScreen(
                         onRequestFullScreenIntentPermission = onRequestFullScreenIntentPermission,
                         onOpenBatteryOptimizationSettings = onOpenBatteryOptimizationSettings,
                         onOpenAppBatteryDetails = onOpenAppBatteryDetails,
+                        onRequestDndPolicyAccess = onRequestDndPolicyAccess,
+                        onRequestLocationPermission = onRequestLocationPermission,
+                        onOpenLiveUpdateSettings = onOpenLiveUpdateSettings,
                         onToggleUseAlarmClock = onToggleUseAlarmClock,
                         onToggleAlarmAudioStream = onToggleAlarmAudioStream,
-                        onReopenOnboardingWizard = onReopenOnboardingWizard,
-                        onResetApp = onResetApp,
                         onOpenSilenceOptions = { push(SettingsCategory.SILENCE_OPTIONS) },
                         onSync30Days = onSync30Days,
                         onOpenSoundSettings = { push(SettingsCategory.EZAN_SOUND) },
                         onSendTestNotification = onSendTestNotification,
+                        onOpenOemStepSetting = onOpenOemStepSetting,
                         onToggleOemStepCompleted = onToggleOemStepCompleted,
                         modifier = Modifier.weight(1f)
                     )
@@ -412,6 +416,8 @@ fun SettingsScreen(
                         onPinHomeWidget = onPinHomeWidget,
                         onPinHomeWidgetStyle = onPinHomeWidgetStyle,
                         onChangeTemkinOffset = onChangeTemkinOffset,
+                        onReopenOnboardingWizard = onReopenOnboardingWizard,
+                        onResetApp = onResetApp,
                         modifier = Modifier.weight(1f)
                     )
                 }

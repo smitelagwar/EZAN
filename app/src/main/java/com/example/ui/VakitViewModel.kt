@@ -3027,12 +3027,12 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                     isXiaomiHyperOsDevice = isXiaomi,
                     liveCapsuleProfile = capsuleProfile,
                     statusMessage = when {
-                        !enabled -> "Durum çubuğu canlı kapsülü kapatıldı"
+                        !enabled -> "Dinamik Ada kapatıldı"
                         supportsA16 && !canPromoted ->
-                            "${capsuleProfile.featureName} açıldı · Sistem ayarından Canlı Güncellemeler iznini onaylayın"
+                            "Dinamik Ada açıldı · Sistem ayarından Canlı Güncellemeler iznini onaylayın"
                         isXiaomi && !canHyperFocus && !canPromoted ->
-                            "Hyper Island açıldı · Bildirim ayarından Odak Bildirimleri ve Kayan Bildirimler'i kontrol edin"
-                        else -> "${capsuleProfile.featureName} canlı kapsülü etkinleştirildi"
+                            "Dinamik Ada açıldı · Bildirim ayarından Odak Bildirimleri ve Kayan Bildirimler'i kontrol edin"
+                        else -> "Dinamik Ada etkinleştirildi"
                     }
                 )
             }

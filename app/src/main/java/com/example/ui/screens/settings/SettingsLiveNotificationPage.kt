@@ -192,7 +192,7 @@ private fun LiveNotificationControlsList(
         ),
         verticalArrangement = Arrangement.spacedBy(SettingsGrid.GroupSpacing)
     ) {
-        // 1. MASTER SWITCH + STYLE SELECTOR
+        // 1. MASTER SWITCH + DİNAMİK ADA + STYLE SELECTOR
         item(key = "live_notif_style_group") {
             Column(modifier = Modifier.fillMaxWidth()) {
                 SettingsSectionHeader("Genel")
@@ -205,6 +205,104 @@ private fun LiveNotificationControlsList(
                         onCheckedChange = onToggleLiveCountdownNotification,
                         switchTag = "live_notif_master_switch"
                     )
+
+                    SettingsDivider(insetToText = true)
+
+                    SettingsSwitchRow(
+                        iconRes = R.drawable.ic_vakit_sparkle,
+                        title = capsuleProfile.toggleTitle,
+                        subtitle = if (prefs.liveNotificationStyle != LiveNotificationStyle.PROGRESS) {
+                            "Ön kamera kapsülünde kalan süreyi gösterir · Açıldığında İlerleme görünümüne geçer"
+                        } else {
+                            capsuleProfile.toggleActiveSubtitle
+                        },
+                        checked = prefs.liveNotificationPromotedEnabled,
+                        onCheckedChange = onToggleLiveNotificationPromoted,
+                        switchTag = "live_promoted_switch"
+                    )
+
+                    if (supportsAndroid16 && !state.canPostPromotedLiveUpdates) {
+                        SettingsDivider(insetToText = true)
+                        SettingsActionRow(
+                            iconRes = R.drawable.ic_vakit_bell,
+                            title = "Dinamik Ada İzni",
+                            subtitle = "Kapsülün görünmesi için sistem ayarından Canlı Güncellemeler iznini açın",
+                            onClick = onOpenLiveUpdateSettings,
+                            testTag = "open_promoted_settings_button"
+                        )
+                    } else if (supportsAndroid16 && state.canPostPromotedLiveUpdates) {
+                        SettingsDivider(insetToText = true)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = SettingsGrid.CardHorizontal, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_vakit_check),
+                                contentDescription = null,
+                                tint = green,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Dinamik Ada (Canlı Güncellemeler) izni açık",
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                color = green
+                            )
+                        }
+                    }
+
+                    if (isXiaomiDevice && state.canShowHyperOsFocus) {
+                        SettingsDivider(insetToText = true)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = SettingsGrid.CardHorizontal, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_vakit_check),
+                                contentDescription = null,
+                                tint = green,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Hyper Island / Odak Bildirimleri açık",
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                color = green
+                            )
+                        }
+                    }
+
+                    if (capsuleProfile.hasNativeOemCapsuleName) {
+                        SettingsDivider(insetToText = true)
+                        SettingsActionRow(
+                            iconRes = R.drawable.ic_vakit_phone,
+                            title = capsuleProfile.settingsButtonTitle,
+                            subtitle = capsuleProfile.oemGuidanceNote,
+                            onClick = {
+                                if (isXiaomiDevice) {
+                                    LiveCountdownNotificationHelper.openAppNotificationSettings(context)
+                                } else {
+                                    LiveCapsulePlatformHelper.openPromotedChannelSettings(context)
+                                }
+                            },
+                            testTag = "open_oem_capsule_settings_button"
+                        )
+                    } else if (!supportsAndroid16) {
+                        SettingsDivider(insetToText = true)
+                        Text(
+                            text = capsuleProfile.oemGuidanceNote,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(
+                                horizontal = SettingsGrid.CardHorizontal,
+                                vertical = 10.dp
+                            )
+                        )
+                    }
 
                     SettingsDivider(insetToText = true)
 
@@ -322,110 +420,6 @@ private fun LiveNotificationControlsList(
                         onCheckedChange = onToggleLiveNotificationShowOnLockScreen,
                         switchTag = "live_show_lockscreen_switch"
                     )
-                }
-            }
-        }
-
-        // 3. UNIVERSAL STATUS BAR LIVE CHIP & OEM CAPSULES (ANDROID 16 / NOW BAR / HYPER ISLAND / LIVE ALERTS / FLUID CLOUD / ORIGIN ISLAND / MAGIC CAPSULE)
-        item(key = "live_notif_android16_group") {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                SettingsSectionHeader(capsuleProfile.sectionHeader)
-                SettingsGroupCard {
-                    SettingsSwitchRow(
-                        iconRes = R.drawable.ic_vakit_sparkle,
-                        title = capsuleProfile.toggleTitle,
-                        subtitle = if (prefs.liveNotificationStyle != LiveNotificationStyle.PROGRESS) {
-                            "${capsuleProfile.featureName} kapsülünde kalan süreyi gösterir · Açıldığında İlerleme görünümüne geçer"
-                        } else {
-                            capsuleProfile.toggleActiveSubtitle
-                        },
-                        checked = prefs.liveNotificationPromotedEnabled,
-                        onCheckedChange = onToggleLiveNotificationPromoted,
-                        switchTag = "live_promoted_switch"
-                    )
-
-                    if (supportsAndroid16 && !state.canPostPromotedLiveUpdates) {
-                        SettingsDivider(insetToText = true)
-                        SettingsActionRow(
-                            iconRes = R.drawable.ic_vakit_bell,
-                            title = "Canlı Güncellemeler İzni",
-                            subtitle = "${capsuleProfile.featureName} kapsülünün görünmesi için sistem ayarından Canlı Güncellemeler iznini açın",
-                            onClick = onOpenLiveUpdateSettings,
-                            testTag = "open_promoted_settings_button"
-                        )
-                    } else if (supportsAndroid16 && state.canPostPromotedLiveUpdates) {
-                        SettingsDivider(insetToText = true)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = SettingsGrid.CardHorizontal, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_vakit_check),
-                                contentDescription = null,
-                                tint = green,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = "Android 16 Canlı Güncellemeler izni açık",
-                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                                color = green
-                            )
-                        }
-                    }
-
-                    if (isXiaomiDevice && state.canShowHyperOsFocus) {
-                        SettingsDivider(insetToText = true)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = SettingsGrid.CardHorizontal, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_vakit_check),
-                                contentDescription = null,
-                                tint = green,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = "Hyper Island / Odak Bildirimleri açık",
-                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                                color = green
-                            )
-                        }
-                    }
-
-                    if (capsuleProfile.hasNativeOemCapsuleName) {
-                        SettingsDivider(insetToText = true)
-                        SettingsActionRow(
-                            iconRes = R.drawable.ic_vakit_phone,
-                            title = capsuleProfile.settingsButtonTitle,
-                            subtitle = capsuleProfile.oemGuidanceNote,
-                            onClick = {
-                                if (isXiaomiDevice) {
-                                    LiveCountdownNotificationHelper.openAppNotificationSettings(context)
-                                } else {
-                                    LiveCapsulePlatformHelper.openPromotedChannelSettings(context)
-                                }
-                            },
-                            testTag = "open_oem_capsule_settings_button"
-                        )
-                    } else if (!supportsAndroid16) {
-                        SettingsDivider(insetToText = true)
-                        Text(
-                            text = capsuleProfile.oemGuidanceNote,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(
-                                horizontal = SettingsGrid.CardHorizontal,
-                                vertical = 12.dp
-                            )
-                        )
-                    }
                 }
             }
         }

@@ -209,7 +209,7 @@ class SettingsHubUiRobolectricTest {
         composeTestRule.onNodeWithTag("settings_subpage_back").performClick()
         composeTestRule.waitForIdle()
 
-        // 6. Drill down into Pil, İzinler & Cihaz -> verify top bar & permissions (alarm_stream_switch moved out) -> back
+        // 6. Drill down into Pil, İzinler & Cihaz -> verify unified permissions (setup/reset moved to Advanced) -> back
         composeTestRule.onNodeWithTag("settings_list")
             .performScrollToNode(androidx.compose.ui.test.hasTestTag("settings_tab_battery_device"))
         composeTestRule.onNodeWithTag("settings_tab_battery_device").performClick()
@@ -218,16 +218,21 @@ class SettingsHubUiRobolectricTest {
         composeTestRule.onNodeWithText("Bildirimler").assertIsDisplayed()
         composeTestRule.onNodeWithTag("compat_notif_perm_btn").assertIsDisplayed()
         composeTestRule.onNodeWithTag("alarm_stream_switch").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("reset_app_button").assertDoesNotExist()
         composeTestRule.onNodeWithTag("settings_subpage_back").performClick()
         composeTestRule.waitForIdle()
 
-        // 7. Drill down into Gelişmiş Ayarlar -> verify Ana Ekran Widget'ı Ekle -> back
+        // 7. Drill down into Gelişmiş Ayarlar -> verify Widgets + Setup & Reset moved here -> back
         composeTestRule.onNodeWithTag("settings_list")
             .performScrollToNode(androidx.compose.ui.test.hasTestTag("settings_tab_advanced"))
         composeTestRule.onNodeWithTag("settings_tab_advanced").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("settings_subpage_title").assertIsDisplayed().assertTextEquals("Gelişmiş Ayarlar")
         composeTestRule.onNodeWithTag("pin_home_widget_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("settings_advanced_page")
+            .performScrollToNode(androidx.compose.ui.test.hasTestTag("reset_app_button"))
+        composeTestRule.onNodeWithTag("replay_onboarding_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("reset_app_button").assertIsDisplayed()
         composeTestRule.onNodeWithTag("settings_subpage_back").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("settings_list").assertIsDisplayed()

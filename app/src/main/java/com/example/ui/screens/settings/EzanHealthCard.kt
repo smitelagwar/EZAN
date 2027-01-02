@@ -58,16 +58,32 @@ import com.example.ui.components.vakitSuccessGreen
 import com.example.ui.theme.LocalAnimationLevel
 import com.example.ui.theme.TabularTimeStyle
 
+private val COMPACT_HIDDEN_PERMISSION_ISSUE_IDS = setOf(
+    "notifications",
+    "exact_alarm",
+    "battery",
+    "lock_screen"
+)
+
 @Composable
 internal fun EzanHealthCard(
     report: EzanHealthReport,
     onAction: (EzanHealthAction) -> Unit,
     onRunLiveTest: () -> Unit,
+    compact: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val green = vakitSuccessGreen()
     val animLevel = LocalAnimationLevel.current
     var showOkChecks by rememberSaveable { mutableStateOf(false) }
+
+    val displayedIssues = if (compact) {
+        // In compact mode, permission items live right underneath in the unified İzinler card,
+        // so only show runtime/audio/cache warnings here to avoid repeating permissions twice.
+        report.issueItems.filter { it.id !in COMPACT_HIDDEN_PERMISSION_ISSUE_IDS }
+    } else {
+        report.issueItems
+    }
 
     val accentColor by animateColorAsState(
         targetValue = when (report.status) {
@@ -105,16 +121,19 @@ internal fun EzanHealthCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = SettingsGrid.CardHorizontal, vertical = 14.dp),
+                    .padding(
+                        horizontal = SettingsGrid.CardHorizontal,
+                        vertical = if (compact) 12.dp else 14.dp
+                    ),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
-                    modifier = Modifier.size(48.dp),
+                    modifier = Modifier.size(if (compact) 42.dp else 48.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     val trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                    Canvas(modifier = Modifier.size(46.dp)) {
-                        val strokeW = 4.dp.toPx()
+                    Canvas(modifier = Modifier.size(if (compact) 40.dp else 46.dp)) {
+                        val strokeW = (if (compact) 3.5.dp else 4.dp).toPx()
                         drawArc(
                             color = trackColor,
                             startAngle = -90f,
@@ -135,13 +154,13 @@ internal fun EzanHealthCard(
                             painter = painterResource(R.drawable.ic_vakit_check),
                             contentDescription = "Tam hazır",
                             tint = accentColor,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     } else {
                         Text(
                             text = "${report.scorePercent}%",
                             style = TabularTimeStyle.copy(
-                                fontSize = 11.5.sp,
+                                fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold
                             ),
                             color = accentColor
@@ -155,7 +174,7 @@ internal fun EzanHealthCard(
                     Text(
                         text = report.headline,
                         style = MaterialTheme.typography.titleMedium.copy(
-                            fontSize = 16.sp,
+                            fontSize = 15.5.sp,
                             fontWeight = FontWeight.Bold
                         ),
                         color = MaterialTheme.colorScheme.onSurface,
@@ -167,8 +186,8 @@ internal fun EzanHealthCard(
                     Text(
                         text = report.summary,
                         style = MaterialTheme.typography.bodySmall.copy(
-                            fontSize = 12.5.sp,
-                            lineHeight = 17.sp
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp
                         ),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2,
@@ -204,7 +223,7 @@ internal fun EzanHealthCard(
             }
 
             // Actionable Warning / Critical Items (Directly visible for immediate 1-tap fix)
-            if (report.issueItems.isNotEmpty()) {
+            if (displayedIssues.isNotEmpty()) {
                 SettingsDivider(insetToText = false)
                 Column(
                     modifier = Modifier
@@ -212,7 +231,7 @@ internal fun EzanHealthCard(
                         .padding(horizontal = SettingsGrid.CardHorizontal, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    report.issueItems.forEach { item ->
+                    displayedIssues.forEach { item ->
                         EzanHealthIssueRow(
                             item = item,
                             onAction = onAction
@@ -221,45 +240,46 @@ internal fun EzanHealthCard(
                 }
             }
 
-            // Collapsible "Sorunsuz Kontroller" footer row (keeps card compact when healthy)
-            SettingsDivider(insetToText = false)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .clickable { showOkChecks = !showOkChecks }
-                    .padding(horizontal = SettingsGrid.CardHorizontal, vertical = 10.dp)
-                    .testTag("health_expand_ok_btn"),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_vakit_check),
-                    contentDescription = null,
-                    tint = green,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "Kontrol Özeti · ${report.okCount}/${report.checks.size} sorunsuz",
-                    style = MaterialTheme.typography.labelLarge.copy(
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium
-                    ),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f)
-                )
-                Icon(
-                    painter = painterResource(
-                        if (showOkChecks) R.drawable.ic_vakit_chevron_down else R.drawable.ic_vakit_chevron_right
-                    ),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                    modifier = Modifier.size(15.dp)
-                )
-            }
+            // Collapsible "Sorunsuz Kontroller" footer row (omitted in compact mode)
+            if (!compact) {
+                SettingsDivider(insetToText = false)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clickable { showOkChecks = !showOkChecks }
+                        .padding(horizontal = SettingsGrid.CardHorizontal, vertical = 10.dp)
+                        .testTag("health_expand_ok_btn"),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_vakit_check),
+                        contentDescription = null,
+                        tint = green,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Kontrol Özeti · ${report.okCount}/${report.checks.size} sorunsuz",
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Icon(
+                        painter = painterResource(
+                            if (showOkChecks) R.drawable.ic_vakit_chevron_down else R.drawable.ic_vakit_chevron_right
+                        ),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
 
-            AnimatedVisibility(
-                visible = showOkChecks,
+                AnimatedVisibility(
+                    visible = showOkChecks,
                 enter = if (animLevel.allowsMotion) {
                     expandVertically(tween(animLevel.duration(200, 100))) + fadeIn(tween(animLevel.duration(160, 80)))
                 } else EnterTransition.None,
@@ -299,6 +319,7 @@ internal fun EzanHealthCard(
                                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                            }
                             }
                         }
                     }
