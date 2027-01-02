@@ -322,4 +322,96 @@ class AlarmFreshnessAndAuditRegressionTest {
             PrayerAutoSilentManager.NOTIFICATION_OPEN_APP_REQUEST_CODE
         )
     }
+
+    @Test
+    fun `all upcoming primary prayers including Ogle after Gunes are scheduled as AlarmClock alarms`() {
+        org.robolectric.shadows.ShadowAlarmManager.setCanScheduleExactAlarms(true)
+        val city = TurkeyCitiesData.defaultCity
+        // 06:30 AM: Güneş is earlier than Öğle; BOTH Güneş and Öğle (and İkindi, Akşam, Yatsı, İmsak)
+        // MUST be armed with setAlarmClock() so Öğle is never downgraded to setExactAndAllowWhileIdle().
+        val morningCal = Calendar.getInstance(DiyanetPrayerCalculator.turkeyTimeZone).apply {
+            set(2027, Calendar.JANUARY, 1, 6, 30, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val today = DiyanetPrayerCalculator.calculateDay(city, 2027, 1, 1, 0)
+        val tomorrow = DiyanetPrayerCalculator.calculateDay(city, 2027, 1, 2, 0)
+        val prefs = UserPreferences(
+            selectedCityId = city.id,
+            preReminderEnabled = false,
+            useAlarmClockForPrayers = true
+        )
+
+        PrayerAlarmScheduler.scheduleUpcomingAlarms(
+            context = context,
+            prefs = prefs,
+            today = today,
+            tomorrow = tomorrow,
+            forceReschedule = true,
+            nowCalOverride = morningCal
+        )
+
+        val alarmManager = context.getSystemService(AlarmManager::class.java)!!
+        val scheduled = Shadows.shadowOf(alarmManager).scheduledAlarms
+        val primaryAlarmClockPrayers = scheduled
+            .filter { it.showIntent != null }
+            .mapNotNull { alarm ->
+                val intent = Shadows.shadowOf(alarm.operation).savedIntent
+                if (intent.component?.className == PrayerAlarmReceiver::class.java.name &&
+                    !intent.getBooleanExtra(PrayerAlarmScheduler.EXTRA_IS_REMINDER, false)
+                ) {
+                    intent.getStringExtra(PrayerAlarmScheduler.EXTRA_PRAYER_KEY)
+                } else {
+                    null
+                }
+            }
+            .toSet()
+
+        assertTrue("Güneş should be armed as AlarmClock", PrayerType.GUNES.key in primaryAlarmClockPrayers)
+        assertTrue("Öğle MUST also be armed as AlarmClock (never downgraded)", PrayerType.OGLE.key in primaryAlarmClockPrayers)
+        assertTrue("İkindi MUST also be armed as AlarmClock", PrayerType.IKINDI.key in primaryAlarmClockPrayers)
+        assertTrue("Akşam MUST also be armed as AlarmClock", PrayerType.AKSAM.key in primaryAlarmClockPrayers)
+        assertTrue("Yatsı MUST also be armed as AlarmClock", PrayerType.YATSI.key in primaryAlarmClockPrayers)
+    }
+
+    @Test
+    fun `vibrate mode Ogle prayer with alarm stream rings via high-importance USAGE_ALARM channel and attaches fullScreenIntent`() {
+        val am = context.getSystemService(AudioManager::class.java)!!
+        val nm = context.getSystemService(NotificationManager::class.java)!!
+        am.ringerMode = AudioManager.RINGER_MODE_VIBRATE
+        nm.cancelAll()
+
+        val posted = PrayerNotificationHelper.showPrayerNotification(
+            context = context,
+            prayerType = PrayerType.OGLE,
+            cityName = "Yozgat",
+            prayerTime = "12:55",
+            config = PrayerAlertConfig(PrayerType.OGLE, AlertMode.SOUND, soundId = "zil_billur"),
+            useAlarmStream = true,
+            isPreReminder = false,
+            fullScreenSilenceEnabled = true
+        )
+
+        assertTrue("Öğle notification must post in Vibrate mode", posted)
+        assertTrue("Ezan audio MUST play over Vibrate mode when useAlarmStream is true", EzanAudioFocusPlayer.isPlaying.value)
+        assertEquals("Öğle Vakti", EzanAudioFocusPlayer.activePlayback.value?.title)
+
+        val channel = nm.getNotificationChannel(PrayerNotificationHelper.CHANNEL_VISUAL_AUDIOFOCUS)
+        assertTrue("Alarm channel v3 must exist", channel != null)
+        assertEquals(NotificationManager.IMPORTANCE_HIGH, channel!!.importance)
+        val expectedSilentUri = Uri.parse("android.resource://${context.packageName}/${R.raw.alarm_channel_silent}")
+        assertEquals(
+            "Alarm channel must attach bundled silent WAV URI so HyperOS never treats it as silent",
+            expectedSilentUri,
+            channel.sound
+        )
+        assertEquals(
+            android.media.AudioAttributes.USAGE_ALARM,
+            channel.audioAttributes?.usage
+        )
+        assertTrue("Alarm channel must bypass DND", channel.canBypassDnd())
+
+        val notif = Shadows.shadowOf(nm).allNotifications.last()
+        assertTrue("Full-screen alarm intent MUST be attached", notif.fullScreenIntent != null)
+        assertTrue("Active ringing alarm notification should be ongoing", (notif.flags and android.app.Notification.FLAG_ONGOING_EVENT) != 0)
+    }
 }

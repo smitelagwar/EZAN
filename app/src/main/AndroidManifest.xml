@@ -75,7 +75,7 @@
         <activity
             android:name=".alarm.PrayerAlertActivity"
             android:exported="false"
-            android:launchMode="singleTop"
+            android:launchMode="singleInstance"
             android:excludeFromRecents="true"
             android:taskAffinity=""
             android:showOnLockScreen="true"

@@ -1,12 +1,14 @@
 package com.example.alarm
 
 import android.app.Notification
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.Looper
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -21,7 +23,14 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+
+data class FgsPromotionResult(
+    val serviceStarted: Boolean,
+    val foregroundPosted: Boolean
+)
 
 /**
  * Dedicated mediaPlayback Foreground Service that keeps the process out of Android 12–16
@@ -39,6 +48,7 @@ class EzanPlaybackService : Service() {
     )
     private var monitorJob: Job? = null
     private var safetyTimeoutJob: Job? = null
+    private var fullScreenFailsafeJob: Job? = null
     private var activeNotificationId: Int = -1
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -52,39 +62,78 @@ class EzanPlaybackService : Service() {
         }
 
         val payload = synchronized(handoffLock) {
-            val p = pendingForegroundNotification
-            pendingForegroundNotification = null
+            val p = pendingForegroundPayload
+            pendingForegroundPayload = null
             p
         }
 
         if (payload == null) {
-            if (!EzanAudioFocusPlayer.isPlaying.value) {
+            if (EzanAudioFocusPlayer.activePlayback.value == null && !EzanAudioFocusPlayer.isPlaying.value) {
                 stopSelf()
             }
             return START_NOT_STICKY
         }
 
-        val (notifId, notification) = payload
-        activeNotificationId = notifId
+        activeNotificationId = payload.notificationId
         val startedFg = runCatching {
             val serviceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
             } else {
                 0
             }
-            ServiceCompat.startForeground(this, notifId, notification, serviceType)
+            ServiceCompat.startForeground(this, payload.notificationId, payload.notification, serviceType)
             true
         }.getOrDefault(false)
 
         if (!startedFg) {
-            // Fallback to normal notification if OS rejected foreground promotion
-            runCatching { NotificationManagerCompat.from(this).notify(notifId, notification) }
+            payload.foregroundPosted.set(false)
+            payload.startedLatch.countDown()
+            runCatching {
+                NotificationManagerCompat.from(this).notify(payload.notificationId, payload.notification)
+            }
             stopSelf()
             return START_NOT_STICKY
         }
 
+        payload.foregroundPosted.set(true)
+        payload.startedLatch.countDown()
         isRunning.set(true)
         startPlaybackMonitor()
+
+        // Launch full-screen alarm Activity from the active Foreground Service (which carries full
+        // Android 14–16 BAL exemption):
+        // - Screen UNLOCKED: launch immediately via BAL-allowed PendingIntent + startActivity fallback.
+        // - Screen LOCKED / OFF: let Android's native fullScreenIntent from startForeground() wake
+        //   and open PrayerAlertActivity cleanly FIRST (no premature screen wake). If Xiaomi HyperOS
+        //   or another OEM throttles fullScreenIntent after 450ms, wake the screen and launch directly.
+        fullScreenFailsafeJob?.cancel()
+        val alertIntent = payload.alertScreenIntent
+        val alertPi = payload.alertScreenPendingIntent
+        if (payload.isFullScreenMode && alertIntent != null && alertPi != null) {
+            if (!payload.isDeviceLockedOrScreenOff) {
+                PrayerNotificationHelper.launchFullScreenAlarmActivity(
+                    context = this,
+                    alertScreenIntent = alertIntent,
+                    alertScreenPendingIntent = alertPi,
+                    preferPendingIntent = true
+                )
+            } else {
+                fullScreenFailsafeJob = scope.launch {
+                    delay(FULL_SCREEN_INTENT_FAILSAFE_MS)
+                    val stillRinging = EzanAudioFocusPlayer.activePlayback.value != null
+                    if (stillRinging && !PrayerAlertActivity.isActivityResumed) {
+                        PrayerNotificationHelper.wakeScreenBrieflyIfOff(this@EzanPlaybackService)
+                        PrayerNotificationHelper.launchFullScreenAlarmActivity(
+                            context = this@EzanPlaybackService,
+                            alertScreenIntent = alertIntent,
+                            alertScreenPendingIntent = alertPi,
+                            preferPendingIntent = true
+                        )
+                    }
+                }
+            }
+        }
+
         return START_NOT_STICKY
     }
 
@@ -93,8 +142,10 @@ class EzanPlaybackService : Service() {
         monitorJob = scope.launch {
             // Give start transition a brief grace window so we don't race with state emission
             delay(150L)
-            EzanAudioFocusPlayer.isPlaying.collectLatest { playing ->
-                if (!playing) {
+            // Observe activePlayback (not just isPlaying) so a brief AUDIOFOCUS_LOSS_TRANSIENT
+            // pause never kills the Foreground Service while the ezan session is still active.
+            EzanAudioFocusPlayer.activePlayback.collectLatest { active ->
+                if (active == null && !EzanAudioFocusPlayer.isPlaying.value) {
                     val reason = EzanAudioFocusPlayer.lastStopReason.value
                     val keepNotification = reason == EzanStopReason.COMPLETED_NATURALLY ||
                         reason == EzanStopReason.PHONE_CALL_OR_FOCUS_LOSS
@@ -115,6 +166,8 @@ class EzanPlaybackService : Service() {
         monitorJob = null
         safetyTimeoutJob?.cancel()
         safetyTimeoutJob = null
+        fullScreenFailsafeJob?.cancel()
+        fullScreenFailsafeJob = null
         isRunning.set(false)
         runCatching {
             val detachFlag = if (keepNotification) {
@@ -133,28 +186,55 @@ class EzanPlaybackService : Service() {
         super.onDestroy()
     }
 
+    private class ForegroundLaunchPayload(
+        val notificationId: Int,
+        val notification: Notification,
+        val alertScreenIntent: Intent?,
+        val alertScreenPendingIntent: PendingIntent?,
+        val isFullScreenMode: Boolean,
+        val isDeviceLockedOrScreenOff: Boolean
+    ) {
+        val startedLatch = CountDownLatch(1)
+        val foregroundPosted = AtomicBoolean(false)
+    }
+
     companion object {
         private const val ACTION_START_PLAYBACK = "com.example.alarm.action.START_EZAN_FGS"
         private const val ACTION_STOP_SERVICE = "com.example.alarm.action.STOP_EZAN_FGS"
         private const val EXTRA_KEEP_NOTIFICATION = "extra_keep_notification"
         private const val MAX_FOREGROUND_DURATION_MS = 210_000L
+        private const val FGS_START_AWAIT_MS = 450L
+        private const val FULL_SCREEN_INTENT_FAILSAFE_MS = 450L
 
         private val handoffLock = Any()
-        private var pendingForegroundNotification: Pair<Int, Notification>? = null
+        private var pendingForegroundPayload: ForegroundLaunchPayload? = null
         private val isRunning = AtomicBoolean(false)
 
         /**
          * Promotes the active prayer alert notification into a mediaPlayback Foreground Service.
-         * Returns true if the foreground service launch was accepted by Android, or false if the
-         * OS rejected background FGS launch (caller should then post via NotificationManagerCompat).
+         * When called from a background thread (e.g. PrayerAlarmReceiver Dispatchers.IO), waits
+         * briefly for ServiceCompat.startForeground() to execute so the receiver does not finish
+         * goAsync() or double-post the notification while FGS startup is in flight.
          */
         fun promoteWithNotification(
             context: Context,
             notificationId: Int,
-            notification: Notification
-        ): Boolean {
+            notification: Notification,
+            alertScreenIntent: Intent? = null,
+            alertScreenPendingIntent: PendingIntent? = null,
+            isFullScreenMode: Boolean = false,
+            isDeviceLockedOrScreenOff: Boolean = false
+        ): FgsPromotionResult {
+            val payload = ForegroundLaunchPayload(
+                notificationId = notificationId,
+                notification = notification,
+                alertScreenIntent = alertScreenIntent,
+                alertScreenPendingIntent = alertScreenPendingIntent,
+                isFullScreenMode = isFullScreenMode,
+                isDeviceLockedOrScreenOff = isDeviceLockedOrScreenOff
+            )
             synchronized(handoffLock) {
-                pendingForegroundNotification = notificationId to notification
+                pendingForegroundPayload = payload
             }
             val appCtx = context.applicationContext
             val intent = Intent(appCtx, EzanPlaybackService::class.java).apply {
@@ -166,12 +246,21 @@ class EzanPlaybackService : Service() {
             }.getOrDefault(false)
             if (!launched) {
                 synchronized(handoffLock) {
-                    if (pendingForegroundNotification?.first == notificationId) {
-                        pendingForegroundNotification = null
+                    if (pendingForegroundPayload === payload) {
+                        pendingForegroundPayload = null
                     }
                 }
+                return FgsPromotionResult(serviceStarted = false, foregroundPosted = false)
             }
-            return launched
+
+            // Never block the Main Thread (avoids deadlock with onStartCommand and keeps Robolectric instant).
+            if (Looper.myLooper() != Looper.getMainLooper()) {
+                runCatching { payload.startedLatch.await(FGS_START_AWAIT_MS, TimeUnit.MILLISECONDS) }
+            }
+            return FgsPromotionResult(
+                serviceStarted = true,
+                foregroundPosted = payload.foregroundPosted.get()
+            )
         }
 
         fun onPlaybackStopped(context: Context, reason: EzanStopReason) {

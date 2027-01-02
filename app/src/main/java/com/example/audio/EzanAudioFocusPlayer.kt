@@ -131,7 +131,8 @@ object EzanAudioFocusPlayer {
     private const val EXTRA_VOLUME_STREAM_VALUE = "android.media.EXTRA_VOLUME_STREAM_VALUE"
     private const val EXTRA_PREV_VOLUME_STREAM_VALUE = "android.media.EXTRA_PREV_VOLUME_STREAM_VALUE"
     private const val MAX_PLAYBACK_WAKELOCK_MS = 180_000L
-    private const val SELF_VOLUME_CHANGE_GRACE_MS = 1_200L
+    private const val SELF_VOLUME_CHANGE_GRACE_MS = 2_200L
+    private const val FLIP_SENSOR_ARM_GRACE_MS = 1_200L
     private const val POWER_KEY_ARM_GRACE_MS = 600L
     const val DEFAULT_CHIME_REPEAT_GAP_MS = 450L
     const val MIN_DURATION_ON_TIME_PRAYER_MS = 15_000L
@@ -180,6 +181,9 @@ object EzanAudioFocusPlayer {
     private var completedRepeatCycles: Int = 0
     private var initialStreamVolumes: Map<Int, Int> = emptyMap()
     private var volumeMonitorArmedAtElapsedMs: Long = 0L
+    private var volumeBaselineResnapshotted: Boolean = false
+    private var expectedOverriddenStreamVolume: Pair<Int, Int>? = null
+    private var flipSensorArmedAtElapsedMs: Long = 0L
     private var savedVolumeStreamType: Int? = null
     private var savedStreamVolumeIndex: Int? = null
     private val flipDetector = FlipToSilenceDetector()
@@ -553,7 +557,7 @@ object EzanAudioFocusPlayer {
                     registerFlipToSilenceSensorLocked(appContext)
                 }
                 if (silenceOnVolumeKey) {
-                    registerVolumeKeyMonitorLocked(appContext, am)
+                    registerVolumeKeyMonitorLocked(appContext, am, effectiveStream)
                 }
                 if (silenceOnPowerKey) {
                     registerPowerKeyMonitorLocked(appContext)
@@ -721,6 +725,7 @@ object EzanAudioFocusPlayer {
 
     private fun registerFlipToSilenceSensorLocked(context: Context) {
         flipDetector.reset()
+        flipSensorArmedAtElapsedMs = SystemClock.elapsedRealtime() + FLIP_SENSOR_ARM_GRACE_MS
         val sm = context.getSystemService(SensorManager::class.java) ?: return
         val sensor = sm.getDefaultSensor(Sensor.TYPE_GRAVITY)
             ?: sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
@@ -729,6 +734,9 @@ object EzanAudioFocusPlayer {
         val listener = object : SensorEventListener {
             override fun onSensorChanged(event: SensorEvent) {
                 if (event.values.size < 3) return
+                // Ignore initial vibration-motor burst right as alarm starts so phone vibration
+                // on a desk cannot false-trigger flip-to-silence before the user touches the device.
+                if (SystemClock.elapsedRealtime() < flipSensorArmedAtElapsedMs) return
                 val z = event.values[2]
                 if (flipDetector.onZAxisGravity(z)) {
                     stop(EzanStopReason.FLIP_FACE_DOWN)
@@ -754,19 +762,30 @@ object EzanAudioFocusPlayer {
         }
         flipSensorListener = null
         sensorManagerRef = null
+        flipSensorArmedAtElapsedMs = 0L
         flipDetector.reset()
     }
 
-    private fun registerVolumeKeyMonitorLocked(context: Context, am: AudioManager) {
-        val watchedStreams = listOf(
-            AudioManager.STREAM_ALARM,
-            AudioManager.STREAM_NOTIFICATION,
-            AudioManager.STREAM_RING,
-            AudioManager.STREAM_MUSIC
+    private fun registerVolumeKeyMonitorLocked(
+        context: Context,
+        am: AudioManager,
+        activeStreamType: Int
+    ) {
+        // Watch ONLY the active ezan stream and RING (never STREAM_MUSIC, which shifts on
+        // Bluetooth/Dolby/Xiaomi sound-effect transitions and used to self-silence ezan on HyperOS).
+        val watchedStreams = linkedSetOf(
+            activeStreamType,
+            AudioManager.STREAM_RING
         )
+        val expectedOverride = expectedOverriddenStreamVolume
         initialStreamVolumes = watchedStreams.associateWith { stream ->
-            runCatching { am.getStreamVolume(stream) }.getOrDefault(-1)
+            if (expectedOverride != null && expectedOverride.first == stream) {
+                expectedOverride.second
+            } else {
+                runCatching { am.getStreamVolume(stream) }.getOrDefault(-1)
+            }
         }
+        volumeBaselineResnapshotted = false
         volumeMonitorArmedAtElapsedMs = SystemClock.elapsedRealtime() + SELF_VOLUME_CHANGE_GRACE_MS
 
         val receiver = object : BroadcastReceiver() {
@@ -807,6 +826,8 @@ object EzanAudioFocusPlayer {
         }
         volumeChangedReceiver = null
         initialStreamVolumes = emptyMap()
+        volumeBaselineResnapshotted = false
+        expectedOverriddenStreamVolume = null
         volumeMonitorArmedAtElapsedMs = 0L
     }
 
@@ -888,11 +909,15 @@ object EzanAudioFocusPlayer {
                     SystemAudioVolumeGuard.recordBeforeOverride(ctx, streamType, currentVol)
                 }
                 am.setStreamVolume(streamType, targetIndex, 0)
+                expectedOverriddenStreamVolume = streamType to targetIndex
+            } else {
+                expectedOverriddenStreamVolume = null
             }
             true
         }.getOrDefault(false)
 
         if (!applied) {
+            expectedOverriddenStreamVolume = null
             appContextRef?.let { SystemAudioVolumeGuard.clearAfterRestore(it) }
             return (targetIndex.toFloat() / maxVol.toFloat()).coerceIn(0.08f, 1.0f)
         }
@@ -920,10 +945,15 @@ object EzanAudioFocusPlayer {
         attrs: AudioAttributes,
         useAlarmStream: Boolean
     ): Boolean {
+        val focusGain = if (useAlarmStream) {
+            AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE
+        } else {
+            AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
+        }
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+            val req = AudioFocusRequest.Builder(focusGain)
                 .setAudioAttributes(attrs)
-                .setWillPauseWhenDucked(true)
+                .setWillPauseWhenDucked(!useAlarmStream)
                 .setAcceptsDelayedFocusGain(false)
                 .setOnAudioFocusChangeListener(focusChangeListener)
                 .build()
@@ -936,7 +966,7 @@ object EzanAudioFocusPlayer {
             am.requestAudioFocus(
                 focusChangeListener,
                 stream,
-                AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
+                focusGain
             ) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
         }
     }
@@ -982,9 +1012,18 @@ object EzanAudioFocusPlayer {
                     stop(EzanStopReason.PHONE_CALL_OR_FOCUS_LOSS)
                     break
                 }
-                if (watchVolumeKeys && runCatching { hasAnyWatchedVolumeChanged(am) }.getOrDefault(false)) {
-                    stop(EzanStopReason.VOLUME_KEY)
-                    break
+                if (watchVolumeKeys && SystemClock.elapsedRealtime() >= volumeMonitorArmedAtElapsedMs) {
+                    // Re-snapshot settled AudioFlinger stream levels once after the grace window so
+                    // asynchronous HyperOS setStreamVolume commits never false-trigger VOLUME_KEY.
+                    if (!volumeBaselineResnapshotted && initialStreamVolumes.isNotEmpty()) {
+                        initialStreamVolumes = initialStreamVolumes.keys.associateWith { stream ->
+                            runCatching { am.getStreamVolume(stream) }.getOrDefault(-1)
+                        }
+                        volumeBaselineResnapshotted = true
+                    } else if (runCatching { hasAnyWatchedVolumeChanged(am) }.getOrDefault(false)) {
+                        stop(EzanStopReason.VOLUME_KEY)
+                        break
+                    }
                 }
                 delay(220L)
             }

@@ -148,20 +148,26 @@ class PrayerAlertActivity : ComponentActivity() {
         val liveNow = EzanAudioFocusPlayer.activePlayback.value
         val recentlyCompleted = EzanAudioFocusPlayer.wasCompletedNaturallyWithin(2_500L)
         if (liveNow == null && !recentlyCompleted) {
+            isActivityResumed = false
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             EzanAudioFocusPlayer.isAlertActivityKeepingScreenOn = false
             finishSilently()
-        } else if (liveNow != null) {
-            EzanAudioFocusPlayer.isAlertActivityKeepingScreenOn = true
+        } else {
+            isActivityResumed = true
+            if (liveNow != null) {
+                EzanAudioFocusPlayer.isAlertActivityKeepingScreenOn = true
+            }
         }
     }
 
     override fun onPause() {
+        isActivityResumed = false
         EzanAudioFocusPlayer.isAlertActivityKeepingScreenOn = false
         super.onPause()
     }
 
     override fun onDestroy() {
+        isActivityResumed = false
         EzanAudioFocusPlayer.isAlertActivityKeepingScreenOn = false
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         super.onDestroy()
@@ -223,6 +229,10 @@ class PrayerAlertActivity : ComponentActivity() {
 
     companion object {
         private const val NATURAL_COMPLETE_DISMISS_MS = 1_600L
+
+        @Volatile
+        var isActivityResumed: Boolean = false
+            private set
 
         const val EXTRA_PRAYER_KEY = "extra_alert_prayer_key"
         const val EXTRA_TITLE = "extra_alert_title"

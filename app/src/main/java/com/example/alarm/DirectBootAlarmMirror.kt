@@ -185,7 +185,6 @@ object DirectBootAlarmMirror {
                 }
             }
 
-            val nearestReqCode = candidates.minByOrNull { it.triggerAtMillis }?.reqCode
             for (item in candidates) {
                 val intent = Intent(dpCtx, PrayerAlarmReceiver::class.java).apply {
                     putExtra(PrayerAlarmScheduler.EXTRA_PRAYER_KEY, item.type.key)
@@ -206,7 +205,7 @@ object DirectBootAlarmMirror {
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )
                 runCatching {
-                    if (useAlarmClock && canExact && item.reqCode == nearestReqCode) {
+                    if (useAlarmClock && canExact) {
                         val showIntent = Intent(dpCtx, MainActivity::class.java).apply {
                             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
                         }

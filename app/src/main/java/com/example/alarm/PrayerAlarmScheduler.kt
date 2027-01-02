@@ -104,8 +104,9 @@ object PrayerAlarmScheduler {
         }
         val mutedToday = prefs.isMutedToday(today.dateIso)
 
-        // Collect all pending prayer alarms first so only the single nearest primary wake alarm
-        // uses AlarmManager.setAlarmClock() (avoiding confusing status-bar alarm times & OEM throttles).
+        // Collect all pending prayer alarms first so every primary on-time prayer & Sahur alarm
+        // is armed with AlarmManager.setAlarmClock() (Android natively shows only the single earliest
+        // AlarmClock in the status bar while guaranteeing Doze wakeup + BAL exemption for every vakit).
         data class PlannedPrayerAlarm(
             val requestCode: Int,
             val triggerAtMillis: Long,
@@ -304,22 +305,27 @@ object PrayerAlarmScheduler {
             }
         }
 
-        // Promote ONLY the single nearest upcoming primary/sahur alarm (or nearest overall if only reminders exist)
-        // to AlarmManager.setAlarmClock(); schedule all subsequent slots with setExactAndAllowWhileIdle.
-        val nearestPrimaryReqCode = plannedAlarms
-            .filter { !it.isReminder || it.isSahurAlarm }
-            .minByOrNull { it.triggerAtMillis }
-            ?.requestCode
-            ?: plannedAlarms.minByOrNull { it.triggerAtMillis }?.requestCode
+        // Arm EVERY upcoming primary on-time prayer & Sahur alarm with AlarmManager.setAlarmClock()
+        // so later prayers (e.g. Öğle after Güneş) are NEVER downgraded to setExactAndAllowWhileIdle()
+        // and never delayed/dropped by Xiaomi HyperOS or Android 14–16 Deep Doze / BAL rules.
+        val hasPrimaryOrSahur = plannedAlarms.any { !it.isReminder || it.isSahurAlarm }
+        val fallbackNearestReqCode = if (!hasPrimaryOrSahur) {
+            plannedAlarms.minByOrNull { it.triggerAtMillis }?.requestCode
+        } else {
+            null
+        }
 
         for (item in plannedAlarms) {
+            val shouldUseAlarmClock = prefs.useAlarmClockForPrayers && (
+                !item.isReminder || item.isSahurAlarm || item.requestCode == fallbackNearestReqCode
+            )
             scheduleSingle(
                 context = context,
                 alarmManager = alarmManager,
                 requestCode = item.requestCode,
                 triggerAtMillis = item.triggerAtMillis,
                 canExact = canExact,
-                useAlarmClock = prefs.useAlarmClockForPrayers && item.requestCode == nearestPrimaryReqCode,
+                useAlarmClock = shouldUseAlarmClock,
                 prayerType = item.prayerType,
                 cityName = city.displayName,
                 cityCacheKey = city.cacheKey,
@@ -375,6 +381,14 @@ object PrayerAlarmScheduler {
             "${t.key}:${c?.alertMode?.key}:${c?.soundId}:${c?.customRingtoneUri.orEmpty()}:${c?.preReminderMinutes}:${c?.preReminderMode?.key}:${c?.preReminderSoundId}"
         }
         val isCurrentlyTimedMuted = prefs.mutedUntilEpochMillis > nowMillis
+        val todayBaseCal = parseIsoDateCalendar(today.dateIso)
+        val nextUpcomingPrayerKey = if (todayBaseCal != null) {
+            PrayerType.entries.firstOrNull { type ->
+                triggerMillisFor(todayBaseCal, today.timeFor(type)) > nowMillis + NORMAL_FUTURE_BUFFER_MS
+            }?.key ?: "tomorrow"
+        } else {
+            ""
+        }
         return listOf(
             prefs.selectedCityId,
             prefs.selectedDistrictName,
@@ -400,6 +414,7 @@ object PrayerAlarmScheduler {
             prefs.sahurAlarmMinutesBeforeImsak,
             prefs.sahurAlarmSoundId,
             canExact,
+            nextUpcomingPrayerKey,
             today.dateIso,
             today.imsak,
             today.gunes,

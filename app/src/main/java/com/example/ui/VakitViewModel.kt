@@ -2456,10 +2456,19 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             PrayerAlarmScheduler.invalidateScheduleCache()
             container.preferencesRepository.setUseAlarmClockForPrayers(enabled)
+            if (enabled) {
+                container.preferencesRepository.setUseAlarmAudioStream(true)
+                container.preferencesRepository.setFullScreenSilenceEnabled(true)
+            }
             _uiState.update {
                 it.copy(
+                    volumeMaxSteps = if (enabled) {
+                        EzanAudioFocusPlayer.getHardwareVolumeStepCount(app, useAlarmStream = true)
+                    } else {
+                        it.volumeMaxSteps
+                    },
                     statusMessage = if (enabled) {
-                        "Çalar Saat alarm modu açıldı · Derin uykuda bile kesin ezan çalar"
+                        "Çalar Saat alarm modu açıldı · Titreşim/sessizde ve derin uykuda bile tam ekran çalar"
                     } else {
                         "Standart Tam Zamanlı Alarm moduna geçildi"
                     }
