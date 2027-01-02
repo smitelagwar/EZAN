@@ -38,6 +38,7 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
 
         val app = context.applicationContext as? VakitApplication
         val isMuteExpiredReschedule = intent.action == PrayerAlarmScheduler.ACTION_MUTE_EXPIRED_RESCHEDULE
+        val isRealTestAlarm = intent.action == PrayerAlarmScheduler.ACTION_REAL_TEST_ALARM
         val prayerType = PrayerType.fromKey(intent.getStringExtra(PrayerAlarmScheduler.EXTRA_PRAYER_KEY))
         val cityNameExtra = intent.getStringExtra(PrayerAlarmScheduler.EXTRA_CITY_NAME)
         val cityCacheKeyExtra = intent.getStringExtra(PrayerAlarmScheduler.EXTRA_CITY_CACHE_KEY)
@@ -50,9 +51,79 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
             PrayerAlarmScheduler.EXTRA_SCHEDULED_TRIGGER_MILLIS,
             0L
         )
+        val scheduledDateIsoExtra = intent.getStringExtra(PrayerAlarmScheduler.EXTRA_SCHEDULED_DATE_ISO)
+            ?.takeIf { it.isNotBlank() }
 
         CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, _ -> }).launch {
             try {
+                // Direct Boot path (phone rebooted overnight & still PIN-locked before user unlock):
+                // CE storage (DataStore/Room) is unavailable, so dispatch directly from Device-Protected mirror.
+                val userUnlocked = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) {
+                    val um = context.getSystemService(android.os.UserManager::class.java)
+                    runCatching { um?.isUserUnlocked ?: true }.getOrDefault(true)
+                } else {
+                    true
+                }
+                if (!userUnlocked) {
+                    val dpPrefs = DirectBootAlarmMirror.readDispatchPrefs(context, prayerType)
+                    val posted = PrayerNotificationHelper.showPrayerNotification(
+                        context = context,
+                        prayerType = prayerType,
+                        cityName = cityNameExtra.orEmpty(),
+                        prayerTime = prayerTimeExtra,
+                        config = PrayerAlertConfig(
+                            prayerType = prayerType,
+                            alertMode = com.example.model.AlertMode.SOUND,
+                            soundId = dpPrefs.soundId
+                        ),
+                        useAlarmStream = dpPrefs.useAlarmStream || isSahurAlarm,
+                        isPreReminder = isReminder,
+                        reminderMinutes = reminderMinutes,
+                        isFridaySpecial = isFridayReminder,
+                        isSahurAlarm = isSahurAlarm,
+                        ezanVolumePercent = dpPrefs.volumePercent,
+                        fullScreenSilenceEnabled = dpPrefs.fullScreenEnabled
+                    )
+                    AlarmDiagnosticLog.record(
+                        context,
+                        "${prayerType.turkishName} · DirectBoot · posted=$posted"
+                    )
+                    DirectBootAlarmMirror.scheduleFromDeviceProtectedMirror(context)
+                    return@launch
+                }
+
+                // Real 10-second end-to-end AlarmManager.setAlarmClock() test path
+                if (isRealTestAlarm && app != null) {
+                    val prefs = app.container.preferencesRepository.getSnapshot()
+                    val baseCfg = prefs.alertConfigs[prayerType] ?: PrayerAlertConfig(prayerType)
+                    val testCfg = baseCfg.copy(alertMode = com.example.model.AlertMode.SOUND)
+                    val delayMs = if (scheduledTriggerMillisExtra > 0L) {
+                        System.currentTimeMillis() - scheduledTriggerMillisExtra
+                    } else 0L
+                    val posted = PrayerNotificationHelper.showPrayerNotification(
+                        context = context,
+                        prayerType = prayerType,
+                        cityName = cityNameExtra.orEmpty(),
+                        prayerTime = prayerTimeExtra,
+                        config = testCfg,
+                        useAlarmStream = prefs.useAlarmAudioStream,
+                        isPreReminder = false,
+                        isTest = true,
+                        pauseDuringCall = prefs.pauseEzanDuringCall,
+                        silenceOnFlip = prefs.silenceEzanOnFlip,
+                        silenceOnVolumeKey = prefs.silenceEzanOnVolumeKey,
+                        silenceOnPowerKey = prefs.silenceEzanOnPowerKey,
+                        ezanVolumePercent = prefs.ezanVolumePercent,
+                        fullScreenSilenceEnabled = prefs.fullScreenSilenceEnabled,
+                        fadeInDurationSeconds = if (prefs.fadeInEzanEnabled) prefs.fadeInDurationSeconds else 0
+                    )
+                    AlarmDiagnosticLog.record(
+                        context,
+                        "Gerçek Alarm Testi · gecikme=${delayMs}ms · posted=$posted"
+                    )
+                    return@launch
+                }
+
                 PrayerAutoSilentManager.reconcileOnBootOrResume(context)
                 if (app != null) {
                     val container = app.container
@@ -176,11 +247,20 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
                         scheduledTriggerMillisExtra > 0L -> scheduledTriggerMillisExtra
                         else -> liveExpectedTriggerMillis
                     }
+                    val expectedLogicalCityKey = PrayerAlarmScheduler.buildLogicalCityKey(city)
                     val isStaleCityAlarm = !cityCacheKeyExtra.isNullOrBlank() &&
+                        cityCacheKeyExtra != expectedLogicalCityKey &&
                         cityCacheKeyExtra != city.cacheKey
 
                     val canExactAlarms = PrayerAlarmScheduler.canScheduleExactAlarms(context)
-                    val lateGraceMs = if (canExactAlarms) MAX_LATE_GRACE_MS else MAX_INEXACT_LATE_GRACE_MS
+                    val isPowerSave = runCatching {
+                        context.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
+                    }.getOrDefault(false)
+                    val lateGraceMs = when {
+                        !canExactAlarms || isPowerSave -> MAX_INEXACT_LATE_GRACE_MS
+                        isReminder || isFridayReminder -> MAX_LATE_GRACE_MS
+                        else -> MAX_PRIMARY_LATE_GRACE_MS
+                    }
                     val deliveryDecision = if (isStaleCityAlarm) {
                         AlarmDeliveryDecision.SKIP_STALE_EARLY
                     } else {
@@ -192,6 +272,9 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
                             maxLateGraceMs = lateGraceMs
                         )
                     }
+                    val delayMs = if (expectedTriggerMillis > 0L) {
+                        now.timeInMillis - expectedTriggerMillis
+                    } else 0L
 
                     if (deliveryDecision == AlarmDeliveryDecision.FIRE_ON_TIME &&
                         !isSuppressed &&
@@ -215,9 +298,12 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
                             effectiveNow.get(Calendar.MONTH) + 1,
                             effectiveNow.get(Calendar.DAY_OF_MONTH)
                         )
-                        val dispatchScopeTag = "${city.cacheKey}|$resolvedPrayerTime"
+                        // Guard midnight overflow (e.g. 23:59 alarm firing at 00:00:02): anchor
+                        // ledger date to scheduledDateIsoExtra so next day's prayer is never poisoned.
+                        val ledgerDateIso = scheduledDateIsoExtra ?: effectiveTodayIso
+                        val dispatchScopeTag = "$expectedLogicalCityKey|$resolvedPrayerTime"
                         if (tryClaimDispatch(
-                                dateIso = effectiveTodayIso,
+                                dateIso = ledgerDateIso,
                                 firedKey = firedKey,
                                 nowMillis = effectiveNow.timeInMillis,
                                 context = context,
@@ -238,7 +324,7 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
                                 isSahurAlarm = isSahurAlarm
                             )
 
-                            PrayerNotificationHelper.showPrayerNotification(
+                            val posted = PrayerNotificationHelper.showPrayerNotification(
                                 context = context,
                                 prayerType = prayerType,
                                 cityName = city.displayName,
@@ -257,7 +343,33 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
                                 fullScreenSilenceEnabled = prefs.fullScreenSilenceEnabled,
                                 fadeInDurationSeconds = fadeInSeconds
                             )
+                            val am = context.getSystemService(android.media.AudioManager::class.java)
+                            val ringerTag = when (am?.ringerMode) {
+                                android.media.AudioManager.RINGER_MODE_SILENT -> "Sessiz"
+                                android.media.AudioManager.RINGER_MODE_VIBRATE -> "Titreşim"
+                                else -> "Normal"
+                            }
+                            AlarmDiagnosticLog.record(
+                                context,
+                                "${prayerType.turkishName} ($resolvedPrayerTime) · ÇALDİ · gecikme=${delayMs}ms · $ringerTag · posted=$posted"
+                            )
+                        } else {
+                            AlarmDiagnosticLog.record(
+                                context,
+                                "${prayerType.turkishName} ($resolvedPrayerTime) · TEKRAR_ATLANDI · gecikme=${delayMs}ms"
+                            )
                         }
+                    } else {
+                        val skipReason = when {
+                            isStaleCityAlarm -> "ESKİ_ŞEHİR"
+                            isSuppressed -> "SUSTURULMUŞ"
+                            suppressedForFriday -> "CUMA_ATLANDI"
+                            else -> deliveryDecision.name
+                        }
+                        AlarmDiagnosticLog.record(
+                            context,
+                            "${prayerType.turkishName} ($resolvedPrayerTime) · $skipReason · gecikme=${delayMs}ms"
+                        )
                     }
 
                     // Always chain-schedule next upcoming alarms & sync live countdown/widgets
@@ -285,9 +397,12 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
                     )
                     com.example.widget.VakitWidgetProvider.requestUpdateAll(context)
                 }
-            } catch (_: Throwable) {
-                // Defensive guard: never allow an OEM/storage/notification failure inside a
-                // BroadcastReceiver coroutine to crash the process.
+            } catch (err: Throwable) {
+                // Defensive guard: never crash receiver, but always log to AlarmDiagnosticLog.
+                AlarmDiagnosticLog.record(
+                    context,
+                    "${prayerType.turkishName} · HATA: ${err.javaClass.simpleName}: ${err.message.orEmpty()}"
+                )
             } finally {
                 runCatching {
                     if (dispatchWakeLock?.isHeld == true) dispatchWakeLock.release()
@@ -301,6 +416,7 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
         private const val DISPATCH_LEDGER_PREFS = "vakit_alarm_dispatch_ledger"
         private const val DISPATCH_DEDUP_WINDOW_MS = 10 * 60_000L
         const val MAX_LATE_GRACE_MS = 2 * 60_000L
+        const val MAX_PRIMARY_LATE_GRACE_MS = 10 * 60_000L
         const val MAX_INEXACT_LATE_GRACE_MS = 15 * 60_000L
         const val MAX_EARLY_GRACE_MS = 5_000L
         private const val MAX_RECEIVER_EARLY_WAIT_MS = 3_000L

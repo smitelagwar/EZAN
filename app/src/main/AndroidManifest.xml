@@ -74,6 +74,7 @@
 
         <activity
             android:name=".alarm.PrayerAlertActivity"
+            android:directBootAware="true"
             android:exported="false"
             android:launchMode="singleInstance"
             android:excludeFromRecents="true"
@@ -85,6 +86,7 @@
 
         <receiver
             android:name=".alarm.PrayerAlarmReceiver"
+            android:directBootAware="true"
             android:exported="false" />
 
         <receiver
@@ -93,6 +95,7 @@
 
         <receiver
             android:name=".alarm.EzanStopReceiver"
+            android:directBootAware="true"
             android:exported="false" />
 
         <receiver
@@ -159,6 +162,7 @@
 
         <service
             android:name=".alarm.EzanPlaybackService"
+            android:directBootAware="true"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
 

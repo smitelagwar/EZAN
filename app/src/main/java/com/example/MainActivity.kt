@@ -988,6 +988,9 @@ private fun VakitAppRoot(
                                             viewModel.sendTestNotification()
                                         }
                                     },
+                                    onScheduleRealTestAlarm10s = {
+                                        viewModel.scheduleRealTestAlarm10s()
+                                    },
                                     onPreviewSilenceScreen = { viewModel.previewSilenceScreen() },
                                     onToggleAlarmAudioStream = { viewModel.setUseAlarmAudioStream(it) },
                                     onToggleUseAlarmClock = { viewModel.setUseAlarmClockForPrayers(it) },

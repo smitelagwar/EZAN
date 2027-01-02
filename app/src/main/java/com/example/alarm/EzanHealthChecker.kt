@@ -26,7 +26,8 @@ enum class EzanHealthAction {
     ENABLE_ALARM_STREAM,
     UNMUTE_TODAY,
     SYNC_30_DAYS,
-    OPEN_SOUND_SETTINGS
+    OPEN_SOUND_SETTINGS,
+    OPEN_ALARM_CHANNEL_SETTINGS
 }
 
 data class EzanHealthCheckItem(
@@ -89,6 +90,18 @@ object EzanHealthChecker {
                 title = "Bildirim İzni",
                 detail = "Vakit bildirimleri açık.",
                 severity = EzanHealthSeverity.OK
+            )
+        }
+
+        // 1b. Alarm notification channel specifically blocked or muted in OS settings (B-14)
+        if (state.hasNotificationPermission && state.isAlarmChannelBlocked) {
+            checks += EzanHealthCheckItem(
+                id = "alarm_channel_blocked",
+                title = "Ezan Bildirim Kanalı Kapalı",
+                detail = "Android kanal ayarlarından ezan bildirimi kapatılmış veya susturulmuş. Vakit alarmları görünmeyebilir.",
+                severity = EzanHealthSeverity.CRITICAL,
+                action = EzanHealthAction.OPEN_ALARM_CHANNEL_SETTINGS,
+                actionLabel = "Kanalı Aç"
             )
         }
 
@@ -186,6 +199,27 @@ object EzanHealthChecker {
                 title = "Sessiz Modda da Çalar",
                 detail = "Telefon sessizde veya Rahatsız Etme modunda olsa bile ezan duyulur.",
                 severity = EzanHealthSeverity.OK
+            )
+            if (state.isAlarmVolumeZero) {
+                checks += EzanHealthCheckItem(
+                    id = "alarm_volume_zero",
+                    title = "Cihaz Alarm Sesi %0",
+                    detail = "Telefonun sistem alarm ses düzeyi sıfırda. Ezanı duyabilmek için alarm sesini yükseltin.",
+                    severity = EzanHealthSeverity.WARNING,
+                    action = EzanHealthAction.OPEN_SOUND_SETTINGS,
+                    actionLabel = "Ses Ayarı"
+                )
+            }
+        }
+
+        if (state.isPowerSaveModeActive) {
+            checks += EzanHealthCheckItem(
+                id = "power_save_mode",
+                title = "Cihaz Pil Tasarrufu Açık",
+                detail = "Sistem pil tasarrufu aktifken tam ekran alarm gecikebilir. Ezan Vakti için kısıtlamasız pil iznini koruyun.",
+                severity = EzanHealthSeverity.WARNING,
+                action = EzanHealthAction.OPEN_BATTERY_SETTINGS,
+                actionLabel = "Pil Ayarı"
             )
         }
 

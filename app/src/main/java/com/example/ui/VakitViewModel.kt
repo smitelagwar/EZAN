@@ -137,6 +137,10 @@ data class VakitUiState(
     val isIgnoringBatteryOptimizations: Boolean = true,
     val deviceRingerMode: Int = android.media.AudioManager.RINGER_MODE_NORMAL,
     val isDeviceDndActive: Boolean = false,
+    val isAlarmChannelBlocked: Boolean = false,
+    val isAlarmVolumeZero: Boolean = false,
+    val isPowerSaveModeActive: Boolean = false,
+    val recentAlarmLogs: List<String> = emptyList(),
     val oemBatteryProfile: OemBatteryProfile = BatteryHealthHelper.detectCurrentOemProfile(),
     val autoSilentRuntime: AutoSilentRuntimeState = AutoSilentRuntimeState(),
     val isReplayingOnboarding: Boolean = false,
@@ -769,7 +773,7 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                     cityName = state.selectedCity.displayName,
                     prayerTime = prayerTimeStr,
                     config = dispatchConfig,
-                    useAlarmStream = prefs.useAlarmAudioStream,
+                    useAlarmStream = prefs.useAlarmAudioStream || isSahurAlarm,
                     isPreReminder = isReminder,
                     reminderMinutes = reminderMinutes,
                     isFridaySpecial = isFridayReminder,
@@ -979,6 +983,14 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
             val hasDndPolicy = PrayerAutoSilentManager.hasNotificationPolicyAccess(app)
             val hasLoc = container.cityLocationResolver.hasLocationPermission()
             val ignoringBattery = BatteryHealthHelper.isIgnoringBatteryOptimizations(app)
+            val alarmChannelBlocked = PrayerNotificationHelper.isAlarmChannelBlockedOrMuted(app)
+            val alarmVolumeZero = runCatching {
+                (audioManager?.getStreamVolume(android.media.AudioManager.STREAM_ALARM) ?: 1) == 0
+            }.getOrDefault(false)
+            val powerSaveActive = runCatching {
+                app.getSystemService(android.os.PowerManager::class.java)?.isPowerSaveMode == true
+            }.getOrDefault(false)
+            val recentLogs = com.example.alarm.AlarmDiagnosticLog.readRecent(app, 8)
             val oemProfile = BatteryHealthHelper.detectCurrentOemProfile()
             val silentRuntime = PrayerAutoSilentManager.getRuntimeState(app)
             val useAlarmStream = _uiState.value.preferences.useAlarmAudioStream
@@ -1001,6 +1013,10 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
                     isIgnoringBatteryOptimizations = ignoringBattery,
                     deviceRingerMode = ringerMode,
                     isDeviceDndActive = dndActive,
+                    isAlarmChannelBlocked = alarmChannelBlocked,
+                    isAlarmVolumeZero = alarmVolumeZero,
+                    isPowerSaveModeActive = powerSaveActive,
+                    recentAlarmLogs = recentLogs,
                     oemBatteryProfile = oemProfile,
                     autoSilentRuntime = silentRuntime,
                     volumeMaxSteps = maxVolumeSteps
@@ -2920,6 +2936,39 @@ class VakitViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         return true
+    }
+
+    /**
+     * Schedules a real OS [android.app.AlarmManager.setAlarmClock] test alarm 10 seconds in the
+     * future so the user can lock the screen or switch to another app and verify end-to-end
+     * background + full-screen alarm delivery through [com.example.alarm.PrayerAlarmReceiver].
+     */
+    fun scheduleRealTestAlarm10s() {
+        stopAudioPreview()
+        val state = _uiState.value
+        val next = state.countdown.nextPrayer
+        val cityName = state.selectedCity.displayName
+        val prayerTime = state.todayTimes.timeFor(next)
+        viewModelScope.launch {
+            val scheduled = withContext(Dispatchers.IO) {
+                PrayerAlarmScheduler.scheduleRealTestAlarmInSeconds(
+                    context = app,
+                    prayerType = next,
+                    cityName = cityName,
+                    prayerTime = prayerTime,
+                    delaySeconds = 10
+                )
+            }
+            _uiState.update {
+                it.copy(
+                    statusMessage = if (scheduled) {
+                        "10 sn sonra gerçek tam ekran alarm çalacak · Şimdi ekranı kilitleyip veya başka uygulamaya geçip test edebilirsiniz"
+                    } else {
+                        "Test alarmı kurulamadı · Lütfen Tam Zamanlı Alarm iznini kontrol edin"
+                    }
+                )
+            }
+        }
     }
 
     fun previewSilenceScreen() {

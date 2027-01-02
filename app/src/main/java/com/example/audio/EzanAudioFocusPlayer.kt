@@ -130,7 +130,7 @@ object EzanAudioFocusPlayer {
     private const val EXTRA_VOLUME_STREAM_TYPE = "android.media.EXTRA_VOLUME_STREAM_TYPE"
     private const val EXTRA_VOLUME_STREAM_VALUE = "android.media.EXTRA_VOLUME_STREAM_VALUE"
     private const val EXTRA_PREV_VOLUME_STREAM_VALUE = "android.media.EXTRA_PREV_VOLUME_STREAM_VALUE"
-    private const val MAX_PLAYBACK_WAKELOCK_MS = 180_000L
+    private const val MAX_PLAYBACK_WAKELOCK_MS = 360_000L
     private const val SELF_VOLUME_CHANGE_GRACE_MS = 2_200L
     private const val FLIP_SENSOR_ARM_GRACE_MS = 1_200L
     private const val POWER_KEY_ARM_GRACE_MS = 600L
@@ -771,12 +771,15 @@ object EzanAudioFocusPlayer {
         am: AudioManager,
         activeStreamType: Int
     ) {
-        // Watch ONLY the active ezan stream and RING (never STREAM_MUSIC, which shifts on
-        // Bluetooth/Dolby/Xiaomi sound-effect transitions and used to self-silence ezan on HyperOS).
-        val watchedStreams = linkedSetOf(
-            activeStreamType,
-            AudioManager.STREAM_RING
-        )
+        // When playing on STREAM_ALARM, watch ONLY STREAM_ALARM so DND/auto-silent/profile
+        // transitions on STREAM_RING never falsely trigger VOLUME_KEY and kill the ezan.
+        val watchedStreams = if (activeStreamType == AudioManager.STREAM_ALARM) {
+            linkedSetOf(AudioManager.STREAM_ALARM)
+        } else if (am.ringerMode == AudioManager.RINGER_MODE_NORMAL) {
+            linkedSetOf(activeStreamType, AudioManager.STREAM_RING)
+        } else {
+            linkedSetOf(activeStreamType)
+        }
         val expectedOverride = expectedOverriddenStreamVolume
         initialStreamVolumes = watchedStreams.associateWith { stream ->
             if (expectedOverride != null && expectedOverride.first == stream) {
@@ -844,12 +847,14 @@ object EzanAudioFocusPlayer {
                 if (intent?.action != Intent.ACTION_SCREEN_OFF) return
                 val nowElapsed = SystemClock.elapsedRealtime()
                 if (nowElapsed < powerKeyMonitorArmedAtElapsedMs) return
-                // Guard against natural screen-off after our 4s brief screen wake or normal display
-                // timeout when PrayerAlertActivity is not holding FLAG_KEEP_SCREEN_ON.
+                // Only treat ACTION_SCREEN_OFF as a deliberate Power Key silence when our alarm
+                // Activity or app is actively holding the screen on; otherwise normal OS display
+                // timeout (15-30s) in another app would falsely kill the ezan & delete its notification.
                 if (!powerKeyForceArmedForTest) {
                     if (nowElapsed < suppressScreenOffUntilElapsedMs) return
-                    val keepingScreenOn = isAlertActivityKeepingScreenOn
-                    if (!keepingScreenOn && !screenWasInteractiveAtStart) return
+                    if (!isAlertActivityKeepingScreenOn && !com.example.alarm.AlertPresentationPolicy.isAppInForeground) {
+                        return
+                    }
                 }
                 if (_isPlaying.value && activeSilenceOnPowerKey) {
                     stop(EzanStopReason.POWER_KEY)
@@ -1119,8 +1124,9 @@ object EzanAudioFocusPlayer {
 
         audioManagerRef = null
         appContextRef = null
-        _activePlayback.value = null
-        _isPlaying.value = false
+        // Emit stop reason FIRST, then isPlaying=false, and activePlayback=null LAST so
+        // Dispatchers.Main.immediate collectors (EzanPlaybackService) always observe the final
+        // stop reason & stopped state atomically without missing the stop event.
         if (wasPlaying) {
             lastCompletedNaturallyElapsedMs = if (reason == EzanStopReason.COMPLETED_NATURALLY) {
                 SystemClock.elapsedRealtime()
@@ -1129,5 +1135,7 @@ object EzanAudioFocusPlayer {
             }
             _lastStopReason.value = reason
         }
+        _isPlaying.value = false
+        _activePlayback.value = null
     }
 }

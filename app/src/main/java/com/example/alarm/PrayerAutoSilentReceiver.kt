@@ -103,9 +103,12 @@ class PrayerAutoSilentReceiver : BroadcastReceiver() {
                                 deferCount = deferCount
                             )
                             if (effectiveDuration != null) {
-                                // If a full-length ezan recording is still playing, defer silencing by 20s
-                                // (up to 2 minutes total) instead of cutting off the ezan mid-recitation.
-                                if (EzanAudioFocusPlayer.isPlaying.value && deferCount < MAX_EZAN_DEFERS) {
+                                // If a full-length ezan recording is still active (even during brief
+                                // transient focus pause), defer silencing by 20s (up to 4 minutes)
+                                // instead of cutting off the ezan mid-recitation.
+                                val ezanActiveNow = EzanAudioFocusPlayer.activePlayback.value != null ||
+                                    EzanAudioFocusPlayer.isPlaying.value
+                                if (ezanActiveNow && deferCount < MAX_EZAN_DEFERS) {
                                     scheduleDeferredAutoSilent(
                                         context = context,
                                         durationMinutes = configuredDuration,
@@ -230,7 +233,7 @@ class PrayerAutoSilentReceiver : BroadcastReceiver() {
     companion object {
         private const val EXTRA_EZAN_DEFER_COUNT = "extra_ezan_defer_count"
         private const val DEFER_DELAY_MS = 20_000L
-        private const val MAX_EZAN_DEFERS = 6
+        private const val MAX_EZAN_DEFERS = 12
         const val MAX_AUTO_SILENT_LATE_START_MS = 5 * 60_000L
         const val MAX_AUTO_SILENT_EARLY_START_MS = 2 * 60_000L
 

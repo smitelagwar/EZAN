@@ -2,6 +2,7 @@ package com.example.alarm
 
 import android.Manifest
 import android.app.ActivityOptions
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -12,7 +13,11 @@ import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
+import android.os.Looper
 import android.os.PowerManager
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -26,13 +31,23 @@ import com.example.model.AlertMode
 import com.example.model.BuiltInSounds
 import com.example.model.PrayerAlertConfig
 import com.example.model.PrayerType
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 object PrayerNotificationHelper {
 
-    private const val CHANNEL_SILENT = "vakit_channel_silent_v2"
-    private const val CHANNEL_VIBRATE = "vakit_channel_vibrate_v1"
+    internal const val CHANNEL_SILENT = "vakit_channel_silent_v2"
+    internal const val CHANNEL_VIBRATE = "vakit_channel_vibrate_v1"
     private const val LEGACY_CHANNEL_VISUAL_AUDIOFOCUS = "vakit_channel_alarm_af_v2"
     internal const val CHANNEL_VISUAL_AUDIOFOCUS = "vakit_channel_alarm_af_v3"
+
+    private val failsafeScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, _ -> }
+    )
 
     fun hasNotificationPermission(context: Context): Boolean {
         val enabledInSystem = runCatching {
@@ -47,6 +62,40 @@ object PrayerNotificationHelper {
         } else {
             true
         }
+    }
+
+    /**
+     * Eagerly creates all prayer notification channels at app startup so they appear immediately
+     * in Android / Xiaomi HyperOS system settings before the first prayer arrives.
+     * Returns the silent channel ID for fallback Foreground Service notifications.
+     */
+    fun ensureAllChannels(context: Context): String {
+        ensureChannel(context, AlertMode.SOUND)
+        ensureChannel(context, AlertMode.VIBRATE)
+        return ensureChannel(context, AlertMode.SILENT)
+    }
+
+    fun isAlarmChannelBlockedOrMuted(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return false
+        val ch = nm.getNotificationChannel(CHANNEL_VISUAL_AUDIOFOCUS) ?: return false
+        return ch.importance == NotificationManager.IMPORTANCE_NONE ||
+            ch.importance < NotificationManager.IMPORTANCE_HIGH
+    }
+
+    fun openAlarmChannelSettings(context: Context) {
+        ensureAllChannels(context)
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Intent(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
+                putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
+                putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, CHANNEL_VISUAL_AUDIOFOCUS)
+            }
+        } else {
+            Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
+            }
+        }
+        BatteryHealthHelper.launchInHostTask(context, intent)
     }
 
     fun resolveSoundUri(context: Context, config: PrayerAlertConfig): Uri? {
@@ -192,17 +241,13 @@ object PrayerNotificationHelper {
             }
         }
 
-        // Only genuinely active phone/VoIP calls suppress sound & mark the notification as call-paused.
-        // Never treat denied background audio focus as a phone call.
         val suppressedForCall = callActiveNow ||
             playbackResult == EzanPlaybackStartResult.SUPPRESSED_FOR_CALL
-
         val playbackStarted = playbackResult == EzanPlaybackStartResult.STARTED
 
-        // Even if Android 13+ POST_NOTIFICATIONS is revoked, sound has already started above so the
-        // user still hears the ezan; only skip posting the status-bar notification.
-        if (!hasNotifPerm) {
-            return playbackStarted
+        // Emergency tactile fallback if MediaPlayer unexpectedly failed during a sound alert
+        if (effectiveMode == AlertMode.SOUND && !suppressedForCall && playbackResult == EzanPlaybackStartResult.FAILED) {
+            triggerEmergencyAlarmVibration(context)
         }
 
         val isDeviceLockedOrScreenOff = AlertPresentationPolicy.isDeviceLockedOrScreenOff(context)
@@ -213,11 +258,13 @@ object PrayerNotificationHelper {
             isDeviceLockedOrScreenOff = isDeviceLockedOrScreenOff,
             canUseFullScreenIntent = AlertPresentationPolicy.canUseFullScreenIntent(context)
         )
+        val isFullScreenMode = presentationMode == AlertPresentationMode.LOCK_SCREEN_FULL_SCREEN
 
         val channelId = ensureChannel(
             context = context,
             mode = if (suppressedForCall) AlertMode.SILENT else effectiveMode
         )
+        val silentChannelId = ensureChannel(context, AlertMode.SILENT)
 
         val mainOpenIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -253,14 +300,8 @@ object PrayerNotificationHelper {
         )
 
         val title = when {
-            isSahurAlarm -> context.getString(
-                R.string.notif_sahur_title,
-                reminderMinutes
-            )
-            isFridaySpecial -> context.getString(
-                R.string.notif_friday_reminder_title,
-                reminderMinutes
-            )
+            isSahurAlarm -> context.getString(R.string.notif_sahur_title, reminderMinutes)
+            isFridaySpecial -> context.getString(R.string.notif_friday_reminder_title, reminderMinutes)
             isPreReminder -> context.getString(
                 R.string.notif_reminder_title,
                 prayerType.turkishDative,
@@ -287,12 +328,10 @@ object PrayerNotificationHelper {
             baseBody
         }
 
-        // When audio is playing, tapping anywhere on the heads-up banner opens the giant one-tap
-        // Sustur screen so elderly users never struggle to hit a tiny notification action label.
         val contentIntent = if (playbackStarted) alertScreenPendingIntent else mainPendingIntent
 
         val legacyFullScreenAlert = Build.VERSION.SDK_INT < Build.VERSION_CODES.O &&
-            presentationMode == AlertPresentationMode.LOCK_SCREEN_FULL_SCREEN &&
+            isFullScreenMode &&
             !suppressedForCall
 
         val builder = NotificationCompat.Builder(context, channelId)
@@ -303,13 +342,13 @@ object PrayerNotificationHelper {
             .setPriority(
                 when {
                     suppressedForCall -> NotificationCompat.PRIORITY_DEFAULT
-                    presentationMode == AlertPresentationMode.LOCK_SCREEN_FULL_SCREEN -> NotificationCompat.PRIORITY_MAX
+                    isFullScreenMode -> NotificationCompat.PRIORITY_MAX
                     legacyFullScreenAlert -> NotificationCompat.PRIORITY_MAX
                     else -> NotificationCompat.PRIORITY_HIGH
                 }
             )
             .setCategory(
-                if ((useAlarmStream || presentationMode == AlertPresentationMode.LOCK_SCREEN_FULL_SCREEN) && !suppressedForCall) {
+                if ((useAlarmStream || isFullScreenMode) && !suppressedForCall) {
                     NotificationCompat.CATEGORY_ALARM
                 } else {
                     NotificationCompat.CATEGORY_REMINDER
@@ -333,14 +372,10 @@ object PrayerNotificationHelper {
             )
         }
 
-        // Attach fullScreenIntent AND trigger direct full-screen alarm Activity launch when
-        // full-screen alarm mode is active (behaves like a true alarm clock on both locked and
-        // unlocked screens, including Xiaomi MIUI/HyperOS where fullScreenIntent alone is often throttled).
-        if (presentationMode == AlertPresentationMode.LOCK_SCREEN_FULL_SCREEN) {
+        if (isFullScreenMode) {
             builder.setFullScreenIntent(alertScreenPendingIntent, true)
         }
 
-        // Legacy API 23–25 vibration fallback (sound itself is handled by EzanAudioFocusPlayer)
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
             builder.setSound(null)
             if (!suppressedForCall && (effectiveMode == AlertMode.SOUND || effectiveMode == AlertMode.VIBRATE)) {
@@ -350,40 +385,86 @@ object PrayerNotificationHelper {
             }
         }
 
+        // Clean swipeable summary notification installed by EzanPlaybackService once playback
+        // completes naturally (prevents stuck ongoing notification with stale "Ezanı Sustur" button).
+        val completedSummaryNotification: Notification = NotificationCompat.Builder(context, silentChannelId)
+            .setSmallIcon(R.drawable.ic_notification_gun)
+            .setContentTitle(title)
+            .setContentText(baseBody)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setOngoing(false)
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setContentIntent(mainPendingIntent)
+            .build()
+
+        // Even when POST_NOTIFICATIONS is revoked, still promote EzanPlaybackService (keeps
+        // playback alive out of Cached App Freezer) and launch full-screen alarm screen if unlocked!
         return runCatching {
             val builtNotification = builder.build()
-            val isFullScreenMode = presentationMode == AlertPresentationMode.LOCK_SCREEN_FULL_SCREEN
 
-            // Promote active ezan/chime playback to a mediaPlayback Foreground Service so Android 12–16
-            // Cached App Freezer and MIUI/HyperOS never freeze/kill audio mid-playback.
-            // IMPORTANT: Do NOT call wakeScreenBrieflyIfOff() BEFORE posting fullScreenIntent;
-            // waking the screen first flips PowerManager.isInteractive = true and makes SystemUI
-            // downgrade fullScreenIntent instead of launching PrayerAlertActivity automatically.
+            // When the user is actively using their phone (screen unlocked, outside our app) and
+            // full-screen alarm mode is active, launch PrayerAlertActivity IMMEDIATELY right here
+            // inside the AlarmManager.setAlarmClock() BAL exemption window so the full-screen alarm
+            // covers the screen immediately instead of showing a top banner!
+            if (isFullScreenMode && !isDeviceLockedOrScreenOff) {
+                launchFullScreenAlarmActivity(
+                    context = context,
+                    alertScreenIntent = alertScreenIntent,
+                    alertScreenPendingIntent = alertScreenPendingIntent,
+                    preferPendingIntent = false
+                )
+            }
+
             val promotion = if (playbackStarted && !suppressedForCall) {
                 EzanPlaybackService.promoteWithNotification(
                     context = context,
                     notificationId = notificationId,
                     notification = builtNotification,
+                    completedSummaryNotification = completedSummaryNotification,
+                    fallbackTitle = title,
+                    fallbackBody = body,
                     alertScreenIntent = alertScreenIntent,
                     alertScreenPendingIntent = alertScreenPendingIntent,
                     isFullScreenMode = isFullScreenMode,
-                    isDeviceLockedOrScreenOff = isDeviceLockedOrScreenOff
+                    isDeviceLockedOrScreenOff = isDeviceLockedOrScreenOff,
+                    hasNotificationPermission = hasNotifPerm
                 )
             } else {
                 FgsPromotionResult(serviceStarted = false, foregroundPosted = false)
             }
 
-            // Avoid double-posting the same notificationId when startForeground() already posted it
-            // atomically; double-posting on HyperOS can cancel or suppress fullScreenIntent dispatch.
-            if (!promotion.foregroundPosted) {
+            if (!hasNotifPerm) {
+                return playbackStarted
+            }
+
+            // Single-authority rule:
+            // - On real devices (background Dispatchers.IO), when FGS started cleanly,
+            //   EzanPlaybackService is the sole poster via startForeground() (zero double notify()).
+            // - Only fall back to NotificationManagerCompat.notify() if FGS did NOT start, or
+            //   on synchronous main-thread calls (e.g. Robolectric unit tests).
+            val shouldFallbackNotify = !promotion.foregroundPosted &&
+                (!promotion.serviceStarted || Looper.myLooper() == Looper.getMainLooper())
+            if (shouldFallbackNotify) {
                 NotificationManagerCompat.from(context).notify(notificationId, builtNotification)
-                if (isFullScreenMode && !isDeviceLockedOrScreenOff) {
-                    launchFullScreenAlarmActivity(
-                        context = context,
-                        alertScreenIntent = alertScreenIntent,
-                        alertScreenPendingIntent = alertScreenPendingIntent,
-                        preferPendingIntent = !promotion.serviceStarted
-                    )
+                // If FGS couldn't start while screen is locked/off, still run a 950ms failsafe
+                // in case HyperOS throttled fullScreenIntent.
+                if (!promotion.serviceStarted && isFullScreenMode && isDeviceLockedOrScreenOff) {
+                    val appCtx = context.applicationContext
+                    failsafeScope.launch {
+                        delay(950L)
+                        if (EzanAudioFocusPlayer.activePlayback.value != null && !PrayerAlertActivity.isActivityResumed) {
+                            wakeScreenBrieflyIfOff(appCtx)
+                            launchFullScreenAlarmActivity(
+                                context = appCtx,
+                                alertScreenIntent = alertScreenIntent,
+                                alertScreenPendingIntent = alertScreenPendingIntent,
+                                preferPendingIntent = true
+                            )
+                        }
+                    }
                 }
             }
             true
@@ -398,10 +479,7 @@ object PrayerNotificationHelper {
     ) {
         if (preferPendingIntent && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             val launchedViaPendingIntent = runCatching {
-                val options = ActivityOptions.makeBasic().apply {
-                    pendingIntentBackgroundActivityStartMode =
-                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
-                }
+                val options = buildBalAllowedOptions()
                 alertScreenPendingIntent.send(
                     context,
                     0,
@@ -413,9 +491,72 @@ object PrayerNotificationHelper {
                 )
                 true
             }.getOrDefault(false)
-            if (launchedViaPendingIntent) return
+            if (launchedViaPendingIntent && PrayerAlertActivity.isActivityResumed) return
         }
-        runCatching { context.startActivity(alertScreenIntent) }
+        val directLaunched = runCatching {
+            context.startActivity(alertScreenIntent)
+            true
+        }.getOrDefault(false)
+        if (!directLaunched && !preferPendingIntent && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            runCatching {
+                val options = buildBalAllowedOptions()
+                alertScreenPendingIntent.send(
+                    context,
+                    0,
+                    null,
+                    null,
+                    null,
+                    null,
+                    options.toBundle()
+                )
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun buildBalAllowedOptions(): ActivityOptions {
+        val options = ActivityOptions.makeBasic()
+        if (Build.VERSION.SDK_INT >= 36) {
+            options.setPendingIntentBackgroundActivityStartMode(
+                ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_ALWAYS
+            )
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            options.setPendingIntentBackgroundActivityStartMode(
+                ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+            )
+        }
+        return options
+    }
+
+    private fun triggerEmergencyAlarmVibration(context: Context) {
+        runCatching {
+            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                context.getSystemService(VibratorManager::class.java)?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                context.getSystemService(Vibrator::class.java)
+            } ?: return
+            val pattern = longArrayOf(0, 450, 200, 450, 200, 600)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val effect = VibrationEffect.createWaveform(pattern, -1)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    val attrs = android.os.VibrationAttributes.Builder()
+                        .setUsage(android.os.VibrationAttributes.USAGE_ALARM)
+                        .build()
+                    vibrator.vibrate(effect, attrs)
+                } else {
+                    @Suppress("DEPRECATION")
+                    val audioAttrs = AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ALARM)
+                        .build()
+                    @Suppress("DEPRECATION")
+                    vibrator.vibrate(effect, audioAttrs)
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator.vibrate(pattern, -1)
+            }
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -453,8 +594,6 @@ object PrayerNotificationHelper {
             AlertMode.SILENT -> {
                 channelId = CHANNEL_SILENT
                 channelName = "Sessiz Vakit Bildirimleri"
-                // IMPORTANCE_DEFAULT with null sound & vibration=false keeps the visual card visible
-                // without ringing or disrupting a phone call (IMPORTANCE_LOW gets hidden on Xiaomi/MIUI).
                 importance = NotificationManager.IMPORTANCE_DEFAULT
                 vibrate = false
             }
@@ -465,10 +604,6 @@ object PrayerNotificationHelper {
                 vibrate = true
             }
             AlertMode.SOUND -> {
-                // High-importance Alarm channel using a bundled 60ms pure-silence WAV with USAGE_ALARM
-                // so Xiaomi HyperOS / Android 14–16 classify it as an active Alarm Clock channel
-                // (never suppressing lock-screen popups or fullScreenIntent) while EzanAudioFocusPlayer
-                // drives the actual audible ezan with zero double audio.
                 channelId = CHANNEL_VISUAL_AUDIOFOCUS
                 channelName = context.getString(R.string.notif_channel_default_name)
                 importance = NotificationManager.IMPORTANCE_HIGH
@@ -484,18 +619,25 @@ object PrayerNotificationHelper {
                 val channel = NotificationChannel(channelId, channelName, importance).apply {
                     description = context.getString(R.string.notif_channel_default_desc)
                     enableVibration(vibrate)
-                    if (mode == AlertMode.SOUND) {
-                        val silentAlarmUri = Uri.parse(
-                            "android.resource://${context.packageName}/${R.raw.alarm_channel_silent}"
-                        )
-                        val alarmAudioAttrs = AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_ALARM)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                            .build()
-                        setSound(silentAlarmUri, alarmAudioAttrs)
-                        runCatching { setBypassDnd(true) }
-                    } else {
-                        setSound(null, null)
+                    when (mode) {
+                        AlertMode.SOUND -> {
+                            val silentAlarmUri = Uri.parse(
+                                "android.resource://${context.packageName}/${R.raw.alarm_channel_silent}"
+                            )
+                            val alarmAudioAttrs = AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_ALARM)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                .build()
+                            setSound(silentAlarmUri, alarmAudioAttrs)
+                            runCatching { setBypassDnd(true) }
+                        }
+                        AlertMode.VIBRATE -> {
+                            setSound(null, null)
+                            runCatching { setBypassDnd(true) }
+                        }
+                        AlertMode.SILENT -> {
+                            setSound(null, null)
+                        }
                     }
                     lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
                 }
@@ -505,4 +647,3 @@ object PrayerNotificationHelper {
         return channelId
     }
 }
-

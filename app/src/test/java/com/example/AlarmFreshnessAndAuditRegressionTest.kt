@@ -9,16 +9,23 @@ import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import androidx.test.core.app.ApplicationProvider
+import com.example.alarm.AlarmDiagnosticLog
 import com.example.alarm.AlertPresentationPolicy
+import com.example.alarm.EzanHealthAction
+import com.example.alarm.EzanHealthChecker
+import com.example.alarm.EzanHealthStatus
+import com.example.alarm.EzanPlaybackService
 import com.example.alarm.EzanStopReceiver
 import com.example.alarm.LiveCountdownNotificationHelper
 import com.example.alarm.PrayerAlarmReceiver
 import com.example.alarm.PrayerAlarmScheduler
+import com.example.alarm.PrayerAlertActivity
 import com.example.alarm.PrayerAutoSilentManager
 import com.example.alarm.PrayerAutoSilentReceiver
 import com.example.alarm.PrayerNotificationHelper
 import com.example.audio.EzanAudioFocusPlayer
 import com.example.audio.EzanStopReason
+import com.example.ui.VakitUiState
 import com.example.data.TurkeyCitiesData
 import com.example.domain.DiyanetPrayerCalculator
 import com.example.model.AlertMode
@@ -35,6 +42,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
@@ -413,5 +421,146 @@ class AlarmFreshnessAndAuditRegressionTest {
         val notif = Shadows.shadowOf(nm).allNotifications.last()
         assertTrue("Full-screen alarm intent MUST be attached", notif.fullScreenIntent != null)
         assertTrue("Active ringing alarm notification should be ongoing", (notif.flags and android.app.Notification.FLAG_ONGOING_EVENT) != 0)
+
+        // Unlocked device (screen on, keyguard unlocked, user in another app) MUST also launch
+        // PrayerAlertActivity immediately instead of showing only a top heads-up banner.
+        val startedActivities = generateSequence { Shadows.shadowOf(context).nextStartedActivity }.toList()
+        assertTrue(
+            "PrayerAlertActivity MUST be launched immediately on unlocked screens when full-screen alarm is enabled",
+            startedActivities.any { it.component?.className == PrayerAlertActivity::class.java.name }
+        )
+    }
+
+    @Test
+    fun `ensureAllChannels pre-creates alarm, DND-bypassing vibrate, and silent channels`() {
+        val nm = context.getSystemService(NotificationManager::class.java)!!
+        PrayerNotificationHelper.ensureAllChannels(context)
+
+        val alarmCh = nm.getNotificationChannel(PrayerNotificationHelper.CHANNEL_VISUAL_AUDIOFOCUS)
+        val vibCh = nm.getNotificationChannel(PrayerNotificationHelper.CHANNEL_VIBRATE)
+        val silentCh = nm.getNotificationChannel(PrayerNotificationHelper.CHANNEL_SILENT)
+
+        assertTrue("Alarm channel must be pre-created", alarmCh != null)
+        assertTrue("Vibrate channel must be pre-created", vibCh != null)
+        assertTrue("Vibrate channel must bypass DND", vibCh!!.canBypassDnd())
+        assertTrue("Silent channel must be pre-created", silentCh != null)
+    }
+
+    @Test
+    fun `EzanPlaybackService survives null-payload restart safely via startForeground`() {
+        val serviceController = Robolectric.buildService(EzanPlaybackService::class.java).create()
+        val service = serviceController.get()
+        // Simulate START_NOT_STICKY or stale-token startForegroundService delivery with no payload
+        val startResult = service.onStartCommand(Intent(context, EzanPlaybackService::class.java), 0, 1)
+        assertEquals(android.app.Service.START_NOT_STICKY, startResult)
+        assertTrue("Service must stop itself cleanly after fallback startForeground", Shadows.shadowOf(service).isStoppedBySelf)
+    }
+
+    @Test
+    fun `os alarm wipe forces scheduleUpcomingAlarms to re-arm even with unchanged fingerprint`() {
+        org.robolectric.shadows.ShadowAlarmManager.setCanScheduleExactAlarms(true)
+        val city = TurkeyCitiesData.defaultCity
+        val nowCal = DiyanetPrayerCalculator.nowInTurkey()
+        val tomorrowCal = (nowCal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 1) }
+        val today = DiyanetPrayerCalculator.calculateDay(
+            city,
+            nowCal.get(Calendar.YEAR),
+            nowCal.get(Calendar.MONTH) + 1,
+            nowCal.get(Calendar.DAY_OF_MONTH),
+            0
+        )
+        val tomorrow = DiyanetPrayerCalculator.calculateDay(
+            city,
+            tomorrowCal.get(Calendar.YEAR),
+            tomorrowCal.get(Calendar.MONTH) + 1,
+            tomorrowCal.get(Calendar.DAY_OF_MONTH),
+            0
+        )
+        val prefs = UserPreferences(
+            selectedCityId = city.id,
+            preReminderEnabled = true,
+            useAlarmClockForPrayers = true,
+            alertConfigs = PrayerType.entries.associateWith {
+                PrayerAlertConfig(it, AlertMode.SOUND, preReminderMinutes = 15, preReminderMode = AlertMode.SOUND)
+            }
+        )
+
+        PrayerAlarmScheduler.scheduleUpcomingAlarms(context, prefs, today, tomorrow, forceReschedule = true)
+        val alarmManager = context.getSystemService(AlarmManager::class.java)!!
+        val shadowAm = Shadows.shadowOf(alarmManager)
+        assertTrue("Initial schedule must arm alarms", shadowAm.scheduledAlarms.isNotEmpty())
+
+        // Verify nearest pre-reminder is also promoted to AlarmClock (B-12)
+        val preReminderClockAlarms = shadowAm.scheduledAlarms.filter { alarm ->
+            alarm.showIntent != null &&
+                Shadows.shadowOf(alarm.operation).savedIntent.getBooleanExtra(PrayerAlarmScheduler.EXTRA_IS_REMINDER, false)
+        }
+        assertTrue("Nearest pre-reminder should be armed as AlarmClock", preReminderClockAlarms.isNotEmpty())
+
+        // Calling again with unchanged fingerprint while alarms are live returns false (deduped)
+        assertFalse(
+            "Unchanged live schedule should be deduplicated",
+            PrayerAlarmScheduler.scheduleUpcomingAlarms(context, prefs, today, tomorrow, forceReschedule = false)
+        )
+
+        // Simulate OS / HyperOS wiping all AlarmManager entries without notifying the app
+        shadowAm.scheduledAlarms.toList().forEach { alarm ->
+            alarm.operation?.let { alarmManager.cancel(it) }
+        }
+        assertNull(alarmManager.nextAlarmClock)
+
+        // Calling scheduleUpcomingAlarms WITHOUT forceReschedule MUST detect nextAlarmClock == null and re-arm!
+        assertTrue(
+            "OS-wiped alarms must force re-arming even on unchanged fingerprint",
+            PrayerAlarmScheduler.scheduleUpcomingAlarms(context, prefs, today, tomorrow, forceReschedule = false)
+        )
+        assertTrue(
+            "OS-wiped alarms must be automatically re-armed on next schedule pass",
+            shadowAm.scheduledAlarms.isNotEmpty()
+        )
+    }
+
+    @Test
+    fun `scheduleRealTestAlarmInSeconds arms AlarmClock and diagnostic log records entries`() {
+        org.robolectric.shadows.ShadowAlarmManager.setCanScheduleExactAlarms(true)
+        AlarmDiagnosticLog.clear(context)
+        AlarmDiagnosticLog.record(context, "TEST_EVENT · Ogle 12:55")
+
+        val logs = AlarmDiagnosticLog.readRecent(context, 5)
+        assertEquals(1, logs.size)
+        assertTrue(logs.first().contains("TEST_EVENT"))
+
+        val armed = PrayerAlarmScheduler.scheduleRealTestAlarmInSeconds(
+            context = context,
+            prayerType = PrayerType.OGLE,
+            cityName = "Yozgat",
+            prayerTime = "12:55",
+            delaySeconds = 10
+        )
+        assertTrue("10-second real test alarm must schedule cleanly", armed)
+
+        val alarmManager = context.getSystemService(AlarmManager::class.java)!!
+        val testAlarm = Shadows.shadowOf(alarmManager).scheduledAlarms.firstOrNull {
+            Shadows.shadowOf(it.operation).savedIntent.action == PrayerAlarmScheduler.ACTION_REAL_TEST_ALARM
+        }
+        assertTrue("Real test alarm must exist in AlarmManager", testAlarm != null)
+        assertTrue("Real test alarm must use AlarmClock when exact alarm is allowed", testAlarm!!.showIntent != null)
+    }
+
+    @Test
+    fun `health checker flags blocked alarm channel as CRITICAL instead of 100 percent ready`() {
+        val report = EzanHealthChecker.evaluate(
+            VakitUiState(
+                hasNotificationPermission = true,
+                isAlarmChannelBlocked = true,
+                canScheduleExactAlarms = true,
+                isIgnoringBatteryOptimizations = true,
+                canUseFullScreenIntent = true,
+                cachedOfflineDaysCount = 30
+            )
+        )
+        assertEquals(EzanHealthStatus.CRITICAL, report.status)
+        assertTrue(report.scorePercent < 100)
+        assertTrue(report.issueItems.any { it.action == EzanHealthAction.OPEN_ALARM_CHANNEL_SETTINGS })
     }
 }

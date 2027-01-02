@@ -54,9 +54,9 @@ data class OemBatteryProfile(
 object BatteryHealthHelper {
 
     fun isIgnoringBatteryOptimizations(context: Context): Boolean {
-        val pm = context.getSystemService(PowerManager::class.java) ?: return true
+        val pm = context.getSystemService(PowerManager::class.java) ?: return false
         return runCatching { pm.isIgnoringBatteryOptimizations(context.packageName) }
-            .getOrDefault(true)
+            .getOrDefault(false)
     }
 
     fun detectCurrentOemProfile(): OemBatteryProfile =

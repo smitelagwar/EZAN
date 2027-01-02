@@ -17,6 +17,7 @@ import java.util.Calendar
 object PrayerAlarmScheduler {
 
     const val ACTION_MUTE_EXPIRED_RESCHEDULE = "com.example.alarm.ACTION_MUTE_EXPIRED_RESCHEDULE"
+    const val ACTION_REAL_TEST_ALARM = "com.example.alarm.ACTION_REAL_TEST_ALARM"
 
     const val EXTRA_PRAYER_KEY = "extra_prayer_key"
     const val EXTRA_CITY_NAME = "extra_city_name"
@@ -34,6 +35,12 @@ object PrayerAlarmScheduler {
     private const val REQUEST_CODE_ALARM_CLOCK_SHOW = 3502
     private const val REQUEST_CODE_SAHUR_ALARM = 3503
     private const val REQUEST_CODE_MUTE_EXPIRED = 3504
+    private const val REQUEST_CODE_REAL_TEST_ALARM = 3505
+
+    internal fun buildLogicalCityKey(city: com.example.model.TurkishCity): String {
+        val districtNorm = city.district.orEmpty().trim().lowercase(java.util.Locale.US)
+        return "${city.id}|$districtNorm"
+    }
 
     private const val NORMAL_FUTURE_BUFFER_MS = 500L
     private const val JUST_FIRED_SKIP_BUFFER_MS = 60_000L
@@ -51,11 +58,15 @@ object PrayerAlarmScheduler {
         else -> "main:${prayerType.key}"
     }
 
+    private val scheduleLock = Any()
+
     @Volatile
     private var lastScheduleFingerprint: String? = null
 
     fun invalidateScheduleCache() {
-        lastScheduleFingerprint = null
+        synchronized(scheduleLock) {
+            lastScheduleFingerprint = null
+        }
     }
 
     fun canScheduleExactAlarms(context: Context): Boolean {
@@ -68,12 +79,60 @@ object PrayerAlarmScheduler {
     }
 
     /**
+     * Schedules a real end-to-end AlarmManager.setAlarmClock() test alarm [delaySeconds] from now
+     * so users on Xiaomi HyperOS / Samsung / Pixel can lock their phone or switch to another app
+     * and verify the exact real-world wakeup, sound-over-vibrate, and full-screen alarm pipeline.
+     */
+    fun scheduleRealTestAlarmInSeconds(
+        context: Context,
+        prayerType: PrayerType,
+        cityName: String,
+        prayerTime: String,
+        delaySeconds: Int = 10
+    ): Boolean {
+        val alarmManager = context.getSystemService(AlarmManager::class.java) ?: return false
+        val safeDelayMs = delaySeconds.coerceIn(3, 60) * 1_000L
+        val triggerAtMillis = System.currentTimeMillis() + safeDelayMs
+        val intent = Intent(context, PrayerAlarmReceiver::class.java).apply {
+            action = ACTION_REAL_TEST_ALARM
+            putExtra(EXTRA_PRAYER_KEY, prayerType.key)
+            putExtra(EXTRA_CITY_NAME, cityName)
+            putExtra(EXTRA_PRAYER_TIME, prayerTime)
+            putExtra(EXTRA_SCHEDULED_TRIGGER_MILLIS, triggerAtMillis)
+        }
+        val pi = PendingIntent.getBroadcast(
+            context,
+            REQUEST_CODE_REAL_TEST_ALARM,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val canExact = canScheduleExactAlarms(context)
+        return runCatching {
+            if (canExact) {
+                val showIntent = Intent(context, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                }
+                val showPi = PendingIntent.getActivity(
+                    context,
+                    REQUEST_CODE_ALARM_CLOCK_SHOW,
+                    showIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                alarmManager.setAlarmClock(AlarmManager.AlarmClockInfo(triggerAtMillis, showPi), pi)
+            } else {
+                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pi)
+            }
+            true
+        }.getOrDefault(false)
+    }
+
+    /**
      * Schedules prayer alarms with minimal battery overhead:
-     * - Deduplicates unchanged inputs via fingerprint so unrelated preference/UI updates
-     *   do not needlessly cancel and recreate 15+ system alarms.
-     * - Uses AlarmManager.setAlarmClock() when useAlarmClockForPrayers is enabled,
-     *   guaranteeing zero-drift wakeup even in Deep Doze and on aggressive OEM ROMs.
-     * Returns true if alarms were actively scheduled, false if skipped due to identical fingerprint.
+     * - Serialized via [scheduleLock] so concurrent ON_RESUME / receiver / Flow updates never race.
+     * - Deduplicates unchanged inputs via fingerprint AND verifies OS alarm liveness so alarms
+     *   wiped by Xiaomi HyperOS / OEM cleaners are immediately re-armed on resume.
+     * - Arms all primary on-time prayers, Sahur, and the nearest upcoming pre/Friday reminder
+     *   with AlarmManager.setAlarmClock() when useAlarmClockForPrayers is enabled.
      */
     fun scheduleUpcomingAlarms(
         context: Context,
@@ -84,14 +143,21 @@ object PrayerAlarmScheduler {
         nowCalOverride: Calendar? = null,
         justFiredKey: String? = null,
         justFiredSilentKey: String? = null
-    ): Boolean {
+    ): Boolean = synchronized(scheduleLock) {
         val alarmManager = context.getSystemService(AlarmManager::class.java) ?: return false
         val canExact = canScheduleExactAlarms(context)
         val nowCal = (nowCalOverride?.clone() as? Calendar) ?: DiyanetPrayerCalculator.nowInTurkey()
         val nowMillis = nowCal.timeInMillis
         val fingerprint = buildScheduleFingerprint(prefs, today, tomorrow, canExact, nowMillis)
         if (!forceReschedule && nowCalOverride == null && fingerprint == lastScheduleFingerprint) {
-            return false
+            val hasExpectedPrimary = PrayerType.entries.any {
+                (prefs.alertConfigs[it]?.alertMode ?: AlertMode.SOUND) != AlertMode.SILENT
+            } || prefs.sahurAlarmEnabled
+            val alarmClockStillLive = !prefs.useAlarmClockForPrayers || !canExact || !hasExpectedPrimary ||
+                runCatching { alarmManager.nextAlarmClock != null }.getOrDefault(true)
+            if (alarmClockStillLive) {
+                return false
+            }
         }
 
         val city = prefs.resolveSelectedCity(TurkeyCitiesData.findById(prefs.selectedCityId))
@@ -305,19 +371,18 @@ object PrayerAlarmScheduler {
             }
         }
 
-        // Arm EVERY upcoming primary on-time prayer & Sahur alarm with AlarmManager.setAlarmClock()
-        // so later prayers (e.g. Öğle after Güneş) are NEVER downgraded to setExactAndAllowWhileIdle()
-        // and never delayed/dropped by Xiaomi HyperOS or Android 14–16 Deep Doze / BAL rules.
-        val hasPrimaryOrSahur = plannedAlarms.any { !it.isReminder || it.isSahurAlarm }
-        val fallbackNearestReqCode = if (!hasPrimaryOrSahur) {
-            plannedAlarms.minByOrNull { it.triggerAtMillis }?.requestCode
-        } else {
-            null
-        }
+        // Arm EVERY upcoming primary on-time prayer, Sahur alarm, AND the single nearest upcoming
+        // pre-reminder / Friday reminder with AlarmManager.setAlarmClock() so neither primary prayers
+        // nor reminders are delayed/dropped by Xiaomi HyperOS Deep Doze or Android 14–16 BAL rules.
+        val nearestReminderReqCode = plannedAlarms
+            .filter { it.isReminder && !it.isSahurAlarm }
+            .minByOrNull { it.triggerAtMillis }
+            ?.requestCode
+        val logicalCityKey = buildLogicalCityKey(city)
 
         for (item in plannedAlarms) {
             val shouldUseAlarmClock = prefs.useAlarmClockForPrayers && (
-                !item.isReminder || item.isSahurAlarm || item.requestCode == fallbackNearestReqCode
+                !item.isReminder || item.isSahurAlarm || item.requestCode == nearestReminderReqCode
             )
             scheduleSingle(
                 context = context,
@@ -328,7 +393,7 @@ object PrayerAlarmScheduler {
                 useAlarmClock = shouldUseAlarmClock,
                 prayerType = item.prayerType,
                 cityName = city.displayName,
-                cityCacheKey = city.cacheKey,
+                cityCacheKey = logicalCityKey,
                 prayerTime = item.prayerTime,
                 isReminder = item.isReminder,
                 isFridayReminder = item.isFridayReminder,

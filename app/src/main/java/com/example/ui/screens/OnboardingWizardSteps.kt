@@ -938,7 +938,7 @@ private fun IosSegmentedCategoryBar(
                         .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .clickable { onSelectCategory(category) }
-                        .testTag("oobe_sound_tab_${category.name.lowercase()}")
+                        .testTag("oobe_sound_tab_${category.name.lowercase(java.util.Locale.US)}")
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Text(

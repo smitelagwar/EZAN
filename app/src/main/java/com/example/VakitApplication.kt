@@ -87,8 +87,13 @@ class VakitApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        runCatching { com.example.data.remote.SharedHttpClient.initialize(this) }
+        runCatching { com.example.alarm.PrayerNotificationHelper.ensureAllChannels(this) }
+        val userUnlocked = isUserStorageUnlocked()
+        if (userUnlocked) {
+            runCatching { com.example.data.remote.SharedHttpClient.initialize(this) }
+        }
         container = AppContainer(this)
+        if (!userUnlocked) return
         appScope.launch {
             runCatching {
                 com.example.data.TurkeyBoundaryRepository.ensureProvincesLoaded(this@VakitApplication)
@@ -109,6 +114,15 @@ class VakitApplication : Application() {
                 val prefs = container.preferencesRepository.getSnapshot()
                 DiyanetWorkScheduler.syncSchedule(this@VakitApplication, prefs.backgroundAutoRefreshEnabled)
             }
+        }
+    }
+
+    private fun isUserStorageUnlocked(): Boolean {
+        return if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) {
+            val um = getSystemService(android.os.UserManager::class.java)
+            runCatching { um?.isUserUnlocked ?: true }.getOrDefault(true)
+        } else {
+            true
         }
     }
 

@@ -170,6 +170,7 @@ fun SettingsScreen(
     onRequestFullScreenIntentPermission: () -> Unit,
     onRequestLocationPermission: () -> Unit = {},
     onSendTestNotification: () -> Unit,
+    onScheduleRealTestAlarm10s: () -> Unit = {},
     onPreviewSilenceScreen: () -> Unit,
     onToggleAlarmAudioStream: (Boolean) -> Unit,
     onToggleUseAlarmClock: (Boolean) -> Unit,
@@ -247,7 +248,8 @@ fun SettingsScreen(
                 listState = hubListState,
                 onOpenSubPage = { push(it) },
                 onPreviewSilenceScreen = onPreviewSilenceScreen,
-                onSendTestNotification = onSendTestNotification
+                onSendTestNotification = onSendTestNotification,
+                onScheduleRealTestAlarm10s = onScheduleRealTestAlarm10s
             )
         },
         pageContent = { page, push, pop ->
@@ -432,7 +434,8 @@ private fun SettingsHubContent(
     listState: LazyListState,
     onOpenSubPage: (SettingsCategory) -> Unit,
     onPreviewSilenceScreen: () -> Unit,
-    onSendTestNotification: () -> Unit
+    onSendTestNotification: () -> Unit,
+    onScheduleRealTestAlarm10s: () -> Unit
 ) {
     val green = vakitSuccessGreen()
     val prefs = state.preferences
@@ -473,6 +476,9 @@ private fun SettingsHubContent(
         state.isIgnoringBatteryOptimizations,
         state.deviceRingerMode,
         state.isDeviceDndActive,
+        state.isAlarmChannelBlocked,
+        state.isAlarmVolumeZero,
+        state.isPowerSaveModeActive,
         state.oemBatteryProfile,
         state.cachedOfflineDaysCount,
         state.todayIso,
@@ -630,6 +636,14 @@ private fun SettingsHubContent(
                         title = "Test Bildirimi Gönder",
                         onClick = onSendTestNotification,
                         testTag = "send_test_notification_button"
+                    )
+                    SettingsDivider(insetToText = true)
+                    SettingsActionRow(
+                        iconRes = R.drawable.ic_vakit_alarm,
+                        title = "10 sn Sonra Gerçek Alarmı Test Et",
+                        subtitle = "Ekranı kilitleyip veya başka uygulamaya geçip test edin",
+                        onClick = onScheduleRealTestAlarm10s,
+                        testTag = "schedule_real_test_alarm_button"
                     )
                 }
             }

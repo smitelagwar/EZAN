@@ -36,6 +36,7 @@ import com.example.alarm.LiveCapsuleVendor
 import com.example.alarm.LiveCountdownNotificationHelper
 import com.example.alarm.OemBatteryBrand
 import com.example.alarm.OemStepActionType
+import com.example.alarm.PrayerNotificationHelper
 import com.example.ui.VakitUiState
 import com.example.ui.components.VakitPermissionStatusRow
 import com.example.ui.components.vakitSuccessGreen
@@ -137,6 +138,8 @@ internal fun SettingsDevicePage(
                         EzanHealthAction.UNMUTE_TODAY -> onOpenSilenceOptions()
                         EzanHealthAction.SYNC_30_DAYS -> onSync30Days()
                         EzanHealthAction.OPEN_SOUND_SETTINGS -> onOpenSoundSettings()
+                        EzanHealthAction.OPEN_ALARM_CHANNEL_SETTINGS ->
+                            PrayerNotificationHelper.openAlarmChannelSettings(context)
                     }
                 },
                 onRunLiveTest = onSendTestNotification
@@ -183,7 +186,7 @@ internal fun SettingsDevicePage(
                     VakitPermissionStatusRow(
                         iconRes = R.drawable.ic_vakit_phone,
                         title = "Tam Ekran Alarm",
-                        subtitle = "Kilit ekranında büyük sustur ekranı",
+                        subtitle = "Ekran açık veya kilitliyken tam ekran alarm",
                         isReady = state.canUseFullScreenIntent,
                         actionLabel = "Aç",
                         onAction = onRequestFullScreenIntentPermission,
@@ -301,7 +304,7 @@ internal fun SettingsDevicePage(
                             OemStepActionType.LOCK_SCREEN_POPUP -> Triple(
                                 R.drawable.ic_vakit_phone,
                                 "Kilit Ekranı & Açılır Pencere",
-                                "Kilitli ekranda tam ekran alarm açılması"
+                                "Ekran kilitli veya başka uygulamadayken tam ekran açılır"
                             )
                             else -> Triple(
                                 R.drawable.ic_vakit_info,
@@ -387,6 +390,31 @@ internal fun SettingsDevicePage(
                         onAction = {},
                         testTag = "compat_boot_status"
                     )
+                }
+            }
+        }
+
+        if (state.recentAlarmLogs.isNotEmpty()) {
+            item(key = "device_alarm_logs") {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    SettingsSectionHeader("Son Alarm Kayıtları")
+                    SettingsGroupCard {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = SettingsGrid.CardHorizontal, vertical = 12.dp)
+                                .testTag("recent_alarm_logs_card"),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            state.recentAlarmLogs.forEach { entry ->
+                                Text(
+                                    text = entry,
+                                    style = TabularTimeStyle.copy(fontSize = 11.5.sp),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

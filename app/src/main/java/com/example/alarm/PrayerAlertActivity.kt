@@ -57,7 +57,13 @@ class PrayerAlertActivity : ComponentActivity() {
         val liveNow = EzanAudioFocusPlayer.activePlayback.value
         val recentlyCompleted = EzanAudioFocusPlayer.wasCompletedNaturallyWithin(2_500L)
         if (liveNow == null && !recentlyCompleted) {
+            isActivityResumed = false
             if (fallbackOnCreate != null) {
+                if (fallbackOnCreate.notificationId >= 0) {
+                    runCatching {
+                        NotificationManagerCompat.from(this).cancel(fallbackOnCreate.notificationId)
+                    }
+                }
                 runCatching {
                     val launchMain = Intent(this, com.example.MainActivity::class.java).apply {
                         flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -68,6 +74,7 @@ class PrayerAlertActivity : ComponentActivity() {
             finishSilently()
             return
         }
+        isActivityResumed = true
 
         val app = application as? VakitApplication
         val prefsFlow = app?.container?.preferencesRepository?.preferencesFlow

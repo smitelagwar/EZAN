@@ -245,7 +245,7 @@ internal fun OemBackgroundGuideCard(
                                     .minimumInteractiveComponentSize()
                                     .clip(CircleShape)
                                     .clickable { selectedBrandKey = brand.name }
-                                    .testTag("oem_brand_chip_${brand.name.lowercase()}")
+                                    .testTag("oem_brand_chip_${brand.name.lowercase(java.util.Locale.US)}")
                             ) {
                                 Text(
                                     text = label,

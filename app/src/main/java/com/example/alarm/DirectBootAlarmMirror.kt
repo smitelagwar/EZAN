@@ -36,7 +36,36 @@ object DirectBootAlarmMirror {
     private const val KEY_TODAY_TIMES = "today_times"
     private const val KEY_TOMORROW_ISO = "tomorrow_iso"
     private const val KEY_TOMORROW_TIMES = "tomorrow_times"
+    private const val KEY_USE_ALARM_STREAM = "use_alarm_stream"
+    private const val KEY_FULL_SCREEN = "full_screen_enabled"
+    private const val KEY_VOLUME_PERCENT = "volume_percent"
+    private const val KEY_SOUND_MAP = "sound_map"
     private const val REQUEST_CODE_ALARM_CLOCK_SHOW = 3502
+
+    data class DirectBootDispatchPrefs(
+        val useAlarmStream: Boolean,
+        val fullScreenEnabled: Boolean,
+        val volumePercent: Int,
+        val soundId: String
+    )
+
+    fun readDispatchPrefs(context: Context, prayerType: PrayerType): DirectBootDispatchPrefs {
+        val sp = deviceProtectedContext(context).getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val mapRaw = sp.getString(KEY_SOUND_MAP, "").orEmpty()
+        val soundId = mapRaw.split(";")
+            .mapNotNull { entry ->
+                val parts = entry.split("=")
+                if (parts.size == 2) parts[0] to parts[1] else null
+            }
+            .toMap()[prayerType.key]
+            ?: "zil_billur"
+        return DirectBootDispatchPrefs(
+            useAlarmStream = sp.getBoolean(KEY_USE_ALARM_STREAM, true),
+            fullScreenEnabled = sp.getBoolean(KEY_FULL_SCREEN, true),
+            volumePercent = sp.getInt(KEY_VOLUME_PERCENT, 85),
+            soundId = soundId
+        )
+    }
 
     private fun deviceProtectedContext(context: Context): Context {
         val appCtx = context.applicationContext
@@ -62,6 +91,11 @@ object DirectBootAlarmMirror {
             val todayPacked = PrayerType.entries.joinToString("|") { today.timeFor(it) }
             val tomorrowPacked = PrayerType.entries.joinToString("|") { tomorrow.timeFor(it) }
 
+            val soundMap = PrayerType.entries.joinToString(";") { t ->
+                val sid = prefs.alertConfigs[t]?.soundId ?: "zil_billur"
+                "${t.key}=$sid"
+            }
+
             dpCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
                 .putInt(KEY_CITY_ID, city.plateCode)
@@ -69,6 +103,10 @@ object DirectBootAlarmMirror {
                 .putString(KEY_CITY_CACHE_KEY, city.cacheKey)
                 .putInt(KEY_TEMKIN, prefs.temkinOffsetMinutes)
                 .putBoolean(KEY_USE_ALARM_CLOCK, prefs.useAlarmClockForPrayers)
+                .putBoolean(KEY_USE_ALARM_STREAM, prefs.useAlarmAudioStream)
+                .putBoolean(KEY_FULL_SCREEN, prefs.fullScreenSilenceEnabled)
+                .putInt(KEY_VOLUME_PERCENT, prefs.ezanVolumePercent)
+                .putString(KEY_SOUND_MAP, soundMap)
                 .putString(KEY_ENABLED_PRAYERS, enabledKeys)
                 .putString(KEY_TODAY_ISO, today.dateIso)
                 .putString(KEY_TODAY_TIMES, todayPacked)
